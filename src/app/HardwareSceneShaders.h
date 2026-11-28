@@ -43,7 +43,8 @@ uniform vec2 depthMap; // Lower view Z and scale to window depth
 uniform int projectionKind; // Primary mesh, tube, Primary billboard
 uniform int centreSide; // Zero for the unfiltered banks, -1/+1 for centre mesh0/mesh4
 uniform float centreColumn;
-uniform sampler2D nodeMatrices; // Five texels per node: basis rows, translation and visibility, eye
+uniform sampler2D nodeMatrices; // Six texels per node: basis rows, translation and visibility, unused, UV offset
+vec2 uvShift = vec2(0.0);
 vec3 corner0, corner1, corner2, corner3, eyePoint;
 out vec2 uv;
 out vec4 tint;
@@ -73,7 +74,11 @@ bool poseNode() {
   vec3 c = texelFetch(nodeMatrices, ivec2(2, row), 0).xyz;
   vec4 d = texelFetch(nodeMatrices, ivec2(3, row), 0);
   if (d.w < 0.5) return false;
-  eyePoint = texelFetch(nodeMatrices, ivec2(4, row), 0).xyz;
+  // The eye in node space follows the camera, so the shader inverts the pose instead of a per-frame upload.
+  mat3 basis = mat3(a, b, c);
+  if (!(abs(determinant(basis)) > 1e-18)) return false;
+  eyePoint = inverse(basis) * (eyeAndMeshScale.xyz - d.xyz);
+  uvShift = texelFetch(nodeMatrices, ivec2(5, row), 0).xy;
   corner0 = corner0.x * a + corner0.y * b + corner0.z * c + d.xyz;
   corner1 = corner1.x * a + corner1.y * b + corner1.z * c + d.xyz;
   corner2 = corner2.x * a + corner2.y * b + corner2.z * c + d.xyz;
@@ -83,15 +88,20 @@ bool poseNode() {
 
 bool projectResident(out vec4 screen) {
   if (projectionKind == 3) {
-    float z = dot(billboardZ, vec4(position.xyz, 1.0));
+    vec3 origin = position.xyz;
+    if (nodeIndex >= 0.0) {
+      if (!poseNode()) return false;
+      origin = corner0;
+    }
+    float z = dot(billboardZ, vec4(origin, 1.0));
     float za = (z - peer0.x) * billboardProjection.z;
     float zb = (z - peer0.y) * billboardProjection.z;
     if (!positive(za) || !positive(zb)) return false;
     bool top = peer0.w > 0.0;
     float own = top ? zb : za;
     float crossed = top ? za : zb;
-    float x = dot(billboardX, vec4(position.xyz, 1.0)) + position.w;
-    float y = dot(billboardY, vec4(position.xyz, 1.0)) + (top ? -peer0.z : peer0.z);
+    float x = dot(billboardX, vec4(origin, 1.0)) + position.w;
+    float y = dot(billboardY, vec4(origin, 1.0)) + (top ? -peer0.z : peer0.z);
     screen = vec4(lens.zw + vec2(x, -y) * billboardProjection.xy / vec2(own, crossed),
                   own / billboardProjection.w, 0.25 / own);
     return true;
@@ -119,10 +129,11 @@ bool projectResident(out vec4 screen) {
 }
 
 void main() {
-  uv = texcoord;
-  tint = diffuse;
   vec4 screen;
-  if (!projectResident(screen)) {
+  bool shown = projectResident(screen);
+  uv = texcoord + uvShift;
+  tint = diffuse;
+  if (!shown) {
     // Identical out-of-clip position on every corner rejects the primitive.
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
@@ -131,6 +142,70 @@ void main() {
   vec2 xy = screen.xy * viewportScale + vec2(-1.0, 1.0);
   float z = (screen.z - depthMap.x) * depthMap.y;
   gl_Position = vec4(xy * w, (2.0 * z - 1.0) * w, w);
+}
+)glsl";
+
+// Branch-1 sprites, one instance each. The pose slot places the origin; the quad is rebuilt from the camera
+// exactly as makeSceneSpriteQuad (0x0047D158..0x0047D81B and 0x0047A565) does on the CPU.
+inline constexpr std::string_view kHardwareSpriteInstanceVertex = R"glsl(
+layout(location = 0) in vec4 spriteNode;  // Pose slot and half extents a, b, h
+layout(location = 1) in vec4 spriteImage; // Image offset X and Y, width and height in pixels
+layout(location = 2) in vec4 spriteUv;    // U and V of native corners P0..P3
+layout(std140) uniform Camera {
+  vec4 viewX, viewY, viewZ;
+  vec4 lens; // Focal X/Y, centre X/Y
+  vec4 eyeAndMeshScale;
+  vec4 billboardX, billboardY, billboardZ;
+  vec4 billboardProjection; // Native final projection, then source-to-physical Z scale
+};
+uniform vec2 viewportScale;
+uniform vec2 depthMap;
+uniform sampler2D nodeMatrices;
+out vec2 uv;
+out vec4 tint;
+
+bool positive(float value) {
+  return value > 0.0 && !isinf(value);
+}
+
+void main() {
+  tint = vec4(1.0);
+  uv = vec2(0.0);
+  gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+  int row = int(spriteNode.x);
+  vec4 d = texelFetch(nodeMatrices, ivec2(3, row), 0);
+  if (d.w < 0.5) return;
+  vec4 origin = vec4(d.xyz, 1.0);
+  float ha = spriteNode.y, hb = spriteNode.z, hh = spriteNode.w;
+  float z = dot(billboardZ, origin);
+  float za = (z - ha) * billboardProjection.z;
+  float zb = (z - hb) * billboardProjection.z;
+  if (!positive(za) || !positive(zb)) return;
+  float x = dot(billboardX, origin), y = dot(billboardY, origin);
+  vec2 scale = billboardProjection.xy;
+  float sx0 = lens.z + (x - ha) * scale.x / za, sx1 = lens.z + (x - hb) * scale.x / zb;
+  float sx2 = lens.z + (x + hb) * scale.x / zb, sx3 = lens.z + (x + ha) * scale.x / za;
+  float sy0 = lens.w - (y + 2.0 * hh) * scale.y / zb, sy1 = lens.w - y * scale.y / za;
+  float a0 = (sx0 + sx1 + sx2 + sx3) * 0.25 + spriteImage.x;
+  float a1 = sy1 - spriteImage.y;
+  float a2 = sx2 - sx1, a3 = sx3 - sx0, a4 = sy1 - sy0;
+  float w = spriteImage.z, h = spriteImage.w;
+  float y0 = (a1 - h * 0.5 - a4 * 0.5) + h * 0.25;
+  // Triangles {0,3,2} and {0,2,1} of the native quad.
+  int v = gl_VertexID % 6;
+  int corner = v == 0 || v == 3 ? 0 : (v == 1 ? 3 : (v == 5 ? 1 : 2));
+  float cx = a0 - w * 0.5, cy = y0, depth = zb;
+  vec2 coord = vec2(spriteUv.x, spriteUv.y);
+  if (corner == 0) { cx -= a2 * 0.5; }
+  else if (corner == 1) { cx -= a3 * 0.5; cy += a4; depth = za; coord = vec2(spriteUv.x, spriteUv.w); }
+  else if (corner == 2) { cx += a3 * 0.5; cy += a4; depth = za; coord = vec2(spriteUv.z, spriteUv.w); }
+  else { cx += a2 * 0.5; coord = vec2(spriteUv.z, spriteUv.y); }
+  uv = coord;
+  float rhw = 0.25 / depth;
+  float wInv = 1.0 / rhw;
+  vec2 xy = vec2(cx, cy) * viewportScale + vec2(-1.0, 1.0);
+  float zz = (depth / billboardProjection.w - depthMap.x) * depthMap.y;
+  gl_Position = vec4(xy * wInv, (2.0 * zz - 1.0) * wInv, wInv);
 }
 )glsl";
 

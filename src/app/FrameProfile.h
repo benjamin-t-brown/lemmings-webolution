@@ -17,7 +17,7 @@ enum Cost { Other, Simulation, Preparation, TextureDecode, BackdropRaster,
 enum QueryCost { HatchQueries, ActorHighlight, QueryCount };
 enum GeometryUpload { PrimaryGeometry, TubeGeometry, LegacyGeometry, GadgetGeometry, PipeGeometry,
                       FluidGeometry, SecondaryGeometry, CounterGateGeometry, DecalGeometry,
-                      TeleportGeometry, ActorGeometry, GeometryUploadCount };
+                      TeleportGeometry, ActorGeometry, PoseTexture, SpriteStream, HudUpload, GeometryUploadCount };
 struct State {
   std::array<double, Count> ms{};
   std::array<double, QueryCount> queryMs{};
@@ -97,7 +97,8 @@ class Run {
         "gl_pipe_geometry_bytes,gl_pipe_geometry_updates,gl_fluid_geometry_bytes,gl_fluid_geometry_updates,"
         "gl_secondary_geometry_bytes,gl_secondary_geometry_updates,gl_countergate_geometry_bytes,gl_countergate_geometry_updates,"
         "gl_decal_geometry_bytes,gl_decal_geometry_updates,gl_teleport_geometry_bytes,gl_teleport_geometry_updates,"
-        "gl_actor_geometry_bytes,gl_actor_geometry_updates\n");
+        "gl_actor_geometry_bytes,gl_actor_geometry_updates,gl_pose_texture_bytes,gl_pose_texture_updates,"
+        "gl_sprite_stream_bytes,gl_sprite_stream_updates,gl_hud_upload_bytes,gl_hud_upload_updates\n");
     }
   }
   ~Run() { if (file_) std::fclose(file_); }

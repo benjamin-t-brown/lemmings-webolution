@@ -1130,6 +1130,79 @@ std::vector<PreparedSceneTriangle> TubeScene::prepareExplosionDecals(
   return draws;
 }
 
+std::vector<ResidentQuad> TubeScene::explosionDecalQuads() const {
+  std::vector<ResidentQuad> quads;
+  // Same material, fade and bias as prepareExplosionDecals; the camera only projects the corners.
+  const SceneRasterOptions options{SceneFilter::Linear, SceneAddress::Clamp,
+      SceneAlphaFunction::Disabled, 0, true, SceneBlendFactor::One,
+      SceneBlendFactor::One, SceneDepthFunction::Less, false,
+      SceneShade::Flat, SceneRgbOperation::Modulate, SceneAlphaOperation::SelectTexture, 0.5, 0.5};
+  for (const auto& decal : explosionDecals_) {
+    const auto age = deathClockMs_ >= decal.bornMs ? deathClockMs_ - decal.bornMs : 0;
+    if (age >= decal.lifetimeMs) continue;
+    const double fade = 32.0 * (decal.lifetimeMs - age) / decal.lifetimeMs;
+    const auto byte = static_cast<std::uint8_t>(std::lround(std::clamp(fade / 255.0, 0.0, 1.0) * 255.0));
+    for (std::size_t q = 0; q < decal.patchCount; ++q) {
+      const auto& patch = decal.patches[q];
+      ResidentQuad quad;
+      quad.texture = &explosionTexture_;
+      quad.material = options;
+      quad.tint = {byte, byte, byte, 255};
+      quad.bias = 0.0012;
+      for (std::size_t i = 0; i < 4; ++i) {
+        quad.corners[i] = {patch.corners[i].x, patch.corners[i].y, patch.corners[i].z};
+        quad.uv[i] = patch.uv[i];
+      }
+      quads.push_back(quad);
+    }
+  }
+  return quads;
+}
+
+std::vector<ResidentQuad> TubeScene::prepareCounterGateQuads(const AssetLibrary& lib,
+    std::span<const sim::CounterGate> gates) {
+  std::vector<ResidentQuad> quads;
+  if (std::none_of(gates.begin(), gates.end(), [](const auto& g) { return g.hasCounter(); })) return quads;
+  if (!counterTexturesLoaded_) {
+    counterTexturesLoaded_ = true;
+    for (int i = 0; i < 11; ++i) {
+      const auto name = i == 10 ? std::string("TEXTURES\\^LIMIT_PANEL.BMP") :
+                                std::format("TEXTURES\\_LIMIT{}.BMP", i);
+      if (auto image = loadTexture(lib, name))
+        counterTextures_[i] = {image->width, image->height, std::move(image->rgba)};
+      else missing_.push_back(name + ": " + image.error());
+    }
+  }
+  rewirePoseLevel();
+  const SceneRasterOptions options{SceneFilter::Linear, SceneAddress::Clamp,
+      SceneAlphaFunction::StrictGreater, 0, true, SceneBlendFactor::SrcAlpha,
+      SceneBlendFactor::InvSrcAlpha, SceneDepthFunction::Less, true,
+      SceneShade::Gouraud, SceneRgbOperation::Modulate, SceneAlphaOperation::SelectTexture, 0.5, 0.5};
+  const auto quad = [&](double x, double y, double w, double h, int texture, double slab) {
+    const auto& image = counterTextures_[texture];
+    if (image.rgba.empty()) return;
+    ResidentQuad out;
+    out.texture = &image;
+    out.material = options;
+    const std::array<std::array<double, 2>, 4> uv{{{0,1},{1,1},{1,0},{0,0}}};
+    for (int i = 0; i < 4; ++i) {
+      const auto at = actorPoseFromCylinderSample(poseLevel_,
+          {x + (i == 1 || i == 2 ? w : 0.0), y + (i >= 2 ? h : 0.0), slab}, 1);
+      out.corners[i] = {at.modelPosition[0], at.modelPosition[1], at.modelPosition[2]};
+      out.uv[i] = uv[i];
+    }
+    quads.push_back(out);
+  };
+  for (std::uint32_t i = 0; i < gates.size(); ++i) {
+    const auto& g = gates[i];
+    if (!g.hasCounter()) continue;
+    quad(g.counterX, g.counterY - 1.3, 8.2, 6.1, 10, 1.005);
+    quad(g.counterX + 1.3, g.counterY + 0.35, 2.1, 3.5, g.remaining() / 10, 1.01);
+    quad(g.counterX + 4.0, g.counterY + 0.35, 2.1, 3.5, g.remaining() % 10, 1.01);
+  }
+  return quads;
+}
+
 void TubeScene::drawSceneTriangles(Raster& raster, std::span<const PreparedSceneTriangle> draws) {
   SceneRgbaFramebuffer fb;
   fb.width = raster.framebuffer().width;

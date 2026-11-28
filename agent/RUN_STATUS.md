@@ -44,11 +44,11 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 
 ## Latest loop
 
-- Result: `build/agent-runs/loop-d679467df80847a6a3c7e0b3135f336d/result.json`
-- Status: **cancelled**
-- Duration: 0h 23m 40s
-- Completed in this invocation: gl-perf-003
-- Reason: Worker cancelled
+- Result: `build/agent-runs/loop-aa6c3e9ddd2e4929a7afe0e08dad7ddc/result.json`
+- Status: **interrupted**
+- Duration: 0h 55m 31s
+- Completed in this invocation: none
+- Reason: Worker stopped; inspect build/agent-runs/20261128T210528-59208-afbfc79e
 
 ## Documentation handoff
 

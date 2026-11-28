@@ -13,6 +13,7 @@
 #include "app/DeathParticles.h"
 #include "app/HoverFeedback.h"
 #include "app/Raster.h"
+#include "app/ResidentPrimary.h"
 #include "app/SceneRaster.h"
 #include "assets/CellMesh.h"
 #include "assets/Bitmap.h"
@@ -262,6 +263,8 @@ class TubeScene {
   std::vector<PreparedSceneTriangle> prepareExplosionDecals(const CameraBasis&) const;
   static void drawSceneTriangles(Raster&, std::span<const PreparedSceneTriangle>);
   std::size_t explosionDecalCount() const { return explosionDecals_.size(); }
+  // The same marks as prepareExplosionDecals, in world space for the hardware scene.
+  std::vector<ResidentQuad> explosionDecalQuads() const;
 
   // Project one box per injected walker, in vector order. nullopt indicates
   // failed submission, asset or projection checks. A fully occluded actor can
@@ -285,6 +288,8 @@ class TubeScene {
                          std::span<const sim::CounterGate> gates);
   std::vector<PreparedSceneTriangle> prepareCounterGates(
       const CameraBasis&, const AssetLibrary&, std::span<const sim::CounterGate>);
+  // The same panels and digits as prepareCounterGates, in world space for the hardware scene.
+  std::vector<ResidentQuad> prepareCounterGateQuads(const AssetLibrary&, std::span<const sim::CounterGate>);
   std::uint64_t counterGateRevision() const { return counterGateRevision_; }
   std::size_t terrainCellsChanged() const { return terrainCellsChanged_; }
   std::size_t terrainBlocksRebuilt() const { return terrainBlocksRebuilt_; }

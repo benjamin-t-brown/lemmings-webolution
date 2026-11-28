@@ -3,6 +3,8 @@
 #include "app/SceneRaster.h"
 
 #include <cstdint>
+#include <map>
+#include <utility>
 #include <vector>
 
 namespace webo::app {
@@ -38,6 +40,24 @@ struct ResidentStageMeshes {
   std::uint64_t generation = 0;
   // Node-local bounds (low xyz, high xyz) of the animated nodes, in node order.
   std::vector<std::array<double, 6>> nodeBounds;
+  // Secondary only: triangle index ranges (first, count) of each mesh node by source offset.
+  // The camera sorts the nodes each frame, so the GPU draws them through an index list.
+  std::map<std::uint64_t, std::vector<std::pair<std::uint32_t, std::uint32_t>>> nodeRanges;
+  // Secondary only: branch-1 sprite nodes by source offset. The pose slot places the sprite's origin and
+  // the vertex shader builds its screen quad from the camera, so a sprite is one instance per frame.
+  struct SpriteSlot { int slot = 0; std::array<double, 3> halfExtents{}; };
+  std::map<std::uint64_t, SpriteSlot> sprites;
+};
+
+// One camera-independent quad (counter-gate panels and digits, explosion decals). The hardware scene projects
+// it in the vertex shader; a quad with any corner behind the camera draws nothing.
+struct ResidentQuad {
+  const SceneRgbaImage* texture = nullptr;
+  SceneRasterOptions material{};
+  std::array<std::array<double, 3>, 4> corners{};
+  std::array<std::array<double, 2>, 4> uv{};
+  std::array<std::uint8_t, 4> tint{255, 255, 255, 255};
+  double bias = 0;
 };
 
 // Per-frame pose of one animated node: the node-to-world matrix (row-vector
@@ -47,6 +67,8 @@ struct ResidentNode {
   std::array<double, 12> world{};
   std::array<double, 3> eyeLocal{};
   bool visible = true;
+  // Secondary water materials scroll through this offset instead of rebuilt vertices.
+  std::array<double, 2> uvOffset{};
 };
 
 }  // namespace webo::app

@@ -10,7 +10,7 @@ enum Cost { Other, Simulation, Preparation, TextureDecode, BackdropRaster,
 enum QueryCost { HatchQueries, ActorHighlight, QueryCount };
 enum GeometryUpload { PrimaryGeometry, TubeGeometry, LegacyGeometry, GadgetGeometry, PipeGeometry,
                       FluidGeometry, SecondaryGeometry, CounterGateGeometry, DecalGeometry,
-                      TeleportGeometry, ActorGeometry, GeometryUploadCount };
+                      TeleportGeometry, ActorGeometry, PoseTexture, SpriteStream, HudUpload, GeometryUploadCount };
 struct State { Cost cost = Other; Cost sceneRaster = BackdropRaster; };
 inline constexpr State* active = nullptr;
 inline void glDraw() {}

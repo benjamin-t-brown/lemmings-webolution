@@ -1532,15 +1532,22 @@ std::vector<ResidentPrimaryTriangle> BackdropScene::prepareResidentPrimary(const
 // TeleportEffect stages. Mirrors the mesh selection, material and facing
 // handling of prepareStage; billboards stay on the camera producer.
 std::vector<ResidentPrimaryTriangle> BackdropScene::prepareResidentStageMeshes(
-    const AssetLibrary& lib, Stage stage, std::vector<std::array<double, 6>>* nodeBounds) const {
+    const AssetLibrary& lib, Stage stage, std::vector<std::array<double, 6>>* nodeBounds,
+    ResidentStageMeshes* secondary) const {
   std::vector<ResidentPrimaryTriangle> meshes;
+  // Secondary nodes spin and scroll their water UVs, so each (node, material) pair is a pose slot.
+  const bool slotted = stage == Stage::Secondary;
+  const bool legacyPass = stage == Stage::LegacyUnattributed;
+  // Legacy billboards draw after the stage's meshes, as prepareStage does.
+  std::vector<ResidentPrimaryTriangle> lateBillboards;
   const bool gadgetEffectPass = stage == Stage::GadgetEffect;
   const bool teleportEffectPass = stage == Stage::TeleportEffect;
   int nodeCount = 0;
   for (const auto& owned : roots_) {
     if (!residentStageIncludes(owned, stage)) continue;
     // A hidden animated root keeps its slots and is posed away every frame.
-    if (!owned.visible && !owned.animated) continue;
+    if (!owned.visible && !owned.animated && !slotted) continue;
+    const bool poseRoot = owned.animated || slotted;
     const bool gravityRoot = owned.source.owner == "tagged-gravity";
     const bool pressurePadRoot = owned.source.owner == "tagged-pressure-pad";
     const bool teleportRoot = owned.source.owner.starts_with("teleport-");
@@ -1549,10 +1556,58 @@ std::vector<ResidentPrimaryTriangle> BackdropScene::prepareResidentStageMeshes(
     const auto visit = [&](const auto& self, const SceneNode& node, const Matrix& parent) -> void {
       const auto world = compose(node.matrix, parent);
       transforms.emplace(node.sourceOffset, world);
-      if (owned.animated) {
+      if (poseRoot) {
         nodeIds.emplace(node.sourceOffset, nodeCount);
-        ++nodeCount;
-        if (nodeBounds) nodeBounds->push_back({1e300, 1e300, 1e300, -1e300, -1e300, -1e300});
+        const int slots = slotted ? int(std::max<std::size_t>(node.materials.size(), 1)) : 1;
+        bool billboardOrigin = false;
+        if ((slotted || legacyPass) && node.type == 2 && node.type2.branch == 0) {
+          // A branch-0 billboard is placed by its node pose and faces the camera in the shader.
+          const std::string& name = node.type2.branchName;
+          const SceneRgbaImage* texture = &whiteSceneTexture;
+          if (!name.empty()) {
+            const auto loaded = stageTexture(lib, "TEXTURES\\" + name + ".BMP", false);
+            texture = loaded ? *loaded : nullptr;
+            if (!loaded)
+              std::fprintf(stderr, "backdrop: %smissing texture %s: %s\n",
+                           context(levelId_, owned.source, node.sourceOffset).c_str(), name.c_str(),
+                           loaded.error().c_str());
+          }
+          if (texture) {
+            const auto& uv = node.type2.branchDoubles;
+            const std::array<std::array<double, 2>, 4> corners{{{uv[0], uv[3]}, {uv[0], uv[2]},
+                                                              {uv[1], uv[2]}, {uv[1], uv[3]}}};
+            for (const auto ids : {std::array{0, 3, 2}, std::array{0, 2, 1}}) {
+              ResidentPrimaryTriangle triangle{};
+              triangle.texture = texture;
+              triangle.material = backdropBillboardMaterial(node.type2.trailingWord);
+              const auto& size = node.type2.leading;
+              triangle.billboard = ResidentPrimaryTriangle::Billboard{{size[0] / 2, size[1] / 2, size[2] / 2}, ids};
+              triangle.node = nodeCount;
+              for (std::size_t i = 0; i < ids.size(); ++i)
+                triangle.corners[i] = {{0, 0, 0}, corners[std::size_t(ids[i])], {255, 255, 255, 255}};
+              if (secondary) {
+                auto& ranges = secondary->nodeRanges[node.sourceOffset];
+                const auto index = std::uint32_t(meshes.size());
+                if (!ranges.empty() && ranges.back().first + ranges.back().second == index) ++ranges.back().second;
+                else ranges.push_back({index, 1});
+              }
+              (slotted ? meshes : lateBillboards).push_back(triangle);
+            }
+            billboardOrigin = true;
+          }
+        }
+        if (slotted && node.type == 2 && node.type2.branch != 0 && sprites_.contains(node.sourceOffset)) {
+          // A branch-1 sprite is placed by its node pose like a billboard; the camera builds its quad.
+          billboardOrigin = true;
+          if (secondary) {
+            const auto& size = node.type2.leading;
+            secondary->sprites[node.sourceOffset] = {nodeCount, {size[0] / 2, size[1] / 2, size[2] / 2}};
+          }
+        }
+        if (nodeBounds)
+          for (int i = 0; i < slots; ++i) nodeBounds->push_back({1e300, 1e300, 1e300, -1e300, -1e300, -1e300});
+        if (nodeBounds && billboardOrigin) (*nodeBounds)[std::size_t(nodeCount)] = {0, 0, 0, 0, 0, 0};
+        nodeCount += slots;
       }
       for (const auto& child : node.children) self(self, child, world);
     };
@@ -1605,7 +1660,8 @@ std::vector<ResidentPrimaryTriangle> BackdropScene::prepareResidentStageMeshes(
       triangle.material = state;
       triangle.projectionBias = owned.projectionBias;
       triangle.testFacing = usesFacingPredicate(rec, gravityEffect);
-      const int nodeId = owned.animated ? nodeIds.at(rec.nodeSourceOffset) : -1;
+      int nodeId = poseRoot ? nodeIds.at(rec.nodeSourceOffset) : -1;
+      if (slotted) nodeId += int(rec.materialSlot);
       triangle.node = nodeId;
       if (triangle.testFacing) {
         const auto& first = rec.corners.front();
@@ -1637,12 +1693,18 @@ std::vector<ResidentPrimaryTriangle> BackdropScene::prepareResidentStageMeshes(
           const auto& corner = rec.corners[ids[i]];
           const auto& a = corner.attributes;
           const auto packed = adaptPackedSceneMeshVertex(0, 0, 1, 1, 0,
-              {a[2], a[3], a[4], a[5]}, a[0], a[1], rec.materialUvOffset);
+              {a[2], a[3], a[4], a[5]}, a[0], a[1], slotted ? std::array<double, 2>{} : rec.materialUvOffset);
           if (!packed) { valid = false; break; }
           triangle.corners[i] = {nodeId >= 0 ? corner.localPosition : corner.worldPosition,
                                  {packed->u, packed->v}, packed->diffuse};
         }
         if (!valid) continue;
+        if (secondary) {
+          auto& ranges = secondary->nodeRanges[rec.nodeSourceOffset];
+          const auto index = std::uint32_t(meshes.size());
+          if (!ranges.empty() && ranges.back().first + ranges.back().second == index) ++ranges.back().second;
+          else ranges.push_back({index, 1});
+        }
         meshes.push_back(triangle);
         if (nodeId >= 0 && nodeBounds) {
           auto& box = (*nodeBounds)[std::size_t(nodeId)];
@@ -1653,6 +1715,42 @@ std::vector<ResidentPrimaryTriangle> BackdropScene::prepareResidentStageMeshes(
             }
         }
       }
+    }
+  }
+  if (legacyPass) {
+    meshes.insert(meshes.end(), lateBillboards.begin(), lateBillboards.end());
+    // Billboards of static roots are world-space origins that face the camera in the shader. They follow the
+    // meshes, as in prepareStage, and ignore root visibility like the camera producer does.
+    for (const auto& owned : roots_) {
+      if (!residentStageIncludes(owned, stage) || owned.animated) continue;
+      const auto visit = [&](const auto& self, const SceneNode& node, const Matrix& parent) -> void {
+        const auto world = compose(node.matrix, parent);
+        if (node.type == 2 && node.type2.branch == 0) {
+          const std::string& name = node.type2.branchName;
+          const SceneRgbaImage* texture = &whiteSceneTexture;
+          if (!name.empty()) {
+            const auto loaded = stageTexture(lib, "TEXTURES\\" + name + ".BMP", false);
+            texture = loaded ? *loaded : nullptr;
+          }
+          if (texture) {
+            const auto& uv = node.type2.branchDoubles;
+            const std::array<std::array<double, 2>, 4> slots{{{uv[0], uv[3]}, {uv[0], uv[2]},
+                                                            {uv[1], uv[2]}, {uv[1], uv[3]}}};
+            for (const auto ids : {std::array{0, 3, 2}, std::array{0, 2, 1}}) {
+              ResidentPrimaryTriangle triangle{};
+              triangle.texture = texture;
+              triangle.material = backdropBillboardMaterial(node.type2.trailingWord);
+              const auto& size = node.type2.leading;
+              triangle.billboard = ResidentPrimaryTriangle::Billboard{{size[0] / 2, size[1] / 2, size[2] / 2}, ids};
+              for (std::size_t i = 0; i < ids.size(); ++i)
+                triangle.corners[i] = {{world[9], world[10], world[11]}, slots[std::size_t(ids[i])], {255, 255, 255, 255}};
+              meshes.push_back(triangle);
+            }
+          }
+        }
+        for (const auto& child : node.children) self(self, child, world);
+      };
+      visit(visit, owned.node, identity());
     }
   }
   return meshes;
@@ -1669,7 +1767,8 @@ bool BackdropScene::residentStageIncludes(const OwnedRoot& owned, Stage stage) {
 std::vector<ResidentNode> BackdropScene::residentStageNodes(Stage stage, const std::array<double, 3>& eye) const {
   std::vector<ResidentNode> nodes;
   for (const auto& owned : roots_) {
-    if (!owned.animated || !residentStageIncludes(owned, stage)) continue;
+    const bool slotted = stage == Stage::Secondary;
+    if ((!owned.animated && !slotted) || !residentStageIncludes(owned, stage)) continue;
     const bool shown = owned.visible;
     const auto visit = [&](const auto& self, const SceneNode& node, const Matrix& parent) -> void {
       const auto world = compose(node.matrix, parent);
@@ -1679,7 +1778,16 @@ std::vector<ResidentNode> BackdropScene::residentStageNodes(Stage stage, const s
       for (int axis = 0; axis < 3; ++axis) shifted[9 + axis] -= eye[axis];
       out.eyeLocal = eyeLocal(shifted);
       out.visible = shown && std::isfinite(out.eyeLocal[0]);
-      nodes.push_back(out);
+      // A Legacy billboard draws whether or not its root is shown, like the camera producer.
+      if (stage == Stage::LegacyUnattributed && node.type == 2 && node.type2.branch == 0) out.visible = true;
+      if (slotted) {
+        for (std::size_t i = 0; i < std::max<std::size_t>(node.materials.size(), 1); ++i) {
+          out.uvOffset = i < node.materials.size() ? node.materials[i].uvOffset : std::array<double, 2>{};
+          nodes.push_back(out);
+        }
+      } else {
+        nodes.push_back(out);
+      }
       for (const auto& child : node.children) self(self, child, world);
     };
     visit(visit, owned.node, identity());
@@ -1748,6 +1856,7 @@ BackdropScene::PreparedStage BackdropScene::prepareStage(
     bool trackHighlights, bool observeCandidates, bool describeDraws, bool residentMeshes) const {
  PreparedStage prepared{};
  prepared.stage = stage;
+ prepared.residentMeshes = residentMeshes;
  prepared.levelId = levelId_;
  if (stage == Stage::FluidGate) {
    prepareFluid(prepared, camera, observeCandidates, describeDraws);
@@ -1961,6 +2070,24 @@ BackdropScene::PreparedStage BackdropScene::prepareStage(
     const SpriteFrame& image=clip.animations[index].frames[0];
     BackdropStats::SpriteSubmission sub;sub.sourceOffset=n.sourceOffset;sub.temporal=st.temporal;sub.mirror=info->second.mirror;
     const auto finish=[&]{stats.spriteSubmissions.push_back(std::move(sub));};
+    if(residentMeshes){
+      // The GPU builds the quad (0x0047A565 arguments, depth and culling) from the node pose and the camera.
+      const std::string asset=sheetAssetName(image.sheet);
+      const auto texture=stageTexture(lib,asset,false);
+      if(!texture){++stats.missingTextures;sub.reason="missing texture "+asset;diagnose(describe(n.sourceOffset,n.sourceOffset)+"missing texture "+asset+": "+texture.error());finish();return;}
+      if (stage != Stage::Primary) candidate(n.sourceOffset, n.sourceOffset, UINT64_MAX, 2);
+      ++stats.sprites;
+      const bool mirror=info->second.mirror;
+      const double P0=image.uRight,P1=mirror?image.uBottom:image.uTop,P2=image.uLeft,P3=mirror?image.uTop:image.uBottom;
+      PreparedStage::ResidentSprite rs;
+      rs.node=n.sourceOffset;rs.texture=*texture;rs.state=spriteOptions(n.type2.trailingWord);
+      rs.image={float(static_cast<std::int32_t>(image.unknown0)),float(static_cast<std::int32_t>(image.unknown1)),
+                float(static_cast<std::int32_t>(image.width)),float(static_cast<std::int32_t>(image.height))};
+      rs.uv={float(P0),float(P1),float(P2),float(P3)};
+      prepared.residentOrder.push_back({n.sourceOffset,prepared.draws.size(),true,prepared.residentSprites.size()});
+      prepared.residentSprites.push_back(rs);
+      finish();return;
+    }
     auto quad=makeSceneSpriteQuad(n,ps.inputs,image,info->second.mirror);
     if(!quad){++stats.rejected;++stats.projectionRejected;sub.reason="geometry: "+quad.error();diagnose(describe(n.sourceOffset,n.sourceOffset)+"sprite geometry: "+quad.error());finish();return;}
     if (stage != Stage::Primary) candidate(n.sourceOffset, n.sourceOffset, UINT64_MAX, 2);
@@ -2033,10 +2160,15 @@ BackdropScene::PreparedStage BackdropScene::prepareStage(
    if(stage==Stage::Primary)stats.stageBillboards+=primaryBillboards.size();
    else if(stage!=Stage::Secondary)stats.stageBillboards+=legacyBillboards.size();
    else{stats.stageBillboards+=secondaryBillboards.size();stats.stageSprites+=pendingSprites.size();}
-   if(stage!=Stage::Secondary)for(const auto& b:billboards)drawBillboard(b);
+   if(stage!=Stage::Secondary)for(const auto& b:billboards){
+     // Static Legacy billboards live on the GPU with the stage's meshes.
+     if(residentMeshes&&stage==Stage::LegacyUnattributed)continue;
+     drawBillboard(b);
+   }
    if(stage==Stage::Secondary&&secondaryRoot!=roots_.end())dispatchSecondaryChildren(secondaryRoot->node,nativeAffine(chain.parentCamera),nativeAffine(chain.sourceTransform),[&](const SecondaryDispatchItem& item){
-    if(item.type==1){auto it=secondaryMeshes.find(item.nodeSourceOffset);if(it!=secondaryMeshes.end())for(const auto& rec:it->second)drawMesh(rec);}
-    else if(item.type==2){auto it=secondaryBillboards.find(item.nodeSourceOffset);if(it!=secondaryBillboards.end())drawBillboard(it->second);
+    if(item.type==1&&residentMeshes)prepared.residentOrder.push_back({item.nodeSourceOffset,prepared.draws.size()});
+    else if(item.type==1){auto it=secondaryMeshes.find(item.nodeSourceOffset);if(it!=secondaryMeshes.end())for(const auto& rec:it->second)drawMesh(rec);}
+    else if(item.type==2){auto it=secondaryBillboards.find(item.nodeSourceOffset);if(it!=secondaryBillboards.end()){if(residentMeshes)prepared.residentOrder.push_back({item.nodeSourceOffset,prepared.draws.size()});else drawBillboard(it->second);}
       else{auto sp=pendingSprites.find(item.nodeSourceOffset);if(sp!=pendingSprites.end())drawSprite(sp->second);}}
   },dispatchOptions());
  return prepared;

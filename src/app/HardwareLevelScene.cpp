@@ -36,6 +36,8 @@ namespace {
   X(GetUniformBlockIndex, PFNGLGETUNIFORMBLOCKINDEXPROC) \
   X(UniformBlockBinding, PFNGLUNIFORMBLOCKBINDINGPROC) \
   X(DrawElements, decltype(&::glDrawElements)) \
+  X(DrawArraysInstanced, PFNGLDRAWARRAYSINSTANCEDPROC) \
+  X(VertexAttribDivisor, PFNGLVERTEXATTRIBDIVISORPROC) \
   X(EnableVertexAttribArray, PFNGLENABLEVERTEXATTRIBARRAYPROC) \
   X(VertexAttribPointer, PFNGLVERTEXATTRIBPOINTERPROC) \
   X(GenSamplers, PFNGLGENSAMPLERSPROC) \
@@ -78,6 +80,13 @@ struct Vertex {
   std::array<float, 4> tint;
 };
 
+// Camera-built stream vertices quantize the tint to bytes: 28 B instead of 40 B per vertex.
+struct StreamVertex {
+  std::array<float, 4> position;
+  std::array<float, 2> uv;
+  std::array<std::uint8_t, 4> tint;
+};
+
 struct ResidentVertex {
   Vertex vertex;
   std::array<float, 4> peer0;
@@ -104,6 +113,7 @@ struct Batch {
   GLint first;
   GLsizei count;
   Projection projection = Screen;
+  bool indexed = false;  // `first` counts elements of the stage's index buffer
 };
 
 struct Geometry {
@@ -175,6 +185,7 @@ class HardwareScene final : public HardwareLevelScene {
       release(stage.geometry);
       if (stage.nodeTexture) gl_.DeleteTextures(1, &stage.nodeTexture);
     }
+    for (const auto& pass : quadPasses_) release(pass.geometry);
     release(effect_);
     for (const auto& page : tubePages_) {
       gl_.DeleteVertexArrays(1, &page.vao);
@@ -203,6 +214,21 @@ class HardwareScene final : public HardwareLevelScene {
     gl_.UniformBlockBinding(residentProgram_, gl_.GetUniformBlockIndex(residentProgram_, "Camera"), 0);
     gl_.UseProgram(residentProgram_);
     gl_.Uniform1i(gl_.GetUniformLocation(residentProgram_, "nodeMatrices"), 2);
+    auto sprites = link(kHardwareSpriteInstanceVertex, kHardwareMeshFragment);
+    if (!sprites) return std::unexpected(sprites.error());
+    spriteInstanceProgram_ = *sprites;
+    spriteInstance_ = meshUniforms(spriteInstanceProgram_);
+    gl_.UniformBlockBinding(spriteInstanceProgram_, gl_.GetUniformBlockIndex(spriteInstanceProgram_, "Camera"), 0);
+    gl_.UseProgram(spriteInstanceProgram_);
+    gl_.Uniform1i(gl_.GetUniformLocation(spriteInstanceProgram_, "nodeMatrices"), 2);
+    gl_.GenBuffers(1, &spriteInstanceBuffer_);
+    gl_.GenVertexArrays(1, &spriteInstanceVao_);
+    gl_.BindVertexArray(spriteInstanceVao_);
+    gl_.BindBuffer(GL_ARRAY_BUFFER, spriteInstanceBuffer_);
+    for (GLuint i = 0; i < 3; ++i) {
+      gl_.EnableVertexAttribArray(i);
+      gl_.VertexAttribDivisor(i, 1);
+    }
     gl_.GenBuffers(1, &cameraBuffer_);
     gl_.BindBuffer(GL_UNIFORM_BUFFER, cameraBuffer_);
     gl_.BufferData(GL_UNIFORM_BUFFER, sizeof(CameraUniforms), nullptr, GL_DYNAMIC_DRAW);
@@ -307,7 +333,14 @@ class HardwareScene final : public HardwareLevelScene {
           // The sprite samples pre-fluid depth only where the scene's last
           // depth write still belongs to the fluid pass.
           break;
+        case Pass::Secondary:
+          if (secondaryResident_) drawSecondary();
+          else drawGeometry(geometry(pass));
+          break;
         default:
+          if (pass == Pass::CounterGates || pass == Pass::ExplosionMarks)
+            drawGeometry(quadPasses_[pass == Pass::CounterGates ? 0 : 1].geometry);
+          if (std::getenv("WEBO_QUAD_DEBUG") && pass == Pass::ExplosionMarks) std::fprintf(stderr, "DBGDRAW batches %zu err %x\n", quadPasses_[1].geometry.batches.size(), unsigned(gl_.GetError()));
           if (pass == Pass::LegacyUnattributed || pass == Pass::GadgetEffects || pass == Pass::Pipes)
             drawGeometry(residentStages_[stageSlot(pass)].geometry, 0, pass == Pass::Pipes,
                          residentStages_[stageSlot(pass)].nodeTexture);
@@ -489,6 +522,10 @@ class HardwareScene final : public HardwareLevelScene {
         factors[std::size_t(state.sourceBlend)], factors[std::size_t(state.destinationBlend)], state.blendEnabled};
   }
 
+  static std::uint8_t quantize(double unit) {
+    return std::uint8_t(std::lround(std::clamp(unit, 0.0, 1.0) * 255.0));
+  }
+
   void append(Geometry& geometry, const OpaqueDraw& draw, bool pipe) {
     const auto& state = draw.material;
     const auto& v = draw.vertices;
@@ -513,8 +550,8 @@ class HardwareScene final : public HardwareLevelScene {
           {float(p.screenX + (0.5 - state.sampleOffsetX)), float(p.screenY + (0.5 - state.sampleOffsetY)),
            float(p.screenZ), float(p.rhw)},
           {float(p.u), float(p.v)},
-          {float(tint[0] / divisor), float(tint[1] / divisor),
-           float(tint[2] / divisor), float(tint[3] / divisor)}});
+          {quantize(tint[0] / divisor), quantize(tint[1] / divisor),
+           quantize(tint[2] / divisor), quantize(tint[3] / divisor)}});
     }
   }
 
@@ -554,17 +591,17 @@ class HardwareScene final : public HardwareLevelScene {
       gl_.GenVertexArrays(1, &geometry.vao);
       gl_.BindVertexArray(geometry.vao);
       gl_.BindBuffer(GL_ARRAY_BUFFER, geometry.buffer);
-      gl_.VertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex),
-                              reinterpret_cast<const void*>(offsetof(Vertex, position)));
-      gl_.VertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex),
-                              reinterpret_cast<const void*>(offsetof(Vertex, uv)));
-      gl_.VertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex),
-                              reinterpret_cast<const void*>(offsetof(Vertex, tint)));
+      gl_.VertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(StreamVertex),
+                              reinterpret_cast<const void*>(offsetof(StreamVertex, position)));
+      gl_.VertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(StreamVertex),
+                              reinterpret_cast<const void*>(offsetof(StreamVertex, uv)));
+      gl_.VertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(StreamVertex),
+                              reinterpret_cast<const void*>(offsetof(StreamVertex, tint)));
       for (GLuint i = 0; i < 3; ++i) gl_.EnableVertexAttribArray(i);
     } else {
       gl_.BindBuffer(GL_ARRAY_BUFFER, geometry.buffer);
     }
-    const auto bytes = vertices_.size() * sizeof(Vertex);
+    const auto bytes = vertices_.size() * sizeof(StreamVertex);
     gl_.BufferData(GL_ARRAY_BUFFER, bytes, vertices_.data(), usage);
     profile::glGeometryUpload(uploadCategory(pass), bytes);
   }
@@ -660,6 +697,7 @@ class HardwareScene final : public HardwareLevelScene {
       case Pass::LegacyUnattributed: return 0;
       case Pass::GadgetEffects: return 1;
       case Pass::Pipes: return 2;
+      case Pass::Secondary: return 4;
       default: return 3;
     }
   }
@@ -672,7 +710,7 @@ class HardwareScene final : public HardwareLevelScene {
     auto& stage = residentStages_[slot];
     if (nodes.empty() || nodes.size() != meshes.nodeBounds.size()) return;
     std::vector<float> data;
-    data.reserve(nodes.size() * 20);
+    data.reserve(nodes.size() * 24);
     for (std::size_t i = 0; i < nodes.size(); ++i) {
       const auto& node = nodes[i];
       for (int row = 0; row < 3; ++row)
@@ -680,7 +718,8 @@ class HardwareScene final : public HardwareLevelScene {
                                  float(node.world[3 * row + 2]), 0.0f});
       data.insert(data.end(), {float(node.world[9]), float(node.world[10]), float(node.world[11]),
                                node.visible ? 1.0f : 0.0f});
-      data.insert(data.end(), {float(node.eyeLocal[0]), float(node.eyeLocal[1]), float(node.eyeLocal[2]), 0.0f});
+      data.insert(data.end(), {0.0f, 0.0f, 0.0f, 0.0f});  // The shader derives the node-space eye from the camera
+      data.insert(data.end(), {float(node.uvOffset[0]), float(node.uvOffset[1]), 0.0f, 0.0f});
       const auto& box = meshes.nodeBounds[i];
       if (!node.visible || box[0] > box[3]) continue;
       for (int corner = 0; corner < 8; ++corner) {
@@ -692,10 +731,29 @@ class HardwareScene final : public HardwareLevelScene {
       }
     }
     if (data == stage.nodeData) return;
-    if (!stage.nodeTexture) gl_.GenTextures(1, &stage.nodeTexture);
-    textureImage(stage.nodeTexture, 5, int(nodes.size()), GL_RGBA32F, GL_RGBA, GL_FLOAT, data.data());
-    gl_.BindTexture(GL_TEXTURE_2D, 0);
-    profile::glUpload(data.size() * sizeof(float));
+    constexpr std::size_t rowFloats = 24;
+    if (stage.nodeTexture && stage.nodeData.size() == data.size()) {
+      // Same node count: upload only the rows whose pose changed.
+      gl_.BindTexture(GL_TEXTURE_2D, stage.nodeTexture);
+      std::size_t bytes = 0;
+      for (std::size_t row = 0; row < nodes.size();) {
+        const auto* now = data.data() + row * rowFloats;
+        if (std::equal(now, now + rowFloats, stage.nodeData.data() + row * rowFloats)) { ++row; continue; }
+        std::size_t end = row + 1;
+        while (end < nodes.size() && !std::equal(data.data() + end * rowFloats, data.data() + (end + 1) * rowFloats,
+                                                 stage.nodeData.data() + end * rowFloats)) ++end;
+        gl_.TexSubImage2D(GL_TEXTURE_2D, 0, 0, int(row), 6, int(end - row), GL_RGBA, GL_FLOAT, now);
+        bytes += (end - row) * rowFloats * sizeof(float);
+        row = end;
+      }
+      gl_.BindTexture(GL_TEXTURE_2D, 0);
+      profile::glGeometryUpload(profile::PoseTexture, bytes);
+    } else {
+      if (!stage.nodeTexture) gl_.GenTextures(1, &stage.nodeTexture);
+      textureImage(stage.nodeTexture, 6, int(nodes.size()), GL_RGBA32F, GL_RGBA, GL_FLOAT, data.data());
+      gl_.BindTexture(GL_TEXTURE_2D, 0);
+      profile::glGeometryUpload(profile::PoseTexture, data.size() * sizeof(float));
+    }
     stage.nodeData = std::move(data);
   }
 
@@ -703,7 +761,8 @@ class HardwareScene final : public HardwareLevelScene {
     auto& stage = residentStages_[slot];
     if (stage.generation == meshes.generation) return;
     stage.generation = meshes.generation;
-    constexpr std::array passes{Pass::LegacyUnattributed, Pass::GadgetEffects, Pass::Pipes, Pass::TeleportEffects};
+    constexpr std::array passes{Pass::LegacyUnattributed, Pass::GadgetEffects, Pass::Pipes, Pass::TeleportEffects,
+                                Pass::Secondary};
     const auto pass = passes[slot];
     auto& mesh = stage.geometry;
     mesh.batches.clear();
@@ -746,6 +805,209 @@ class HardwareScene final : public HardwareLevelScene {
       }
     }
     stage.vertices = std::move(vertices);
+    for (const auto& [node, sprite] : meshes.sprites)
+      residentBounds_.billboardHalfWidth = std::max({residentBounds_.billboardHalfWidth,
+          std::abs(sprite.halfExtents[0]), std::abs(sprite.halfExtents[1])});
+    if (slot == 4) {
+      stage.triangleBatch.assign(stage.vertices.size() / 3, 0);
+      for (std::size_t b = 0; b < mesh.batches.size(); ++b)
+        for (GLint v = mesh.batches[b].first; v < mesh.batches[b].first + mesh.batches[b].count; v += 3)
+          stage.triangleBatch[std::size_t(v) / 3] = std::uint32_t(b);
+      stage.indexData.clear();
+    }
+  }
+
+  // Secondary draws its resident meshes through an index list in dispatch order,
+  // interleaved with the camera built billboards and sprites. The list is the only
+  // per-frame mesh data and is uploaded when the order or the visible set changes.
+  void buildSecondarySteps(const PreparedLevelScene& frame, const std::vector<GLint>& starts) {
+    auto& stage = residentStages_[4];
+    const auto& meshes = *frame.residentStages[4];
+    secondarySteps_.clear();
+    secondaryIndices_.clear();
+    spriteInstances_.clear();
+    std::size_t cpuDone = 0;
+    const auto flush = [&](std::size_t upTo) {
+      upTo = std::min(upTo, starts.size() - 1);
+      if (upTo <= cpuDone) return;
+      if (starts[upTo] > starts[cpuDone])
+        secondarySteps_.push_back({0, starts[cpuDone], starts[upTo] - starts[cpuDone], 0});
+      cpuDone = upTo;
+    };
+    for (const auto& item : frame.secondary.residentOrder) {
+      flush(item.cpuDraws);
+      if (item.sprite) {
+        const auto& sprite = frame.secondary.residentSprites[item.spriteIndex];
+        const auto slot = meshes.sprites.find(sprite.node);
+        if (slot == meshes.sprites.end() || !sprite.texture) continue;
+        const auto image = texture(sprite.texture, sprite.texture->width, sprite.texture->height, true,
+                                   sprite.texture->rgba.data());
+        const auto material = materialFor(sprite.state, image);
+        const auto& half = slot->second.halfExtents;
+        if (secondarySteps_.empty() || secondarySteps_.back().kind != 2 || secondarySteps_.back().material != material)
+          secondarySteps_.push_back({2, GLint(spriteInstances_.size()), 0, 0, material});
+        ++secondarySteps_.back().count;
+        spriteInstances_.push_back({{float(slot->second.slot), float(half[0]), float(half[1]), float(half[2])},
+                                    sprite.image, sprite.uv});
+        continue;
+      }
+      const auto found = meshes.nodeRanges.find(item.node);
+      if (found == meshes.nodeRanges.end()) continue;
+      for (const auto& [first, count] : found->second) {
+        for (std::uint32_t t = first; t < first + count && t < stage.triangleBatch.size(); ++t) {
+          const auto batch = stage.triangleBatch[t];
+          if (secondarySteps_.empty() || secondarySteps_.back().kind != 1 || secondarySteps_.back().batch != batch)
+            secondarySteps_.push_back({1, GLint(secondaryIndices_.size()), 0, batch});
+          secondarySteps_.back().count += 3;
+          secondaryIndices_.insert(secondaryIndices_.end(), {3 * t, 3 * t + 1, 3 * t + 2});
+        }
+      }
+    }
+    flush(frame.secondary.draws.size());
+    if (std::getenv("WEBO_SPRITE_DEBUG") && !spriteInstances_.empty() && spriteInstances_ != spriteInstanceData_)
+      std::fprintf(stderr, "DBGSPRITE %zu\n", spriteInstances_.size());
+    uploadSpriteInstances();
+    if (secondaryIndices_ == stage.indexData) return;
+    // 16-bit indices halve the per-frame list whenever the stage's vertices fit.
+    secondaryIndexWide_ = stage.vertices.size() > 65535;
+    const std::size_t width = secondaryIndexWide_ ? sizeof(GLuint) : sizeof(GLushort);
+    const auto bytes = secondaryIndices_.size() * width;
+    std::vector<GLushort> narrow;
+    if (!secondaryIndexWide_) narrow.assign(secondaryIndices_.begin(), secondaryIndices_.end());
+    const void* source = secondaryIndexWide_ ? static_cast<const void*>(secondaryIndices_.data()) : narrow.data();
+    if (!stage.indices) gl_.GenBuffers(1, &stage.indices);
+    gl_.BindVertexArray(stage.geometry.vao);
+    gl_.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, stage.indices);
+    if (secondaryIndices_.size() > stage.indexCapacity) {
+      stage.indexCapacity = std::bit_ceil(std::max<std::size_t>(secondaryIndices_.size(), 1024));
+      gl_.BufferData(GL_ELEMENT_ARRAY_BUFFER, stage.indexCapacity * sizeof(GLuint), nullptr, GL_DYNAMIC_DRAW);
+    }
+    if (bytes) gl_.BufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, bytes, source);
+    profile::glGeometryUpload(profile::SecondaryGeometry, bytes);
+    stage.indexData = secondaryIndices_;
+  }
+
+  // Counter gates and explosion decals are camera-independent quads. The vertex shader projects them as tube
+  // quads, so the buffer is replaced only when a gate digit changes or a decal appears, fades a step or expires.
+  void syncQuads(std::size_t index, Pass pass, std::span<const ResidentQuad> quads) {
+    auto& state = quadPasses_[index];
+    if (std::getenv("WEBO_QUAD_DEBUG")) std::fprintf(stderr, "DBGQUAD %zu quads=%zu\n", index, quads.size());
+    auto& mesh = state.geometry;
+    mesh.batches.clear();
+    std::vector<ResidentVertex> vertices;
+    vertices.reserve(quads.size() * 6);
+    for (const auto& quad : quads) {
+      if (!quad.texture || quad.texture->rgba.empty()) continue;
+      const auto image = texture(quad.texture, quad.texture->width, quad.texture->height, true,
+                                 quad.texture->rgba.data());
+      auto material = materialFor(quad.material, image);
+      if (std::getenv("WEBO_QUAD_ALWAYS")) material.depthFunction = SceneDepthFunction::Always;
+      if (mesh.batches.empty() || mesh.batches.back().material != material)
+        mesh.batches.push_back({material, GLint(vertices.size()), 0, TubeQuad});
+      mesh.batches.back().count += 6;
+      residentBounds_.tubeBias = std::max(residentBounds_.tubeBias, quad.bias);
+      std::array<std::array<float, 3>, 4> corners;
+      for (int i = 0; i < 4; ++i) {
+        corners[i] = xyz(quad.corners[i]);
+        residentBounds_.include(quad.corners[i]);
+      }
+      const std::array<float, 4> tint{quad.tint[0] / 255.0f, quad.tint[1] / 255.0f, quad.tint[2] / 255.0f,
+                                      quad.tint[3] / 255.0f};
+      for (const auto ids : {std::array{0, 1, 2}, std::array{0, 2, 3}})
+        for (const int id : ids) {
+          const auto& p = corners[id];
+          const auto& a = corners[(id + 1) % 4];
+          vertices.push_back({{{p[0], p[1], p[2], float(quad.bias)},
+                               {float(quad.uv[id][0]), float(quad.uv[id][1])}, tint},
+                              {a[0], a[1], a[2], 0}, corners[(id + 2) % 4], corners[(id + 3) % 4], {}});
+        }
+    }
+    const auto bytes = [](const std::vector<ResidentVertex>& v) { return std::as_bytes(std::span(v)); };
+    const auto next = bytes(vertices), old = bytes(state.vertices);
+    if (next.size() == old.size() && std::memcmp(next.data(), old.data(), next.size()) == 0) return;
+    if (!mesh.buffer) {
+      gl_.GenBuffers(1, &mesh.buffer);
+      gl_.GenVertexArrays(1, &mesh.vao);
+      residentAttributes(mesh.vao, mesh.buffer);
+    } else {
+      gl_.BindBuffer(GL_ARRAY_BUFFER, mesh.buffer);
+    }
+    if (vertices.size() > state.capacity) {
+      state.capacity = std::bit_ceil(std::max<std::size_t>(vertices.size(), 64));
+      gl_.BufferData(GL_ARRAY_BUFFER, state.capacity * sizeof(ResidentVertex), nullptr, GL_DYNAMIC_DRAW);
+    }
+    if (!vertices.empty()) gl_.BufferSubData(GL_ARRAY_BUFFER, 0, next.size(), vertices.data());
+    profile::glGeometryUpload(uploadCategory(pass), next.size());
+    if (std::getenv("WEBO_QUAD_DEBUG") && !vertices.empty()) { const auto& v = vertices[0].vertex; std::fprintf(stderr, "DBGV pos %f %f %f bias %f uv %f %f tint %f batches %zu verts %zu\n", v.position[0], v.position[1], v.position[2], v.position[3], v.uv[0], v.uv[1], v.tint[0], mesh.batches.size(), vertices.size()); }
+    state.vertices = std::move(vertices);
+  }
+
+  // Sprite instances change only when a sprite appears, animates or reorders; the camera never touches them.
+  void uploadSpriteInstances() {
+    if (spriteInstances_ == spriteInstanceData_ || !spriteInstanceBuffer_) return;
+    static_assert(std::is_trivially_copyable_v<SpriteInstance>);
+    const auto bytes = spriteInstances_.size() * sizeof(SpriteInstance);
+    gl_.BindVertexArray(spriteInstanceVao_);
+    gl_.BindBuffer(GL_ARRAY_BUFFER, spriteInstanceBuffer_);
+    if (spriteInstances_.size() > spriteInstanceCapacity_) {
+      spriteInstanceCapacity_ = std::bit_ceil(std::max<std::size_t>(spriteInstances_.size(), 64));
+      gl_.BufferData(GL_ARRAY_BUFFER, spriteInstanceCapacity_ * sizeof(SpriteInstance), nullptr, GL_DYNAMIC_DRAW);
+    }
+    if (bytes) gl_.BufferSubData(GL_ARRAY_BUFFER, 0, bytes, spriteInstances_.data());
+    profile::glGeometryUpload(profile::SecondaryGeometry, bytes);
+    spriteInstanceData_ = spriteInstances_;
+  }
+
+  void drawSpriteInstances(std::size_t begin, std::size_t end) {
+    beginMesh(spriteInstanceProgram_, spriteInstance_);
+    bind(2, residentStages_[4].nodeTexture);
+    gl_.ActiveTexture(GL_TEXTURE0);
+    gl_.BindVertexArray(spriteInstanceVao_);
+    gl_.BindBuffer(GL_ARRAY_BUFFER, spriteInstanceBuffer_);
+    const Material* previous = nullptr;
+    for (const auto& step : std::span(secondarySteps_).subspan(begin, end - begin)) {
+      // ES 3.0 has no base-instance draw, so each run starts at a byte offset in the attributes.
+      const auto base = std::size_t(step.first) * sizeof(SpriteInstance);
+      for (GLuint i = 0; i < 3; ++i)
+        gl_.VertexAttribPointer(i, 4, GL_FLOAT, GL_FALSE, sizeof(SpriteInstance),
+                                reinterpret_cast<const void*>(base + i * sizeof(std::array<float, 4>)));
+      setMaterial(step.material, spriteInstance_, previous);
+      previous = &step.material;
+      gl_.DrawArraysInstanced(GL_TRIANGLES, 0, 6, step.count);
+      profile::glDraw();
+    }
+    gl_.BindSampler(0, 0);
+  }
+
+  void drawSecondary() {
+    auto& stage = residentStages_[4];
+    const auto& cpu = geometry(Pass::Secondary);
+    for (std::size_t i = 0; i < secondarySteps_.size();) {
+      if (secondarySteps_[i].kind == 2) {
+        std::size_t end = i;
+        while (end < secondarySteps_.size() && secondarySteps_[end].kind == 2) ++end;
+        drawSpriteInstances(i, end);
+        i = end;
+        continue;
+      }
+      const bool resident = secondarySteps_[i].kind == 1;
+      Geometry run;
+      run.vao = resident ? stage.geometry.vao : cpu.vao;
+      for (; i < secondarySteps_.size() && secondarySteps_[i].kind == (resident ? 1 : 0); ++i) {
+        const auto& step = secondarySteps_[i];
+        if (resident) {
+          run.batches.push_back({stage.geometry.batches[step.batch].material, step.first, step.count,
+                                 stage.geometry.batches[step.batch].projection, true});
+          continue;
+        }
+        for (const auto& batch : cpu.batches) {
+          const GLint first = std::max(step.first, batch.first);
+          const GLint end = std::min(step.first + step.count, batch.first + batch.count);
+          if (first < end) run.batches.push_back({batch.material, first, end - first, Screen, false});
+        }
+      }
+      drawGeometry(run, 0, false, resident ? stage.nodeTexture : 0);
+    }
   }
 
   // Give each editable cell an independently sized slot in a shared buffer.
@@ -913,7 +1175,23 @@ class HardwareScene final : public HardwareLevelScene {
     stage(Pass::GadgetEffects, frame.gadgetEffects);
     stage(Pass::Pipes, frame.pipes);
     stage(Pass::Fluid, frame.fluid);
-    stage(Pass::Secondary, frame.secondary);
+    secondaryResident_ = frame.residentStages[4] && frame.secondary.residentMeshes;
+    if (secondaryResident_) {
+      auto& data = geometry(Pass::Secondary);
+      reset(data);
+      std::vector<GLint> starts;
+      starts.reserve(frame.secondary.draws.size() + 1);
+      for (const auto& draw : frame.secondary.draws) {
+        starts.push_back(GLint(vertices_.size()));
+        append(data, draw.triangle, false, draw.submission.has_value());
+      }
+      starts.push_back(GLint(vertices_.size()));
+      upload(data, GL_STREAM_DRAW, Pass::Secondary);
+      data.key.reset();
+      buildSecondarySteps(frame, starts);
+    } else {
+      stage(Pass::Secondary, frame.secondary);
+    }
     stage(Pass::TeleportEffects, frame.teleportEffects);
     const auto triangles = [&](Pass pass, std::span<const PreparedSceneTriangle> draws) {
       auto& data = geometry(pass);
@@ -923,6 +1201,10 @@ class HardwareScene final : public HardwareLevelScene {
     };
     triangles(Pass::CounterGates, frame.counterGates);
     triangles(Pass::ExplosionMarks, frame.explosionMarks);
+    if (frame.residentQuads) {
+      syncQuads(0, Pass::CounterGates, frame.residentCounterGates);
+      syncQuads(1, Pass::ExplosionMarks, frame.residentDecals);
+    }
     const bool resident = frame.residentPrimary || frame.residentTube ||
         std::ranges::any_of(frame.residentStages, [](const auto* meshes) { return meshes != nullptr; });
     if (resident) {
@@ -1005,7 +1287,11 @@ class HardwareScene final : public HardwareLevelScene {
       }
       setMaterial(m, uniforms, previous);
       previous = &m;
-      gl_.DrawArrays(GL_TRIANGLES, batch.first, batch.count);
+      if (batch.indexed)
+        gl_.DrawElements(GL_TRIANGLES, batch.count, secondaryIndexWide_ ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT,
+                         reinterpret_cast<const void*>(std::uintptr_t(batch.first) *
+                                                       (secondaryIndexWide_ ? sizeof(GLuint) : sizeof(GLushort))));
+      else gl_.DrawArrays(GL_TRIANGLES, batch.first, batch.count);
       profile::glDraw();
     }
     gl_.BindSampler(0, 0);
@@ -1240,7 +1526,7 @@ class HardwareScene final : public HardwareLevelScene {
     } else {
       textureImage(images_[StreamAtlas], sheet.width, sheet.height, GL_RGBA8, GL_RGBA,
                    GL_UNSIGNED_BYTE, sheet.rgba.data());
-      profile::glUpload(sheet.rgba.size());
+      profile::glGeometryUpload(profile::SpriteStream, sheet.rgba.size());
     }
     const auto plane = ActorOcclusionPlane(camera, position).coefficients();
     gl_.Uniform4f(sprite_.plane, float(plane[0]), float(plane[1]), float(plane[2]), float(plane[3]));
@@ -1393,7 +1679,7 @@ class HardwareScene final : public HardwareLevelScene {
   GLint visibilityBounds_ = -1;
   std::array<Geometry, std::size_t(Pass::TeleportEffects) + 1> passes_{};
   Geometry effect_;
-  std::vector<Vertex> vertices_;
+  std::vector<StreamVertex> vertices_;
   GLuint cameraBuffer_ = 0;
   std::optional<CameraUniforms> cameraUniforms_;
   WorldBounds residentBounds_;
@@ -1406,8 +1692,32 @@ class HardwareScene final : public HardwareLevelScene {
     std::uint64_t generation = ~std::uint64_t{0};
     GLuint nodeTexture = 0;
     std::vector<float> nodeData;
+    // Secondary: material batch of every triangle, and the per-frame dispatch index list.
+    std::vector<std::uint32_t> triangleBatch;
+    GLuint indices = 0;
+    std::size_t indexCapacity = 0;
+    std::vector<GLuint> indexData;
   };
-  std::array<ResidentStage, 4> residentStages_;
+  // kind: 0 camera-built draws, 1 resident meshes through the index list, 2 sprite instances.
+  struct SecondaryStep { int kind; GLint first, count; std::uint32_t batch; Material material{}; };
+  struct SpriteInstance {
+    std::array<float, 4> node, image, uv;
+    bool operator==(const SpriteInstance&) const = default;
+  };
+  std::vector<SpriteInstance> spriteInstances_, spriteInstanceData_;
+  GLuint spriteInstanceProgram_ = 0, spriteInstanceBuffer_ = 0, spriteInstanceVao_ = 0;
+  std::size_t spriteInstanceCapacity_ = 0;
+  std::vector<SecondaryStep> secondarySteps_;
+  bool secondaryResident_ = false;
+  std::vector<GLuint> secondaryIndices_;
+  bool secondaryIndexWide_ = false;
+  std::array<ResidentStage, 5> residentStages_;
+  struct QuadPass {
+    Geometry geometry;
+    std::vector<ResidentVertex> vertices;
+    std::size_t capacity = 0;
+  };
+  std::array<QuadPass, 2> quadPasses_;  // Counter gates, explosion decals
   std::vector<GLuint> tubeIndices_, tubeQuadStarts_;
   std::vector<TubePage> tubePages_;
   std::vector<TubeCellDraw> tubeCells_;
@@ -1421,7 +1731,7 @@ class HardwareScene final : public HardwareLevelScene {
   bool drowningProgramWarmed_ = false;
   bool actorDepthReady_ = false, warm_ = true;
   bool drawValidated_ = false;
-  MeshUniforms mesh_{}, residentMesh_{};
+  MeshUniforms mesh_{}, residentMesh_{}, spriteInstance_{};
   struct {
     GLint state, frame, placement, uv, plane, tintStrength, depth, origin, height, rings, patchFluid, visibility;
     GLint eye, rayOrigin, rayDx, rayDy;

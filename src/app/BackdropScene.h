@@ -199,6 +199,21 @@ class BackdropScene {
     std::vector<Draw> draws;
     std::vector<Candidate> candidates;
     std::vector<DrawRange> ranges;
+    // Resident Secondary: mesh nodes in dispatch order, each issued after `cpuDraws` entries of `draws`.
+    // A step with `sprite` set draws residentSprites[spriteIndex] instead of the node's meshes.
+    struct ResidentStep { std::uint64_t node; std::size_t cpuDraws; bool sprite = false; std::size_t spriteIndex = 0; };
+    std::vector<ResidentStep> residentOrder;
+    // Branch-1 sprites on the resident path: the image rectangle and UV corners only. The GPU places the
+    // quad from the node pose and the camera (see kHardwareSpriteInstanceVertex).
+    struct ResidentSprite {
+      std::uint64_t node = 0;
+      const SceneRgbaImage* texture = nullptr;
+      SceneRasterOptions state{};
+      std::array<float, 4> image{};  // Offset X, offset Y, width, height in pixels
+      std::array<float, 4> uv{};     // U and V corners P0..P3 of the native quad
+    };
+    std::vector<ResidentSprite> residentSprites;
+    bool residentMeshes = false;  // meshes live on the GPU; `draws` holds only billboards and sprites
 
     void describeRange(std::size_t first, std::size_t node, const std::string& material,
                        DrawKind kind) {
@@ -245,7 +260,8 @@ class BackdropScene {
   std::uint64_t meshRevision() const { return meshRevision_; }
   // Animated roots become node-local triangles; residentStageNodes then poses their nodes.
   std::vector<ResidentPrimaryTriangle> prepareResidentStageMeshes(
-      const AssetLibrary&, Stage, std::vector<std::array<double, 6>>* nodeBounds = nullptr) const;
+      const AssetLibrary&, Stage, std::vector<std::array<double, 6>>* nodeBounds = nullptr,
+      ResidentStageMeshes* secondary = nullptr) const;
   std::vector<ResidentNode> residentStageNodes(Stage, const std::array<double, 3>& eyeWorld) const;
   // residentMeshes leaves the meshes of Legacy, GadgetEffect, FluidPipe and
   // TeleportEffect to prepareResidentStageMeshes and returns only the rest.

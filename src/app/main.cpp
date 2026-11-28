@@ -986,12 +986,18 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
   std::vector<app::ResidentPrimaryTriangle> residentPrimary;
   // World-space meshes of the Legacy, GadgetEffect, FluidPipe and TeleportEffect stages.
   constexpr std::array residentStageIds{BackdropStage::LegacyUnattributed, BackdropStage::GadgetEffect,
-                                        BackdropStage::FluidPipe, BackdropStage::TeleportEffect};
+                                        BackdropStage::FluidPipe, BackdropStage::TeleportEffect,
+                                        BackdropStage::Secondary};
   std::array<app::ResidentStageMeshes, residentStageIds.size()> residentStages;
   std::uint64_t residentStageRevision = ~std::uint64_t{0};
   const auto prepareCpuGeometry = [&](const app::PreparedLevelScene& frame, bool primary, bool tube,
                                       bool stages = false) {
     const auto& camera = frame.camera;
+    if (frame.residentQuads && frame.counterGates.empty() && frame.explosionMarks.empty()) {
+      // The hardware scene projects gates and decals itself; software and queries need the triangles.
+      if (world) frame.counterGates = scene->prepareCounterGates(camera, *library, world->setup().counterGates);
+      frame.explosionMarks = scene->prepareExplosionDecals(camera);
+    }
     if (stages && backdrop) {
       // The resident stages hold only billboards on the CPU. Queries and the
       // software fallback need their meshes in this pose too.
@@ -1002,6 +1008,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
       frame.gadgetEffects = full(BackdropStage::GadgetEffect);
       frame.pipes = full(BackdropStage::FluidPipe);
       frame.teleportEffects = full(BackdropStage::TeleportEffect);
+      frame.secondary = full(BackdropStage::Secondary);
       frame.cpuStagesComplete = true;
     }
     if (primary && backdrop) {
@@ -1054,8 +1061,9 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
           residentStageRevision = backdrop->meshRevision();
           for (std::size_t i = 0; i < residentStages.size(); ++i) {
             residentStages[i].nodeBounds.clear();
+            residentStages[i].nodeRanges.clear();
             residentStages[i].triangles = backdrop->prepareResidentStageMeshes(
-                *library, residentStageIds[i], &residentStages[i].nodeBounds);
+                *library, residentStageIds[i], &residentStages[i].nodeBounds, &residentStages[i]);
             ++residentStages[i].generation;
           }
         }
@@ -1094,8 +1102,14 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
       if (describeComparison || (prepareGpuScene && world && args.shot.empty()))
         frame.hatchQueries = backdrop->prepareHatchQueries(camera);
     }
-    if (world) frame.counterGates = scene->prepareCounterGates(camera, *library, world->setup().counterGates);
-    frame.explosionMarks = scene->prepareExplosionDecals(camera);
+    if (useResidentGeometry) {
+      frame.residentQuads = true;
+      if (world) frame.residentCounterGates = scene->prepareCounterGateQuads(*library, world->setup().counterGates);
+      frame.residentDecals = scene->explosionDecalQuads();
+    } else {
+      if (world) frame.counterGates = scene->prepareCounterGates(camera, *library, world->setup().counterGates);
+      frame.explosionMarks = scene->prepareExplosionDecals(camera);
+    }
     if (drawActors || world)
       frame.actors = scene->prepareActors(camera, options, *library, bool(world));
     frame.particles = scene->prepareDeathParticles(camera, *library);

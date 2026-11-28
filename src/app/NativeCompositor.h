@@ -301,7 +301,7 @@ class GlCompositor {
     gl_.BindTexture(GL_TEXTURE_2D, texture);
     gl_.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, image.width, image.height, 0,
                    GL_RGBA, GL_UNSIGNED_BYTE, image.rgba.data());
-    profile::glUpload(image.rgba.size());
+    profile::glGeometryUpload(profile::HudUpload, image.rgba.size());
   }
 
   GLuint texture(const Image& image) {
@@ -429,7 +429,7 @@ class GlCompositor {
     }
     bind(3, iconTaps_);
     gl_.TexImage2D(GL_TEXTURE_2D, 0, GL_RG32I, int(taps_.size()), 1, 0, GL_RG_INTEGER, GL_INT, taps_.data());
-    profile::glUpload(taps_.size() * sizeof(taps_[0]));
+    profile::glGeometryUpload(profile::HudUpload, taps_.size() * sizeof(taps_[0]));
     rect({left, top, width, height}, sheet.alpha == AlphaMode::Additive ? AddRgb : RoundRgb,
          IconTaps, texture(sheet));
   }
@@ -495,7 +495,7 @@ class GlCompositor {
     }
     bind(0, hover_);
     gl_.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, hoverBytes_.data());
-    profile::glUpload(hoverBytes_.size());
+    profile::glGeometryUpload(profile::HudUpload, hoverBytes_.size());
     rect({left, top, width, height}, AddRgb, Point, hover_, {0, 0, width, height});
   }
 

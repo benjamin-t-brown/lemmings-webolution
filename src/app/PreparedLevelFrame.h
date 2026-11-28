@@ -31,13 +31,17 @@ struct PreparedLevelScene {
   mutable std::shared_ptr<const TubeScene::PreparedTube> tube;
   const std::vector<ResidentPrimaryTriangle>* residentPrimary = nullptr;
   // Legacy, GadgetEffect, FluidPipe and TeleportEffect meshes in world space.
-  std::array<const ResidentStageMeshes*, 4> residentStages{};
+  std::array<const ResidentStageMeshes*, 5> residentStages{};
   // Poses of the animated nodes in each resident stage, rebuilt every frame.
-  std::array<std::vector<ResidentNode>, 4> residentNodes;
+  std::array<std::vector<ResidentNode>, 5> residentNodes;
   mutable bool cpuStagesComplete = false;
   std::optional<TubeScene::ResidentRoute> residentTube;
   mutable std::function<void(const PreparedLevelScene&, bool includeTube)> prepareCpuGeometry;
-  std::vector<PreparedSceneTriangle> counterGates, explosionMarks;
+  // Software and queries draw these camera-projected triangles; the hardware path uses the world-space quads
+  // instead and fills the triangles only when ensureCpuGeometry materializes them.
+  mutable std::vector<PreparedSceneTriangle> counterGates, explosionMarks;
+  bool residentQuads = false;
+  std::vector<ResidentQuad> residentCounterGates, residentDecals;
   TubeScene::PreparedActors actors;
   std::vector<PreparedHatchQuery> hatchQueries;
   TubeScene::PreparedParticles particles;

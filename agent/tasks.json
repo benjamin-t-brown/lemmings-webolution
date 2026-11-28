@@ -40417,6 +40417,28 @@
           "blocker": "The native build and smoke gate passed. The current Emscripten build\u2019s headless browser attempt timed out at Runtime.enable before Start. Acceptance requires an interactive lead run of the retained harness with browser logs, canvas frames, parity diagnostics, and fallback results for gl-web-001."
         }
       ]
+    },
+    {
+      "id": "readme-shots-001",
+      "title": "Refresh the README screenshots after the logo, GL and portrait work",
+      "status": "ready",
+      "depends_on": [
+        "menu-logo-001",
+        "gl-perf-005",
+        "portrait-map-results-001",
+        "gl-web-001"
+      ],
+      "requires_original_execution": false,
+      "verification": "smoke",
+      "stop_after_review": false,
+      "kind": "implementation",
+      "user_authorized": true,
+      "scope": "User request (2026-11-28): once the queued work is in, update the README screenshots. They are the public-main overlay files release/main/docs/screenshots/main-menu.png (640x480), gameplay-landscape.png (640x480) and gameplay-portrait.png (390x780), shown by release/main/README.md and pinned by hash in SCREENSHOT_HASHES in scripts/export_main.py. Recapture all three from the source-built clone of this tree with the default renderer: the main menu with the WEBOLUTION logo, the same rotating-tower level and a similar pose in landscape with lemmings walking and the skill panel visible, and the same level in phone portrait from a headless browser run of the Emscripten build on WebGL2 with the touch skill panel at the bottom. Keep the sizes and framing of the old images, replace the files in place, update their SCREENSHOT_HASHES entries, and fix the README alt text that still names the Lemmings Revolution logo. Use a private save root and never the installed or normal save. Claude workers run on a hidden desktop where native GL windows and headless Chrome (--headless, --in-process-gpu, --use-angle=swiftshader) work; start the browser capture from build/gl-presenter-web-001/lead-browser-check.mjs with DevTools device metrics and touch emulation. Difficulty: routine. Recommended model: Sonnet. Reason: captures and two small file edits. Playable v1, per agent/IMPLEMENTATION_PLAN.md and AGENTS.md 'Project lead direction'. Evidence of failure: the playtest ledgers under docs/playtest/. Use retained evidence and the static REA profile for what the original does; where static evidence is insufficient choose the simplest behavior that is correct for a player and label it provisional. No original execution, debugger, hooks or capture. Use a private temporary save path; never the installed or normal user save. No subagents or concurrent writers; no queue, verifier, controller or shared-instruction edits. Short report under docs/scratch/ with the production call path, limitations and a two-line handoff. Finish needs_review. Replay policy: a promoted recording that diverges only because of this task's intended fix does not block acceptance; name it with step and reason in the report and the lead retires it. Never edit, rename or weaken a recording or the replay check. Gate (AGENTS.md \"Verification tiers\"): the supervisor runs the smoke profile. Do not add before/after replay fixtures, frozen-source builds, identity checks or per-task scripted routes. The recorded human wins under docs/playtest/replays/ are the regression routes: run `webolution --game-dir \"Lemmings Revolution\" --replay <file>` on the ones for levels this change can affect and report each result; if an intended change makes one diverge, say why and leave the file alone. Before finishing, build the smoke_tests target and run the smoke-labelled tests, not only the game executable. End the report with a what-to-check note: level, action, expected result. Disk space: never copy the game installation or its large files (lemmings.box, the AVI files, the disc image); read them from the registered Lemmings Revolution folder, or hard-link them with os.link when a separate game folder is needed. Before finishing, delete the probe and scratch executables and object files you built under build/<task-id>/; keep their sources, logs and frames.",
+      "acceptance": [
+        "release/main/docs/screenshots holds new main-menu.png and gameplay-landscape.png at 640x480 and gameplay-portrait.png at 390x780, captured from this tree with the default renderer, showing the WEBOLUTION logo, landscape play with the skill panel and portrait play on WebGL2 with the touch skill panel, shown by the files and the capture logs under build/.",
+        "SCREENSHOT_HASHES in scripts/export_main.py matches the new files, the README alt text describes them, and python scripts/export_main.py reports Export scan passed, shown by its log under build/.",
+        "The smoke profile passes and the report ends with a what-to-check note."
+      ]
     }
   ]
 }

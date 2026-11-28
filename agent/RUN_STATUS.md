@@ -18,6 +18,7 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 - gl-perf-005: **ready** — OpenGL performance: resident scene pass 3, layout sizing, queries, HUD and final limits
 - portrait-map-results-001: **ready** — Phone portrait: level-select map with enlarged node touch targets, and portrait results screen
 - gl-web-001: **ready** — OpenGL web: the finished GL renderer on WebGL2, with the parked presenter of gl-presenter-web-001
+- readme-shots-001: **ready** — Refresh the README screenshots after the logo, GL and portrait work
 
 ## Recently completed queue entries
 

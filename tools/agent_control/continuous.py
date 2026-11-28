@@ -568,7 +568,7 @@ def positive(value):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--backend', choices=['codex', 'claude'], required=True)
+    parser.add_argument('--backend', choices=['codex', 'claude', 'agy'], required=True)
     parser.add_argument('--review-backend', choices=['codex', 'claude'])
     parser.add_argument('--minutes', type=int, choices=range(1, 61), default=60, metavar='1..60')
     parser.add_argument('--verification-minutes', type=int, choices=range(1, 121), default=60, metavar='1..120')
@@ -581,6 +581,8 @@ def main(argv=None):
     parser.add_argument('--execute', action='store_true')
     parser.add_argument('--allow-dirty', action='store_true')
     args = parser.parse_args(argv)
+    if args.backend == 'agy' and not args.review_backend:
+        args.review_backend = 'claude'  # agy runs workers only; plans and reviews need read-only tools
     if args.max_cycles < 0:
         parser.error('--max-cycles must be zero or positive')
     queue = json.loads(worker.QUEUE.read_text())

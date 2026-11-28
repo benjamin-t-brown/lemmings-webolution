@@ -84,9 +84,12 @@ def model_settings(backend, registry):
     if not isinstance(model, str) or not model.strip() or model != model.strip():
         raise ValueError(f'Missing explicit model for {backend} in agent/tools.windows.json')
     allowed = {'codex': ('low', 'medium', 'high', 'xhigh', 'max'),
-               'claude': ('low', 'medium', 'high', 'xhigh', 'max')}
+               'claude': ('low', 'medium', 'high', 'xhigh', 'max'),
+               'agy': ('low', 'medium', 'high', 'xhigh')}
     if effort not in allowed[backend]:
         raise ValueError(f'Missing or unsupported explicit effort for {backend}')
+    if backend == 'agy' and not model.endswith('-' + effort):
+        raise ValueError('agy model IDs carry the effort; the pinned model and effort disagree')
     if model.lower() in ('default', 'auto', 'opus', 'sonnet', 'haiku', 'best', 'opusplan'):
         raise ValueError('Use a versioned model ID, not a moving alias')
     if backend == 'claude':
@@ -122,6 +125,12 @@ CLAUDE_WORKER_DENY = [
 # Claude workers have no OS sandbox; their windows go to this hidden desktop (user report 2026-11-28).
 WORKER_DESKTOP = 'webolution-agents'
 
+# agy deny rules did not hold against a command(*) allow in a lead test (2026-11-28), and a refused
+# tool ends an agy run, so agy workers allow every command inside agy's terminal sandbox, which keeps
+# out network access and writes outside the workspace or to .git.
+AGY_WORKER_SETTINGS = {'agentMode': '', 'enableTerminalSandbox': True,
+                       'permissions': {'allow': ['command(*)']}}
+
 
 def command_for(backend, registry, run_dir, *, read_only=False, schema=None, task=None, role=None):
     selected = model_settings(backend, registry)
@@ -149,6 +158,13 @@ def command_for(backend, registry, run_dir, *, read_only=False, schema=None, tas
         if schema:
             command[-1:-1] = ['--output-schema', str(schema)]
         return command
+    if backend == 'agy':
+        if read_only:
+            raise ValueError('agy runs implementation workers only; review with codex or claude')
+        # The full prompt goes in prompt.txt; the command line carries only a pointer to it.
+        return [executable, '--print', 'Read ' + str(run_dir / 'prompt.txt') + ' and carry it out exactly.',
+                '--model', selected['model'], '--output-format', 'stream-json',
+                '--settings', json.dumps(AGY_WORKER_SETTINGS), '--sandbox', '--disable-slash-commands']
     # Workers may build, run the clone and run their own scripts (user decision 2026-11-25);
     # deny rules keep out git writes, network installs and the original game.
     # Planning/review retain read-only file tools plus explicitly scoped static MCP.
@@ -193,6 +209,21 @@ def make_prompt(task, minutes, backend):
             'measuring until every criterion is met or about 10 minutes remain; never stop to hand '
             'off while time remains. '
             if backend == 'claude' else '')
+    if backend == 'agy':
+        bash = ('agy workers run shell commands in Windows PowerShell 5.1 inside a terminal sandbox: no '
+                'network, no writes outside the repository and none to .git, so git is read-only '
+                '(status, diff, log, show) and installs are impossible. PowerShell 5.1 has no && or ||; '
+                'use ; and if ($?). Build with powershell -NoProfile -File scripts/Invoke-Ucrt64.ps1 '
+                'followed by the quoted cmake command, and run built executables after '
+                '$env:PATH = "C:/progs/msys2/ucrt64/bin;" + $env:PATH. Windows you open appear on a '
+                'hidden desktop: they draw and time normally, GL included, but never get input focus, so '
+                'do not rely on focus. A refused command ends your run, so never attempt git writes, '
+                'network access, installs or the original game. The rea_static MCP tools are not '
+                'available to agy workers; use retained evidence instead. '
+                'The budget is wall-clock time: run Get-Date at the start and again whenever you are '
+                'unsure how much is left. Ending early with criteria unmet fails the attempt, so keep '
+                'implementing and measuring until every criterion is met or about 10 minutes remain; '
+                'never stop to hand off while time remains. ')
     return (f'{instructions}\n\nAssigned task:\n{json.dumps(task, indent=2)}\n\n'
             f'Complete only this task. Worker budget is {minutes:.1f} minutes. '
             'After you exit the supervisor runs the smoke gate with its own budget: report it as '
@@ -225,6 +256,13 @@ def successful_transcript(backend, path):
                 if event.get('type') in ('turn.failed', 'error'):
                     return False
                 completed |= event.get('type') == 'turn.completed'
+            elif backend == 'agy':
+                if event.get('event') == 'result':
+                    result = event.get('result') or {}
+                    # A refused tool ends an agy run with SUCCESS and denied_actions.
+                    completed = result.get('status') == 'SUCCESS' and not result.get('denied_actions')
+                    if not completed:
+                        return False
             elif event.get('type') == 'result':
                 completed = event.get('subtype') == 'success' and not event.get('is_error', False)
                 if not completed:
@@ -283,7 +321,7 @@ def capture(run_dir, label, registry):
 
 def main(argv=None, *, lease=None, result_sink=None, overall_deadline=float("inf")):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--backend', choices=['claude', 'codex'], required=True)
+    parser.add_argument('--backend', choices=['claude', 'codex', 'agy'], required=True)
     parser.add_argument('--task', required=True)
     parser.add_argument('--minutes', type=int, choices=range(1, 61), default=60, metavar='1..60')
     parser.add_argument('--verification-minutes', type=int, choices=range(1, 121), default=60, metavar='1..120')
@@ -342,7 +380,7 @@ def main(argv=None, *, lease=None, result_sink=None, overall_deadline=float("inf
                                     stdout_path=run_dir / 'worker.jsonl',
                                     stderr_path=run_dir / 'worker.stderr.log',
                                     deadline=deadline, stop_path=stop,
-                                    desktop=WORKER_DESKTOP if args.backend == 'claude' else None)
+                                    desktop=WORKER_DESKTOP if args.backend in ('claude', 'agy') else None)
         worker = result['worker']
         if control_hashes() != controls_before:
             raise RuntimeError('Worker changed supervisor controls/instructions; verification refused')

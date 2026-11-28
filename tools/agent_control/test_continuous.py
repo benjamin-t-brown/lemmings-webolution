@@ -514,6 +514,30 @@ class LoopTests(unittest.TestCase):
         self.assertNotIn('--allowedTools', review)
         self.assertEqual(review[review.index('--tools') + 1], 'Read,Glob,Grep')
 
+    def test_agy_worker_is_sandboxed_and_review_refused(self):
+        registry = {'agent_models': {'agy': {'model': 'gemini-4-hydrogen-high', 'effort': 'high'}},
+                    'tools': {'agy': {'path': sys.executable}}}
+        cmd = worker.command_for('agy', registry, self.root)
+        self.assertIn('--sandbox', cmd)
+        self.assertEqual(cmd[cmd.index('--model') + 1], 'gemini-4-hydrogen-high')
+        self.assertEqual(json.loads(cmd[cmd.index('--settings') + 1]), worker.AGY_WORKER_SETTINGS)
+        self.assertIn(str(self.root / 'prompt.txt'), cmd[cmd.index('--print') + 1])
+        self.assertNotIn('--dangerously-skip-permissions', cmd)
+        with self.assertRaises(ValueError):
+            worker.command_for('agy', registry, self.root, read_only=True)
+        registry['agent_models']['agy']['effort'] = 'low'
+        with self.assertRaises(ValueError):
+            worker.model_settings('agy', registry)
+
+    def test_agy_denied_action_is_not_success(self):
+        path = self.root / 'agy.jsonl'
+        ok = {'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'done'}}
+        path.write_text(json.dumps(ok) + '\n', encoding='utf-8')
+        self.assertTrue(worker.successful_transcript('agy', path))
+        ok['result']['denied_actions'] = [{'action': 'command', 'display_name': 'Bash'}]
+        path.write_text(json.dumps(ok) + '\n', encoding='utf-8')
+        self.assertFalse(worker.successful_transcript('agy', path))
+
     def test_model_pins_fail_closed(self):
         for backend in ('codex', 'claude'):
             with self.assertRaises(ValueError):

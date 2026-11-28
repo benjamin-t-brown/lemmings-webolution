@@ -8,6 +8,10 @@
     "claude": {
       "model": "claude-sonnet-5-5",
       "effort": "high"
+    },
+    "agy": {
+      "model": "gemini-4-hydrogen-high",
+      "effort": "high"
     }
   },
   "inspected_date": "2026-10-29",
@@ -90,6 +94,11 @@
       "activate": "source C:/progs/emsdk/emsdk_env.sh (bash) or C:/progs/emsdk/emsdk_env.ps1",
       "node": "C:/progs/emsdk/node/22.16.0_64bit/bin/node.exe",
       "purpose": "WebAssembly build; SDL2 2.32.10 port already cached, do not download ports"
+    },
+    "agy": {
+      "path": "C:/Users/bbrown/AppData/Local/agy/bin/agy.exe",
+      "version": "1.5.19",
+      "auth": "signed in by the user; no credentials inspected"
     }
   },
   "runtime_bin": "C:/progs/msys2/ucrt64/bin",

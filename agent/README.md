@@ -206,6 +206,12 @@ and a worker script could reach what the deny rules refuse, so AGENTS.md stays t
 Claude workers run on a hidden Windows desktop (`WORKER_DESKTOP`, created by
 `winjob.hidden_desktop`), so windows they open draw normally but never show on or
 take focus from the user's desktop.
+agy workers (`--backend agy`, Google's Antigravity CLI, user request 2026-11-28) run
+in agy's terminal sandbox (no network, no writes outside the repository or to .git)
+on the same hidden desktop, with every command allowed inside it: agy deny rules did
+not hold against a catch-all allow in a lead test, and a refused tool ends an agy run.
+agy has no read-only mode here, so plans and reviews default to `--review-backend
+claude`, and the static REA profile is not available to agy workers.
 Planning/review retain read-only file tools. All authorized roles use the explicit
 project-owned static REA profile; hooks/plugins and inherited settings stay isolated.
 No permission bypass is added. Current scope is in AGENTS.md; exact launch behavior

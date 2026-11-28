@@ -141,6 +141,17 @@ AGY_WORKER_SETTINGS = {
     },
 }
 
+# Read-only agy passes (plan/review, user request 2026-11-28): allow read_file inside the
+# repository only; explicitly deny write_file and command.
+AGY_READONLY_SETTINGS = {
+    'agentMode': '',
+    'enableTerminalSandbox': False,
+    'permissions': {
+        'allow': [f'read_file({ROOT.as_posix()}/)'],
+        'deny': ['write_file(*)', 'command(*)'],
+    },
+}
+
 
 def command_for(backend, registry, run_dir, *, read_only=False, schema=None, task=None, role=None):
     selected = model_settings(backend, registry)
@@ -169,12 +180,14 @@ def command_for(backend, registry, run_dir, *, read_only=False, schema=None, tas
             command[-1:-1] = ['--output-schema', str(schema)]
         return command
     if backend == 'agy':
-        if read_only:
-            raise ValueError('agy runs implementation workers only; review with codex or claude')
         # The full prompt goes in prompt.txt; the command line carries only a pointer to it.
-        return [executable, '--print', 'Read ' + str(run_dir / 'prompt.txt') + ' and carry it out exactly.',
-                '--model', selected['model'], '--output-format', 'stream-json',
-                '--settings', json.dumps(AGY_WORKER_SETTINGS), '--disable-slash-commands']
+        settings = AGY_READONLY_SETTINGS if read_only else AGY_WORKER_SETTINGS
+        command = [executable, '--print', 'Read ' + str(run_dir / 'prompt.txt') + ' and carry it out exactly.',
+                   '--model', selected['model'], '--output-format', 'json' if schema else 'stream-json',
+                   '--settings', json.dumps(settings), '--disable-slash-commands']
+        if schema:
+            command += ['--json-schema', str(schema)]
+        return command
     # Workers may build, run the clone and run their own scripts (user decision 2026-11-25);
     # deny rules keep out git writes, network installs and the original game.
     # Planning/review retain read-only file tools plus explicitly scoped static MCP.

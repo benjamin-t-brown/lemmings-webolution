@@ -102,6 +102,22 @@ def claude_structured_result(response):
     return answer
 
 
+def agy_structured_result(response):
+    """agy --output-format json --json-schema returns a result object with structured_output."""
+    if not isinstance(response, dict):
+        raise ValueError('agy response must be a JSON object')
+    if response.get('status') != 'SUCCESS' or response.get('denied_actions'):
+        raise ValueError('agy result was not successful; inspect response.jsonl')
+    answer = response.get('structured_output')
+    if not isinstance(answer, dict):
+        raw = response.get('response')
+        if isinstance(raw, str) and raw.strip():
+            answer = json.loads(raw)
+    if not isinstance(answer, dict):
+        raise ValueError('agy result is missing a structured output object')
+    return answer
+
+
 def validate(value, schema):
     """Validate the small closed schema vocabulary used above, without packages."""
     if 'anyOf' in schema:
@@ -363,6 +379,9 @@ class Controller:
                   'use it for read commands only (Get-Content, Select-String, rg, dir, git show/diff/log/status) '
                   'and view retained images directly; that is permitted and expected, and lacking another '
                   'reader is not a blocker. '
+                  'On the agy backend, only read_file is permitted (write_file and run_command are denied): '
+                  'read logs, before-diff.txt, source files and retained PNG images directly with read_file '
+                  'and do not call run_command. '
                   'Return only the requested JSON. Report blockers truthfully. Passing source '
                   'tests alone does not prove original-game fidelity. Never reopen user-parked '
                   'work or relax acceptance criteria. Evidence paths must be existing repo-relative '
@@ -408,6 +427,9 @@ class Controller:
             if not worker.successful_transcript(backend, phase / 'response.jsonl'):
                 raise StopLoop('blocked', f'{phase_name} did not finish successfully')
             answer = json.loads((phase / 'last-message.txt').read_text(encoding='utf-8'))
+        elif backend == 'agy':
+            response = json.loads((phase / 'response.jsonl').read_text(encoding='utf-8'))
+            answer = agy_structured_result(response)
         else:
             response = json.loads((phase / 'response.jsonl').read_text(encoding='utf-8'))
             answer = claude_structured_result(response)
@@ -569,7 +591,7 @@ def positive(value):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--backend', choices=['codex', 'claude', 'agy'], required=True)
-    parser.add_argument('--review-backend', choices=['codex', 'claude'])
+    parser.add_argument('--review-backend', choices=['codex', 'claude', 'agy'])
     parser.add_argument('--minutes', type=int, choices=range(1, 61), default=60, metavar='1..60')
     parser.add_argument('--verification-minutes', type=int, choices=range(1, 121), default=60, metavar='1..120')
     parser.add_argument('--review-minutes', type=int, choices=range(1, 61), default=10, metavar='1..60')
@@ -581,8 +603,6 @@ def main(argv=None):
     parser.add_argument('--execute', action='store_true')
     parser.add_argument('--allow-dirty', action='store_true')
     args = parser.parse_args(argv)
-    if args.backend == 'agy' and not args.review_backend:
-        args.review_backend = 'claude'  # agy runs workers only; plans and reviews need read-only tools
     if args.max_cycles < 0:
         parser.error('--max-cycles must be zero or positive')
     queue = json.loads(worker.QUEUE.read_text())

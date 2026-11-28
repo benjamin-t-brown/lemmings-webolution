@@ -514,12 +514,13 @@ class LoopTests(unittest.TestCase):
         self.assertNotIn('--allowedTools', review)
         self.assertEqual(review[review.index('--tools') + 1], 'Read,Glob,Grep')
 
-    def test_agy_worker_settings_and_review_refused(self):
+    def test_agy_worker_and_readonly_review_settings(self):
         registry = {'agent_models': {'agy': {'model': 'gemini-4-hydrogen-high', 'effort': 'high'}},
                     'tools': {'agy': {'path': sys.executable}}}
         cmd = worker.command_for('agy', registry, self.root)
         self.assertNotIn('--sandbox', cmd)
         self.assertEqual(cmd[cmd.index('--model') + 1], 'gemini-4-hydrogen-high')
+        self.assertEqual(cmd[cmd.index('--output-format') + 1], 'stream-json')
         settings = json.loads(cmd[cmd.index('--settings') + 1])
         self.assertEqual(settings, worker.AGY_WORKER_SETTINGS)
         self.assertIs(settings['enableTerminalSandbox'], False)
@@ -528,11 +529,30 @@ class LoopTests(unittest.TestCase):
         self.assertIn(f'write_file({(worker.ROOT / "Lemmings Revolution").as_posix()}/)', settings['permissions']['deny'])
         self.assertIn(str(self.root / 'prompt.txt'), cmd[cmd.index('--print') + 1])
         self.assertNotIn('--dangerously-skip-permissions', cmd)
-        with self.assertRaises(ValueError):
-            worker.command_for('agy', registry, self.root, read_only=True)
+        schema = self.root / 'schema.json'
+        review = worker.command_for('agy', registry, self.root, read_only=True, schema=schema)
+        self.assertEqual(review[review.index('--output-format') + 1], 'json')
+        self.assertEqual(review[review.index('--json-schema') + 1], str(schema))
+        self.assertNotIn('--dangerously-skip-permissions', review)
+        ro = json.loads(review[review.index('--settings') + 1])
+        self.assertEqual(ro, worker.AGY_READONLY_SETTINGS)
+        self.assertEqual(ro['permissions']['allow'], [f'read_file({worker.ROOT.as_posix()}/)'])
+        self.assertIn('write_file(*)', ro['permissions']['deny'])
+        self.assertIn('command(*)', ro['permissions']['deny'])
         registry['agent_models']['agy']['effort'] = 'low'
         with self.assertRaises(ValueError):
             worker.model_settings('agy', registry)
+
+    def test_agy_structured_result_validation(self):
+        good = {'status': 'SUCCESS', 'structured_output': {'decision': 'accept', 'reason': 'ok', 'checks': []}}
+        self.assertEqual(loop.agy_structured_result(good), good['structured_output'])
+        fallback = {'status': 'SUCCESS', 'response': json.dumps(good['structured_output'])}
+        self.assertEqual(loop.agy_structured_result(fallback), good['structured_output'])
+        for bad in (None, [], {}, {'status': 'ERROR', 'structured_output': {}},
+                    {'status': 'SUCCESS', 'denied_actions': [{'action': 'command'}], 'structured_output': {}},
+                    {'status': 'SUCCESS', 'response': ''}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                loop.agy_structured_result(bad)
 
     def test_agy_denied_action_is_not_success(self):
         path = self.root / 'agy.jsonl'

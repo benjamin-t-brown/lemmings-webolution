@@ -211,9 +211,11 @@ without an OS sandbox (user approval 2026-11-28 after `agy --sandbox` failed wit
 `-1073741502` on Windows) on the same hidden desktop, matching Claude workers: `command(*)`
 and repo-scoped `write_file` are allowed, `write_file` to `.git/` and `Lemmings Revolution/`
 is denied, and AGENTS.md remains the rule. A refused tool ends an agy run.
-agy has no read-only mode here, so plans and reviews default to `--review-backend
-claude` (pass `--review-backend codex` if Claude is at quota), and the static REA profile
-is not available to agy workers.
+agy read-only planning and review passes (`--review-backend agy`, default when `--backend agy`,
+user request 2026-11-28) use `read_file`-only repo permissions (with `write_file(*)` and
+`command(*)` denied) and `--json-schema` structured output; `--review-backend claude` or
+`--review-backend codex` remain explicit overrides. The static REA profile is not available
+to agy passes.
 Planning/review retain read-only file tools. All authorized roles use the explicit
 project-owned static REA profile; hooks/plugins and inherited settings stay isolated.
 No permission bypass is added. Current scope is in AGENTS.md; exact launch behavior

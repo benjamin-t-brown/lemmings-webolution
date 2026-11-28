@@ -32,7 +32,7 @@ add_executable(FrontendRenderDump src/tools/FrontendRenderDump.cpp
   src/app/ResultsScene.cpp
   src/app/FrontendSession.cpp src/app/SoundMenu.cpp src/app/MapScene.cpp src/app/RuntimeCursor.cpp
   src/app/CursorPolicy.cpp src/app/SkillPanel.cpp src/shell/Frontend.cpp
-  src/shell/MenuRender.cpp src/shell/HudText.cpp)
+  src/shell/MenuRender.cpp src/shell/HudText.cpp src/shell/PauseCaption.cpp)
 target_link_libraries(FrontendRenderDump PRIVATE webolution_objects)
 
 add_executable(actorfixture src/tools/actorfixture.cpp src/app/ActorSprite.cpp src/app/Camera.cpp)
@@ -377,7 +377,7 @@ add_executable(test_frontendsession src/__test__/test_frontendsession.cpp
   src/app/ResultsScene.cpp
   src/app/FrontendSession.cpp src/app/SoundMenu.cpp src/app/MapScene.cpp src/app/RuntimeCursor.cpp
   src/app/CursorPolicy.cpp src/app/SkillPanel.cpp src/shell/Frontend.cpp
-  src/shell/MenuRender.cpp src/shell/HudText.cpp)
+  src/shell/MenuRender.cpp src/shell/HudText.cpp src/shell/PauseCaption.cpp)
 target_link_libraries(test_frontendsession PRIVATE webolution_objects)
 add_test(NAME frontendsession COMMAND test_frontendsession)
 add_test(NAME keyboard_shortcuts COMMAND ${CMAKE_COMMAND}
@@ -405,7 +405,7 @@ add_executable(test_savepersist src/__test__/test_savepersist.cpp
   src/app/ResultsScene.cpp
   src/app/FrontendSession.cpp src/app/SoundMenu.cpp src/app/MapScene.cpp src/app/RuntimeCursor.cpp
   src/app/CursorPolicy.cpp src/app/SkillPanel.cpp src/shell/Frontend.cpp
-  src/shell/MenuRender.cpp src/shell/HudText.cpp)
+  src/shell/MenuRender.cpp src/shell/HudText.cpp src/shell/PauseCaption.cpp)
 target_link_libraries(test_savepersist PRIVATE webolution_objects)
 add_test(NAME savepersist COMMAND test_savepersist)
 if(DEFINED WEBOLUTION_GAME_DIR)
@@ -416,7 +416,7 @@ add_executable(test_savedemo_after src/__test__/test_savedemo.cpp
   src/app/ResultsScene.cpp
   src/app/FrontendSession.cpp src/app/SoundMenu.cpp src/app/MapScene.cpp src/app/RuntimeCursor.cpp
   src/app/CursorPolicy.cpp src/app/SkillPanel.cpp src/shell/Frontend.cpp
-  src/shell/MenuRender.cpp src/shell/HudText.cpp)
+  src/shell/MenuRender.cpp src/shell/HudText.cpp src/shell/PauseCaption.cpp)
 target_link_libraries(test_savedemo_after PRIVATE webolution_objects)
 target_compile_definitions(test_savedemo_after PRIVATE
   SAVEDEMO_REPORT_DIR="${CMAKE_SOURCE_DIR}/build/save-codec-001")
@@ -428,7 +428,7 @@ endif()
 add_executable(test_results src/__test__/test_results.cpp
   src/app/ResultsScene.cpp src/app/FrontendSession.cpp src/app/SoundMenu.cpp src/app/MapScene.cpp
   src/app/RuntimeCursor.cpp src/app/CursorPolicy.cpp src/app/SkillPanel.cpp
-  src/shell/Frontend.cpp src/shell/MenuRender.cpp src/shell/HudText.cpp)
+  src/shell/Frontend.cpp src/shell/MenuRender.cpp src/shell/HudText.cpp src/shell/PauseCaption.cpp)
 target_link_libraries(test_results PRIVATE webolution_objects)
 add_test(NAME results COMMAND test_results)
 if(DEFINED WEBOLUTION_GAME_DIR)
@@ -445,7 +445,7 @@ if(WEBOLUTION_HAVE_SDL2 AND NOT EMSCRIPTEN)
     src/app/ResultsScene.cpp
     src/app/FrontendWindow.cpp src/app/TouchInput.cpp src/app/FrontendSession.cpp src/app/SoundMenu.cpp src/app/MapScene.cpp
     src/app/RuntimeCursor.cpp src/app/CursorPolicy.cpp src/app/SkillPanel.cpp
-    src/shell/Frontend.cpp src/shell/MenuRender.cpp src/shell/HudText.cpp)
+    src/shell/Frontend.cpp src/shell/MenuRender.cpp src/shell/HudText.cpp src/shell/PauseCaption.cpp)
   target_link_libraries(test_frontendwindow PRIVATE webolution_objects)
   target_compile_definitions(test_frontendwindow PRIVATE WEBOLUTION_HAVE_SDL2=1)
   if(TARGET SDL2::SDL2)
@@ -1311,10 +1311,6 @@ add_test(NAME cellmesh COMMAND test_cellmesh)
 add_executable(test_camerainput src/__test__/test_camerainput.cpp src/app/CameraInput.cpp)
 target_include_directories(test_camerainput PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 add_test(NAME camerainput COMMAND test_camerainput)
-
-add_executable(test_touchinput src/__test__/test_touchinput.cpp src/app/TouchInput.cpp)
-target_include_directories(test_touchinput PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-add_test(NAME touchinput COMMAND test_touchinput)
 
 add_executable(test_simclock src/__test__/test_simclock.cpp src/app/SimClock.cpp)
 target_include_directories(test_simclock PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)

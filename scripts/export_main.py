@@ -23,6 +23,19 @@ CLONE_ICON_HASHES = {
     "src/app/icon/webolution.png": "1e0aa7fe2ce790c480e959ec94604bd129fb0009a61c4169a6d0d73a6453f308",
     "src/app/icon/webolution.ico": "f830b17e6eb42e96b1b4b8973efb354633ea9d42c414705280e0479a72288d75",
 }
+LOADING_IMAGE_HASHES = {
+    "src/app/icon/loading/basher.gif": "6ac01aa7e9375ac76523060d0b2cf4ce2a0587c6b254493b6dae80ddad605178",
+    "src/app/icon/loading/blocker.gif": "f8a5ec5d0b0e0d647c5504cb48300360e004b4b1c86c451de538168d975acd8d",
+    "src/app/icon/loading/explosion.gif": "c90bd525ad1eb180be498f352eaf11e253d4efed7618412eecf66d697706c4a0",
+    "src/app/icon/loading/walk-right.gif": "37b0c228435978cdb634d0e19a57250cfc3bbc0f53b74bab23411cac5de49e41",
+}
+# Screenshots come from the overlay; pin them like the icons so a replacement needs review.
+SCREENSHOT_HASHES = {
+    "docs/screenshots/gameplay-landscape.png": "346c769574f2db82db5d04a4604331b42e463763d151c2ea0a265053b59faaf6",
+    "docs/screenshots/gameplay-portrait.png": "b0f8f35a98bfa348192335923a2c751c1dc08bb4a80f84f1236e3b31c7da5a7d",
+    "docs/screenshots/main-menu.png": "27ac3d80f1157d12772858d6dcaa8adccbb8bfebb7fd7493a877c81046a061a5",
+}
+PINNED_IMAGES = CLONE_ICON_HASHES | LOADING_IMAGE_HASHES | SCREENSHOT_HASHES
 
 # List production files individually so additions to the checkout need review.
 SOURCE_GROUPS = {
@@ -37,7 +50,7 @@ SOURCE_GROUPS = {
         GameDataLocation.h HatchAnimation.cpp
         HatchAnimation.h HoverFeedback.h
         LemmingAnim.cpp LemmingAnim.h LemmingCountdown.cpp LemmingMotion.cpp LemmingMotion.h
-        LevelEndTransition.cpp LevelEndTransition.h LevelMenu.cpp LevelMenu.h LevelOutcome.h
+        LevelEndTransition.cpp LevelEndTransition.h LevelLayout.h LevelMenu.cpp LevelMenu.h LevelOutcome.h
         LevelStartSequence.h MapScene.cpp MapScene.h Pick.cpp Pick.h Raster.cpp Raster.h
         RasterRows.h Replay.hpp ResultsScene.cpp ResultsScene.h RuntimeCursor.cpp RuntimeCursor.h
         RuntimeHud.cpp RuntimeHud.h RuntimePick.cpp RuntimePick.h RuntimeSkillPanel.cpp
@@ -96,9 +109,13 @@ OVERLAY_REASONS = {
     "CMakePresets.json": "Provide native debug, native release and Emscripten release builds.",
     "LICENSE": "MIT license for the exported source.",
     "README.md": "Player setup instructions.",
+    "docs/screenshots/gameplay-landscape.png": "README screenshot.",
+    "docs/screenshots/gameplay-portrait.png": "README screenshot.",
+    "docs/screenshots/main-menu.png": "README screenshot.",
     "RELEASING.md": "Publish desktop releases on GitHub Actions.",
     "packaging/linux/README.txt": "Player setup instructions included in the Linux archive.",
     "packaging/windows/README.txt": "Player setup instructions included in the Windows zip.",
+    "serve-web.sh": "Build the browser version and serve it locally.",
 }
 
 EXCLUDED_ROOTS = set("""
@@ -181,6 +198,8 @@ def manifest():
         add(ROOT / name, name, reason)
     for name in CLONE_ICON_HASHES:
         add(ROOT / name, name, "User-supplied clone application icon.")
+    for name in LOADING_IMAGE_HASHES:
+        add(ROOT / name, name, "User-supplied loading animation for the browser start page.")
     for domain, (reason, names) in SOURCE_GROUPS.items():
         for name in names.split():
             path = f"src/{domain}/{name}"
@@ -213,7 +232,8 @@ def reset_output():
 def scan_file(path):
     name = path.relative_to(OUTPUT).as_posix()
     parts = [part.lower() for part in path.relative_to(OUTPUT).parts]
-    if (parts[0] in EXCLUDED_ROOTS or EXCLUDED_PARTS.intersection(parts)
+    pinned = PINNED_IMAGES.get(name)
+    if pinned is None and (parts[0] in EXCLUDED_ROOTS or EXCLUDED_PARTS.intersection(parts)
             or parts[-1] in EXCLUDED_FILES
             or (name != PRODUCTION_REPLAY_HEADER and DEVELOPMENT_FILE.search(path.stem))
             or (parts[0] == "cmake" and name not in ROOT_FILES)):
@@ -222,10 +242,10 @@ def scan_file(path):
     digest = sha256(data).hexdigest()
     if digest == REFERENCE_EXE:
         yield f"{name}: reference executable SHA-256"
-    if name in CLONE_ICON_HASHES:
-        if digest == CLONE_ICON_HASHES[name]:
+    if pinned is not None:
+        if digest == pinned:
             return
-        yield f"{name}: unexpected clone icon SHA-256"
+        yield f"{name}: unexpected image SHA-256"
     suffixes = {suffix.lower() for suffix in path.suffixes}
     if NON_SOURCE_SUFFIXES.intersection(suffixes | {parts[-1]}):
         yield f"{name}: binary or game-data extension"

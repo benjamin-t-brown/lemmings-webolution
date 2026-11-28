@@ -1,11 +1,30 @@
 cmake_minimum_required(VERSION 3.28)
 
 project(webolution
-  VERSION 0.1.0
+  VERSION 1.0.1
   DESCRIPTION "Open reimplementation of Lemmings Revolution"
   LANGUAGES CXX)
 
-set(WEBOLUTION_VERSION "${PROJECT_VERSION}-dev" CACHE STRING "Build version shown to players")
+set(WEBOLUTION_VERSION "" CACHE STRING "Override the build version shown to players")
+option(WEBOLUTION_MAIN_BUILD "Number builds from the first-parent history of main" OFF)
+if(WEBOLUTION_VERSION STREQUAL "")
+  set(WEBOLUTION_VERSION "${PROJECT_VERSION}")
+  if(WEBOLUTION_MAIN_BUILD)
+    find_package(Git REQUIRED)
+    # The first commit on main after this baseline builds as 1.0.1.
+    execute_process(
+      COMMAND "${GIT_EXECUTABLE}" rev-list --first-parent --count
+        d8f53e7d85d917090790c65d963e18223db0a799..HEAD
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+      OUTPUT_VARIABLE main_commits
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      COMMAND_ERROR_IS_FATAL ANY)
+    if(main_commits GREATER 0)
+      math(EXPR build_patch "${PROJECT_VERSION_PATCH} + ${main_commits} - 1")
+      set(WEBOLUTION_VERSION "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}.${build_patch}")
+    endif()
+  endif()
+endif()
 if(NOT WEBOLUTION_VERSION MATCHES "^[0-9A-Za-z][0-9A-Za-z.+-]*$")
   message(FATAL_ERROR "WEBOLUTION_VERSION must contain only version characters")
 endif()
@@ -194,12 +213,15 @@ if(EMSCRIPTEN)
     --pre-js "${web_dir}/node-mount.js"
     "--js-library=${web_dir}/web-audio.js")
   set(web_files "${web_dir}/webolution.html" "${web_dir}/web-game-data.mjs" "${web_dir}/isolate.js")
+  set(loading_dir "${CMAKE_CURRENT_SOURCE_DIR}/src/app/icon/loading")
+  list(APPEND web_files "${loading_dir}/basher.gif" "${loading_dir}/blocker.gif")
   set_property(TARGET webolution APPEND PROPERTY LINK_DEPENDS
     "${web_dir}/node-mount.js" "${web_dir}/web-audio.js" ${web_files} "${webolution_icon_png}")
   add_custom_command(TARGET webolution POST_BUILD
     BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/webolution.wasm" "${CMAKE_CURRENT_BINARY_DIR}/webolution.html"
       "${CMAKE_CURRENT_BINARY_DIR}/web-game-data.mjs" "${CMAKE_CURRENT_BINARY_DIR}/isolate.js"
       "${CMAKE_CURRENT_BINARY_DIR}/favicon.png"
+      "${CMAKE_CURRENT_BINARY_DIR}/basher.gif" "${CMAKE_CURRENT_BINARY_DIR}/blocker.gif"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${web_files} "${CMAKE_CURRENT_BINARY_DIR}"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${webolution_icon_png}" "${CMAKE_CURRENT_BINARY_DIR}/favicon.png"
     VERBATIM)

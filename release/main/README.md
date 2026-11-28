@@ -4,8 +4,6 @@ An unofficial reimplementation of **Lemmings Revolution** (2000) in C++23.
 It uses SDL2 and a software 3D renderer. This project is independent of the
 owners of Lemmings Revolution and has no affiliation with them.
 
-This project was created with a vast amount of help from AI development tools.
-
 The game aims for 1 to 1 replication of the original Lemmings Revolution with some small quality of life improvements.  It is close, but not there yet. 
 
 What's implemented:
@@ -13,28 +11,33 @@ What's implemented:
   - Resolution scaling
   - Pause to examine
   - Unlock all levels button
+  - Mobile controls /w vertical layout
 
 What's missing:
   - Languages beside English
   - Exact 1 to 1 timings between retail and project
   - .avi cutscenes
 
+This project was primarily implemented with ai development tools.
+
+## Screenshots
+
+### Main menu
+
+![Main menu with the Lemmings Revolution logo and game options](docs/screenshots/main-menu.png)
+
+### Gameplay
+
+| Landscape | Portrait with touch controls |
+| --- | --- |
+| ![Lemmings crossing a rotating tower, with the skill panel on the left](docs/screenshots/gameplay-landscape.png) | ![The same level in portrait orientation, with the touch skill panel at the bottom](docs/screenshots/gameplay-portrait.png) |
+
 ## Play in your browser
 
 Open the [browser game](https://benjamin-t-brown.github.io/lemmings-webolution/).
 The page may reload once to enable WebAssembly threads.
 
-The project ships no original game data. On the setup screen, choose your
-installation folder, select its `lemmings.box` and `patch.box` files, or open
-a Lemmings Revolution CD image. You can also download the image through the
-setup screen or get it from the [Internet Archive item](https://archive.org/details/lemmings-revolution).
-The browser stores imported data and saved progress on this device.
-
-Select **Start game**, then start a new game and choose an unlocked level.
-Select a skill on the panel or press **1–8**, then click a lemming to assign it.
-Press **Enter** (including keypad Enter) or **Pause/Break** to toggle examine
-pause. While paused, drag with either mouse button, scroll to zoom, and point
-at a switch to see what it controls. **P** or **Esc** resumes play.
+The project does not include original game data.
 
 ## Play on Windows or Linux
 

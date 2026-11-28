@@ -2,9 +2,10 @@
 
 #include "assets/GameData.h"
 #include "assets/Bitmap.h"
-#include "app/WindowScale.h"
+#include "app/LevelLayout.h"
 #include "app/SkillPanel.h"
 #include "save/SoundSettings.h"
+#include "shell/HudText.h"
 #include "shell/MenuRender.h"
 
 #include <array>
@@ -17,15 +18,19 @@ class SoundMenu {
  public:
   static std::expected<SoundMenu, std::string> load(const AssetLibrary& library,
                                                      const StringTable& strings);
-  enum Row { Music, Sfx, UnlockAll, WindowSize, KeyboardShortcuts, Accept, RowCount };
+  enum Row { Music, Sfx, UnlockAll, ReverseDrag, WindowSize, KeyboardShortcuts, Accept, RowCount };
+  static constexpr bool rowEnabled(int row, LevelLayout viewport) {
+    return !viewport.portrait() || row != WindowSize;
+  }
   struct Hit {
     int row;
     int direction; // +/-1 for arrows and volume labels, zero for the other actions
   };
   std::optional<Hit> hit(int x, int y, int baseY, save::SoundSettings settings,
-                         const WindowScaleMenu& window) const;
+                          const WindowScaleMenu& window, LevelLayout viewport = {}) const;
   Image render(const Image& backdrop, const Image& font, int baseY, int focus,
-               save::SoundSettings settings, const WindowScaleMenu& window) const;
+                save::SoundSettings settings, const WindowScaleMenu& window,
+                LevelLayout viewport = {}) const;
   struct Prepared {
     struct Row {
       shell::PreparedMenuRows label;
@@ -35,15 +40,21 @@ class SoundMenu {
     std::vector<Row> rows;
     void draw(Image&) const;
   };
-  Prepared prepare(int viewportWidth, const Image& font, int baseY, int focus,
-                   save::SoundSettings settings, const WindowScaleMenu& window) const;
-  static Image renderShortcuts(const Image& backdrop, const Image& font);
-  static bool shortcutsBackAt(int x, int y);
+  Prepared prepare(const Image& font, int baseY, int focus, save::SoundSettings settings,
+                   const WindowScaleMenu& window, LevelLayout viewport = {}) const;
+  // The shortcut page text and Back plate, drawn over a darkened backdrop.
+  struct PreparedShortcuts {
+    std::vector<shell::HudLine> lines;
+    shell::PreparedMenuRows back;
+  };
+  static PreparedShortcuts prepareShortcuts(const Image& font, LevelLayout viewport = {});
+  static Image renderShortcuts(const Image& backdrop, const Image& font, LevelLayout viewport = {});
+  static bool shortcutsBackAt(int x, int y, LevelLayout viewport = {});
 
  private:
   std::array<std::string, RowCount> labels(save::SoundSettings settings,
-                                           const WindowScaleMenu& window) const;
-  std::array<std::array<std::string, RowCount>, 2> labels_;
+                                            const WindowScaleMenu& window, LevelLayout viewport) const;
+  std::array<std::string, RowCount> labels_;
   std::array<Image, 2> arrows_;
 };
 

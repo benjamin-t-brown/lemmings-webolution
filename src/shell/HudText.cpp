@@ -1,5 +1,6 @@
 #include "HudText.h"
 
+#include <cmath>
 #include <cstddef>
 #include <cstdio>
 
@@ -34,20 +35,29 @@ std::vector<HudLine> layoutHud(const HudValues& v, const HudParams& p, std::span
 }
 
 HudBox lineBox(const HudLine& line, std::span<const GlyphCell> cells) {
-  return {line.x, line.y, line.x + textWidth(line.text, cells), line.y + kLineHeight};
+  return {line.x, line.y, line.x + static_cast<int>(std::lround(textWidth(line.text, cells) * line.scale)),
+          line.y + static_cast<int>(std::lround(kLineHeight * line.scale))};
 }
 
 void appendHudGlyphs(std::vector<HudGlyph>& draws, std::span<const HudLine> lines,
     std::span<const GlyphCell> cells, std::optional<double> comparisonDepth) {
   for (const HudLine& line : lines) {
-    int x = line.x;
+    const int height = static_cast<int>(std::lround(kLineHeight * line.scale));
+    int advance = 0, x = line.x;
     for (const char c : line.text) {
       const unsigned idx = (static_cast<unsigned char>(c) - kFirstChar) & 0xff;
       if (idx >= cells.size())
         continue;
       const GlyphCell& g = cells[idx];
-      draws.push_back({{g.x, g.y, g.width}, x, line.y, line.colour, kLineHeight, comparisonDepth});
-      x += g.width;
+      advance += g.width;
+      const int nextX = line.x + static_cast<int>(std::lround(advance * line.scale));
+      HudGlyph draw{{g.x, g.y, g.width}, x, line.y, line.colour, kLineHeight, comparisonDepth};
+      if (line.scale != 1) {
+        draw.scaledWidth = nextX - x;
+        draw.scaledHeight = height;
+      }
+      draws.push_back(draw);
+      x = nextX;
     }
   }
 }

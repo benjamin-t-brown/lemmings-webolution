@@ -374,7 +374,7 @@ class GlCompositor {
     if (glyphs.empty()) return;
     const auto sheet = texture(font);
     for (const auto& g : glyphs)
-      rect({g.x, g.y, g.source.width, g.height}, GlyphAlpha, Point, sheet,
+      rect({g.x, g.y, g.destWidth(), g.destHeight()}, GlyphAlpha, Point, sheet,
            {g.source.x, g.source.y, g.source.width, g.height}, g.colour, 255, 255, g.comparisonDepth);
   }
 

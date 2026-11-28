@@ -34,21 +34,38 @@ constexpr ShortcutLine kShortcuts[]{
     {"Enter / Pause/Break", "Examine Level", "SDL_SCANCODE_RETURN SDL_SCANCODE_PAUSE"},
     {"Keypad Enter", "Examine Level", "SDL_SCANCODE_KP_ENTER"},
     {"Escape", "Open level menu", "SDL_SCANCODE_ESCAPE"},
+    {"Left / Right", "Rotate camera (Shift: faster)", "SDL_SCANCODE_LEFT SDL_SCANCODE_RIGHT"},
 };
 
 constexpr std::string_view kShortcutsLabel = "Keyboard Shortcuts", kBackLabel = "Back";
 constexpr int kBackY = 447;
+constexpr int kPortraitSoundRowStep = 33;
+constexpr int kPortraitShortcutsHeight = 304;
+
+int shortcutsTop(LevelLayout viewport) {
+  return viewport.portrait() ? (viewport.height() - kPortraitShortcutsHeight) / 2 : 5;
+}
+
+shell::MenuParams shortcutsBackParams(LevelLayout viewport) {
+  return {.xWord = viewport.width(), .baseY = viewport.portrait() ? shortcutsTop(viewport) + 273 : kBackY};
+}
+
+// The accept/exit row keeps a warmer idle plate and turns red on hover/focus.
+constexpr shell::Rgb kAcceptOrange{0xE0, 0x80, 0};
+constexpr shell::Rgb kAcceptHoverRed{255, 0, 0};
 
 std::array<Row, SoundMenu::RowCount> layout(
-    const std::array<std::string, SoundMenu::RowCount>& labels, int baseY) {
+    const std::array<std::string, SoundMenu::RowCount>& labels, int baseY, LevelLayout viewport) {
   const auto& cells = shell::fontCells();
   std::array<Row, SoundMenu::RowCount> rows{};
-  int top = baseY;
+  const int rowStep = viewport.portrait() ? kPortraitSoundRowStep : shell::kLineHeight;
+  constexpr int meterRows = 2;
+  int top = viewport.portrait() ? (viewport.height() - (SoundMenu::RowCount + meterRows) * rowStep) / 2 : baseY;
   for (int i = 0; i < SoundMenu::RowCount; ++i) {
-    const int left = shell::labelLeft(labels[i], cells, 640);
+    const int left = shell::labelLeft(labels[i], cells, viewport.width());
     rows[i] = {left, left + shell::textWidth(labels[i], cells), top};
     // 48E5B4 reserves a line under each volume label for its meter.
-    top += (hasMeter(i) ? 2 : 1) * shell::kLineHeight;
+    top += (hasMeter(i) ? 2 : 1) * rowStep;
   }
   return rows;
 }
@@ -72,18 +89,22 @@ std::expected<SoundMenu, std::string> SoundMenu::load(const AssetLibrary& librar
   if (!right) return std::unexpected(right.error());
   SoundMenu menu;
   // Clone additions in the existing Options layout.
-  menu.labels_[false] = {std::string(strings[11]), std::string(strings[12]),
-                         "Unlock all levels (Off)", {}, std::string(kShortcutsLabel), std::string(strings[24])};
-  menu.labels_[true] = menu.labels_[false];
-  menu.labels_[true][UnlockAll] = "Unlock all levels (On)";
+  menu.labels_ = {std::string(strings[11]), std::string(strings[12]), {}, {}, {},
+                  std::string(kShortcutsLabel), std::string(strings[24])};
   menu.arrows_ = {std::move(*left), std::move(*right)};
   return menu;
 }
 
 std::array<std::string, SoundMenu::RowCount> SoundMenu::labels(
-    save::SoundSettings settings, const WindowScaleMenu& window) const {
-  auto rows = labels_[settings.unlockAllLevels];
+    save::SoundSettings settings, const WindowScaleMenu& window, LevelLayout viewport) const {
+  auto rows = labels_;
+  rows[UnlockAll] = settings.unlockAllLevels ? "Unlock all levels (On)" : "Unlock all levels (Off)";
+  rows[ReverseDrag] = settings.reverseDrag ? "Reverse camera drag (On)" : "Reverse camera drag (Off)";
   auto& label = rows[WindowSize];
+  if (!rowEnabled(WindowSize, viewport)) {
+    label = "Window size - Automatic";
+    return rows;
+  }
   label = "Window size - ";
   const int choice = settings.windowScale;
 #ifdef __EMSCRIPTEN__
@@ -104,50 +125,62 @@ std::array<std::string, SoundMenu::RowCount> SoundMenu::labels(
 }
 
 std::optional<SoundMenu::Hit> SoundMenu::hit(int x, int y, int baseY,
-                                          save::SoundSettings settings,
-                                          const WindowScaleMenu& window) const {
-  const auto rows = layout(labels(settings, window), baseY);
+                                           save::SoundSettings settings,
+                                           const WindowScaleMenu& window, LevelLayout viewport) const {
+  const auto rows = layout(labels(settings, window, viewport), baseY, viewport);
   for (int i = 0; i < RowCount; ++i) {
+    if (!rowEnabled(i, viewport)) continue;
     const auto& row = rows[i];
     if (hasArrows(i)) {
+      const int pad = viewport.portrait() ? 6 : 0;
       for (int side = 0; side < 2; ++side) {
         const int start = row.arrowX(side);
-        if (start <= x && x < start + arrows_[side].width &&
+        if (start - pad <= x && x < start + arrows_[side].width + pad &&
             row.top <= y && y < row.top + arrows_[side].height)
           return Hit{i, side == 0 ? -1 : 1};
       }
     }
-    if (i == KeyboardShortcuts) {
+    const int direction = hasMeter(i) ? -1 : 0; // volume label activation decreases a bus
+    if (viewport.portrait() || i == KeyboardShortcuts) {
       const auto box = shell::menuPlateBounds(row.left, row.top, row.right - row.left, {});
-      if (shell::menuPanelAt(std::span(&box, 1), x, y) == 0) return Hit{i, 0};
+      if (shell::menuPanelAt(std::span(&box, 1), x, y) == 0) return Hit{i, direction};
     } else if (row.left <= x && x < row.right && row.top <= y && y < row.top + shell::kLineHeight) {
-      return Hit{i, i < UnlockAll ? -1 : 0}; // volume label activation decreases a bus
+      return Hit{i, direction};
     }
   }
   return std::nullopt;
 }
 
-SoundMenu::Prepared SoundMenu::prepare(int viewportWidth, const Image& font, int baseY, int focus,
-    save::SoundSettings settings, const WindowScaleMenu& window) const {
-  shell::MenuParams params;
-  const auto text = labels(settings, window);
-  const auto rows = layout(text, baseY);
+SoundMenu::Prepared SoundMenu::prepare(const Image& font, int baseY, int focus,
+    save::SoundSettings settings, const WindowScaleMenu& window, LevelLayout viewport) const {
+  shell::MenuParams params{.xWord = viewport.width()};
+  const auto text = labels(settings, window, viewport);
+  const auto rows = layout(text, baseY, viewport);
   Prepared prepared{};
   prepared.rows.resize(RowCount);
   for (int i = 0; i < RowCount; ++i) {
     const auto& row = rows[i];
-    params.baseY = row.top;
-    params.highlight = i == focus ? 0 : -1;
+    const bool enabled = rowEnabled(i, viewport);
+    shell::MenuParams rowParams = params;
+    rowParams.baseY = row.top;
+    rowParams.highlight = enabled && i == focus ? 0 : -1;
+    if (!enabled) {
+      rowParams.panelNormal = {52, 52, 52};
+      rowParams.textColour = {195, 195, 195};
+    } else if (i == Accept) {
+      rowParams.panelNormal = kAcceptOrange;
+      rowParams.panelHighlight = kAcceptHoverRed;
+    }
     auto& draw = prepared.rows[i];
-    draw.label = shell::prepareMenuRows(font, std::span(&text[i], 1), params, shell::fontCells());
-    if (hasArrows(i)) {
+    draw.label = shell::prepareMenuRows(font, std::span(&text[i], 1), rowParams, shell::fontCells());
+    if (enabled && hasArrows(i)) {
       for (int side = 0; side < 2; ++side) {
         const auto& art = arrows_[side];
         draw.arrows.push_back({&art, {row.arrowX(side), row.top, 0, 0, art.width, art.height}});
       }
     }
     if (hasMeter(i))
-      draw.meter = shell::prepareVolumeMeter(viewportWidth, row.top + shell::kLineHeight + 8,
+      draw.meter = shell::prepareVolumeMeter(viewport.width(), row.top + shell::kLineHeight + 8,
                                             i == Music ? settings.music : settings.sfx);
   }
   return prepared;
@@ -164,42 +197,52 @@ void SoundMenu::Prepared::draw(Image& frame) const {
 }
 
 Image SoundMenu::render(const Image& backdrop, const Image& font, int baseY, int focus,
-                        save::SoundSettings settings, const WindowScaleMenu& window) const {
+                        save::SoundSettings settings, const WindowScaleMenu& window,
+                        LevelLayout viewport) const {
   Image frame = backdrop;
-  prepare(frame.width, font, baseY, focus, settings, window).draw(frame);
+  prepare(font, baseY, focus, settings, window, viewport).draw(frame);
   return frame;
 }
 
-Image SoundMenu::renderShortcuts(const Image& backdrop, const Image& font) {
+SoundMenu::PreparedShortcuts SoundMenu::prepareShortcuts(const Image& font, LevelLayout viewport) {
+  const auto& cells = shell::fontCells();
+  constexpr shell::Rgb white{255, 255, 255}, gold{255, 216, 120};
+  const int top = shortcutsTop(viewport);
+  std::vector<shell::HudLine> lines{
+      {std::string(kShortcutsLabel), shell::labelLeft(kShortcutsLabel, cells, viewport.width()), top, gold}};
+  constexpr int x = 16;
+  int y = top + 35;
+  for (const auto& line : kShortcuts) {
+    if (viewport.portrait()) {
+      lines.push_back({std::string(line.keys), x, y, gold, 0.68});
+      lines.push_back({std::string(line.action), x, y + 17, white, 0.68});
+      y += 38;
+    } else {
+      lines.push_back({std::string(line.keys), x, y, gold});
+      lines.push_back({std::string(line.action), x + shell::textWidth(line.keys, cells) + 12, y, white});
+      y += 21;
+    }
+  }
+  const std::array labels{std::string(kBackLabel)};
+  return {std::move(lines), shell::prepareMenuRows(font, labels, shortcutsBackParams(viewport), cells)};
+}
+
+Image SoundMenu::renderShortcuts(const Image& backdrop, const Image& font, LevelLayout viewport) {
   Image frame = backdrop;
   for (std::size_t i = 0; i < frame.rgba.size(); i += 4)
     for (int channel = 0; channel < 3; ++channel)
       frame.rgba[i + channel] /= 3;
-
-  const auto& cells = shell::fontCells();
-  constexpr shell::Rgb white{255, 255, 255}, gold{255, 216, 120};
-  std::vector<shell::HudLine> lines{
-      {std::string(kShortcutsLabel), shell::labelLeft(kShortcutsLabel, cells, 640), 5, gold}};
-  constexpr int x = 16;
-  int y = 40;
-  for (const auto& line : kShortcuts) {
-    lines.push_back({std::string(line.keys), x, y, gold});
-    lines.push_back({std::string(line.action), x + shell::textWidth(line.keys, cells) + 12, y, white});
-    y += 21;
-  }
-  shell::drawHud(frame, font, lines, cells);
-
-  shell::MenuParams params;
-  params.baseY = kBackY;
-  const std::array labels{std::string(kBackLabel)};
-  shell::drawMenuRows(frame, font, labels, params, cells);
+  const auto shortcuts = prepareShortcuts(font, viewport);
+  shell::drawHud(frame, font, shortcuts.lines, shell::fontCells());
+  shell::drawMenuRows(frame, shortcuts.back);
   return frame;
 }
 
-bool SoundMenu::shortcutsBackAt(int x, int y) {
+bool SoundMenu::shortcutsBackAt(int x, int y, LevelLayout viewport) {
   const auto& cells = shell::fontCells();
-  const auto box = shell::menuPlateBounds(shell::labelLeft(kBackLabel, cells, 640), kBackY,
-                                          shell::textWidth(kBackLabel, cells), {});
+  const auto params = shortcutsBackParams(viewport);
+  const auto box = shell::menuPlateBounds(shell::labelLeft(kBackLabel, cells, params.xWord), params.baseY,
+                                          shell::textWidth(kBackLabel, cells), params);
   return shell::menuPanelAt(std::span(&box, 1), x, y) == 0;
 }
 

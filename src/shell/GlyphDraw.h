@@ -14,15 +14,22 @@ struct HudGlyph {
   std::array<std::uint8_t, 3> colour;
   int height;
   std::optional<double> comparisonDepth;
+  // Scaled HUD text covers this destination size; zero keeps the source size.
+  int scaledWidth = 0, scaledHeight = 0;
+
+  int destWidth() const { return scaledWidth ? scaledWidth : source.width; }
+  int destHeight() const { return scaledHeight ? scaledHeight : height; }
 };
 
 inline void drawHudGlyphs(Image& target, const Image& sheet,
     std::span<const HudGlyph> draws, std::span<const double> depth = {}) {
   const bool hasDepth = depth.size() == target.pixelCount();
   for (const auto& draw : draws) {
-    for (int dy = 0; dy < draw.height; ++dy) {
-      for (int dx = 0; dx < draw.source.width; ++dx) {
-        const int sx = draw.source.x + dx, sy = draw.source.y + dy;
+    const int width = draw.destWidth(), height = draw.destHeight();
+    for (int dy = 0; dy < height; ++dy) {
+      for (int dx = 0; dx < width; ++dx) {
+        const int sx = draw.source.x + dx * draw.source.width / width;
+        const int sy = draw.source.y + dy * draw.height / height;
         const int ox = draw.x + dx, oy = draw.y + dy;
         if (sx < 0 || sy < 0 || sx >= sheet.width || sy >= sheet.height ||
             ox < 0 || oy < 0 || ox >= target.width || oy >= target.height) continue;

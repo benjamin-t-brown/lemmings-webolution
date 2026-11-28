@@ -1,11 +1,15 @@
 #include "app/RuntimeHud.h"
+#include "app/LevelLayout.h"
 #include "app/RuntimeSkillPanel.h"
 
 #include "shell/HudText.h"
+#include "shell/MenuRender.h"
 #include "app/HoverFeedback.h"
 
 #include <algorithm>
 #include <cmath>
+#include <string>
+#include <utility>
 
 namespace webo::app {
 
@@ -18,23 +22,35 @@ int hatchRemaining(int total, int spawned, std::size_t count, std::size_t index)
 }
 
 namespace {
-shell::HudLine hoverCountLine(int viewportWidth, int viewportHeight, std::span<const shell::GlyphCell> cells,
-                             int count, int left, int right, int y) {
-  shell::HudLine line{shell::counterText(count), 0, 0, {255,255,255}};
+shell::HudLine centredLine(int viewportWidth, int viewportHeight, std::span<const shell::GlyphCell> cells,
+                           std::string text, int left, int right, int y, shell::Rgb colour) {
+  shell::HudLine line{std::move(text), 0, 0, colour};
   const int width = shell::textWidth(line.text, cells);
   line.x = std::clamp((left+right-width)/2, 0, std::max(0, viewportWidth-width));
   line.y = std::clamp(y, 0, std::max(0, viewportHeight-shell::kLineHeight));
   return line;
 }
+
+shell::HudLine hoverCountLine(int viewportWidth, int viewportHeight, std::span<const shell::GlyphCell> cells,
+                              int count, int left, int right, int y) {
+  return centredLine(viewportWidth, viewportHeight, cells, shell::counterText(count), left, right, y,
+                     {255,255,255});
+}
 }  // namespace
 
 std::vector<shell::HudLine> layoutHatchHover(int width, int height, const HatchHoverTarget& h,
-                                            std::optional<int> adjustingRate) {
+                                            std::optional<int> adjustingRate,
+                                            std::optional<int> noticeRate) {
   const auto cells = shell::fontCells();
   // The clone displays remaining population. Native 0x454B95 passes release rate.
   // 454C34..454C64 centres text on projected hatch Y - (44 << mode).
   // Provisional 640x480 display uses ^Font, mesh centre and viewport clamping.
-  auto line = hoverCountLine(width, height, cells, h.remaining, h.left, h.right, (h.top+h.bottom)/2 - 44);
+  const int countY = (h.top+h.bottom)/2 - 44;
+  const bool showingNotice = noticeRate && !adjustingRate;
+  auto line = showingNotice
+      ? centredLine(width, height, cells, "RATE " + std::to_string(*noticeRate), h.left, h.right, countY,
+                    {255,232,96})
+      : hoverCountLine(width, height, cells, h.remaining, h.left, h.right, countY);
   std::vector<shell::HudLine> lines{line};
   // Keep the rate visible while the player holds a hatch button to adjust it.
   if (adjustingRate) {
@@ -50,6 +66,62 @@ std::vector<shell::HudLine> layoutHatchHover(int width, int height, const HatchH
   return lines;
 }
 
+namespace {
+
+constexpr std::string_view kRateDecrease = "-", kRateIncrease = "+";
+constexpr shell::Rgb kRateOrange{0xE0, 0x80, 0}, kRateHoverRed{255, 0, 0};
+
+struct RateButtonGeometry {
+  int x = 0, y = 0;
+  std::array<int, 4> bounds{};
+};
+
+RateButtonGeometry rateButtonGeometry(const HatchHoverTarget& h, int direction,
+                                      int frameWidth, int frameHeight) {
+  const auto& cells = shell::fontCells();
+  const auto label = direction > 0 ? kRateIncrease : kRateDecrease;
+  const int width = shell::textWidth(label, cells);
+  const int y = std::clamp((h.top + h.bottom) / 2 - shell::kLineHeight / 2,
+      0, std::max(0, frameHeight - shell::kLineHeight));
+  constexpr int gap = 10, padX = 4, padY = 2;
+  const int wantedX = direction > 0 ? h.right + gap : h.left - gap - width;
+  const int x = std::clamp(wantedX, 0, std::max(0, frameWidth - width));
+  const auto bounds = std::array<int, 4>{
+      std::max(0, x - padX), std::max(0, y - padY),
+      std::min(frameWidth, x + width + padX), std::min(frameHeight, y + shell::kLineHeight + padY)};
+  return {x, y, bounds};
+}
+
+}  // namespace
+
+std::optional<HatchRateButton> hatchRateButtonAt(std::span<const HatchHoverTarget> targets,
+                                                 int x, int y, int width, int height) {
+  for (const auto& h : targets)
+    for (const int direction : {-1, 1}) {
+      const auto [textX, textY, bounds] = rateButtonGeometry(h, direction, width, height);
+      (void)textX;
+      (void)textY;
+      if (pointerOverSceneBounds(x, y, bounds[0], bounds[1], bounds[2], bounds[3]))
+        return HatchRateButton{h.index, direction};
+    }
+  return std::nullopt;
+}
+
+std::vector<shell::HudLine> layoutHatchRateButtons(int width, int height,
+                                                  std::span<const HatchHoverTarget> targets,
+                                                  std::optional<std::pair<int, int>> hover) {
+  std::vector<shell::HudLine> lines;
+  for (const auto& h : targets)
+    for (const int direction : {-1, 1}) {
+      const auto [x, y, bounds] = rateButtonGeometry(h, direction, width, height);
+      const bool hovered = hover && pointerOverSceneBounds(
+          hover->first, hover->second, bounds[0], bounds[1], bounds[2], bounds[3]);
+      lines.push_back({direction > 0 ? std::string(kRateIncrease) : std::string(kRateDecrease),
+                       x, y, hovered ? kRateHoverRed : kRateOrange});
+    }
+  return lines;
+}
+
 shell::HudLine layoutExitHover(int width, int height, const PickBox& box, int saveTarget) {
   // Clone addition. Put the level's save target just above the visible model.
   const int above = box.top - shell::kLineHeight - 4;
@@ -58,8 +130,16 @@ shell::HudLine layoutExitHover(int width, int height, const PickBox& box, int sa
 }
 
 void drawHatchHover(Image& image, const Image& font, const HatchHoverTarget& h,
-                    std::optional<int> adjustingRate) {
-  shell::drawHud(image, font, layoutHatchHover(image.width, image.height, h, adjustingRate), shell::fontCells());
+                    std::optional<int> adjustingRate, std::optional<int> noticeRate) {
+  shell::drawHud(image, font, layoutHatchHover(image.width, image.height, h, adjustingRate, noticeRate),
+                 shell::fontCells());
+}
+
+void drawHatchRateButtons(Image& image, const Image& font,
+                          std::span<const HatchHoverTarget> targets,
+                          std::optional<std::pair<int, int>> hover) {
+  shell::drawHud(image, font, layoutHatchRateButtons(image.width, image.height, targets, hover),
+                 shell::fontCells());
 }
 
 void drawExitHover(Image& image, const Image& font, const PickBox& box, int saveTarget) {
@@ -67,20 +147,28 @@ void drawExitHover(Image& image, const Image& font, const PickBox& box, int save
   shell::drawHud(image, font, std::span(&line, 1), shell::fontCells());
 }
 
-std::optional<NukeFeedback> prepareNukeFeedback(bool requested, bool armed) {
+std::optional<NukeFeedback> prepareNukeFeedback(bool requested, bool armed, LevelLayout layout) {
   if (!armed && !requested) return std::nullopt;
   // PROVISIONAL control feedback: gold outline and confirmation/status hint.
   // The large countdown is composed with the level's Let's Go text in main.
   constexpr shell::Rgb gold{255, 220, 64};
-  return NukeFeedback{{shell::ScreenRect{{18, 372, 90, 374}, gold, false},
-                       shell::ScreenRect{{18, 402, 90, 404}, gold, false},
-                       shell::ScreenRect{{18, 374, 20, 402}, gold, false},
-                       shell::ScreenRect{{88, 374, 90, 402}, gold, false}},
-                      {requested ? "NUKE" : "CLICK AGAIN", 100, 380, gold}};
+  const auto [left, top, width, height] = skillPlate(9, layout);
+  const int right = left + width, bottom = top + height;
+  const bool portrait = layout.portrait();
+  const std::string text = requested ? "NUKE" : (portrait ? "TAP AGAIN" : "CLICK AGAIN");
+  const auto hint = portrait
+      ? centredLine(layout.width(), layout.height(), shell::fontCells(), text, left, right, bottom, gold)
+      : shell::HudLine{text, 100, 380, gold};
+  return NukeFeedback{{shell::ScreenRect{{left, top, right, top + 2}, gold, false},
+                       shell::ScreenRect{{left, bottom - 2, right, bottom}, gold, false},
+                       shell::ScreenRect{{left, top + 2, left + 2, bottom - 2}, gold, false},
+                       shell::ScreenRect{{right - 2, top + 2, right, bottom - 2}, gold, false}},
+                      hint};
 }
 
-void drawRuntimeNukeFeedback(Image& image, const Image& font, const sim::World& world, bool armed) {
-  if (const auto prepared = prepareNukeFeedback(world.nukeRequested(), armed)) {
+void drawRuntimeNukeFeedback(Image& image, const Image& font, const sim::World& world,
+                              bool armed, LevelLayout layout) {
+  if (const auto prepared = prepareNukeFeedback(world.nukeRequested(), armed, layout)) {
     for (const auto& rect : prepared->outline) shell::drawScreenRect(image, rect);
     shell::drawHud(image, font, std::span(&prepared->hint, 1), shell::fontCells());
   }

@@ -207,11 +207,13 @@ Claude workers run on a hidden Windows desktop (`WORKER_DESKTOP`, created by
 `winjob.hidden_desktop`), so windows they open draw normally but never show on or
 take focus from the user's desktop.
 agy workers (`--backend agy`, Google's Antigravity CLI, user request 2026-11-28) run
-in agy's terminal sandbox (no network, no writes outside the repository or to .git)
-on the same hidden desktop, with every command allowed inside it: agy deny rules did
-not hold against a catch-all allow in a lead test, and a refused tool ends an agy run.
+without an OS sandbox (user approval 2026-11-28 after `agy --sandbox` failed with
+`-1073741502` on Windows) on the same hidden desktop, matching Claude workers: `command(*)`
+and repo-scoped `write_file` are allowed, `write_file` to `.git/` and `Lemmings Revolution/`
+is denied, and AGENTS.md remains the rule. A refused tool ends an agy run.
 agy has no read-only mode here, so plans and reviews default to `--review-backend
-claude`, and the static REA profile is not available to agy workers.
+claude` (pass `--review-backend codex` if Claude is at quota), and the static REA profile
+is not available to agy workers.
 Planning/review retain read-only file tools. All authorized roles use the explicit
 project-owned static REA profile; hooks/plugins and inherited settings stay isolated.
 No permission bypass is added. Current scope is in AGENTS.md; exact launch behavior

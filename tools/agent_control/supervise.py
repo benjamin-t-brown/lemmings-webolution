@@ -125,13 +125,13 @@ CLAUDE_WORKER_DENY = [
 # Claude workers have no OS sandbox; their windows go to this hidden desktop (user report 2026-11-28).
 WORKER_DESKTOP = 'webolution-agents'
 
-# agy deny rules did not hold against a command(*) allow in a lead test (2026-11-28), and a refused
-# tool ends an agy run, so agy workers allow every command inside agy's terminal sandbox (which keeps
-# out network access and writes outside the workspace or to .git), plus repo-scoped write_file with
-# explicit denies for .git/ and the installed game directory (lead-tested 2026-11-28).
+# agy --sandbox returned -1073741502 (STATUS_DLL_INIT_FAILED) on every command in this repo
+# (lead-tested 2026-11-28). By user approval (2026-11-28), agy workers run without the terminal
+# sandbox on the hidden desktop (matching Claude workers), with repo-scoped write_file allow and
+# explicit write_file denies for .git/ and the installed game directory; AGENTS.md remains the rule.
 AGY_WORKER_SETTINGS = {
     'agentMode': '',
-    'enableTerminalSandbox': True,
+    'enableTerminalSandbox': False,
     'permissions': {
         'allow': ['command(*)', f'write_file({ROOT.as_posix()}/)'],
         'deny': [
@@ -174,7 +174,7 @@ def command_for(backend, registry, run_dir, *, read_only=False, schema=None, tas
         # The full prompt goes in prompt.txt; the command line carries only a pointer to it.
         return [executable, '--print', 'Read ' + str(run_dir / 'prompt.txt') + ' and carry it out exactly.',
                 '--model', selected['model'], '--output-format', 'stream-json',
-                '--settings', json.dumps(AGY_WORKER_SETTINGS), '--sandbox', '--disable-slash-commands']
+                '--settings', json.dumps(AGY_WORKER_SETTINGS), '--disable-slash-commands']
     # Workers may build, run the clone and run their own scripts (user decision 2026-11-25);
     # deny rules keep out git writes, network installs and the original game.
     # Planning/review retain read-only file tools plus explicitly scoped static MCP.
@@ -220,20 +220,21 @@ def make_prompt(task, minutes, backend):
             'off while time remains. '
             if backend == 'claude' else '')
     if backend == 'agy':
-        bash = ('agy workers run shell commands in Windows PowerShell 5.1 inside a terminal sandbox: no '
-                'network, no writes outside the repository and none to .git, so git is read-only '
-                '(status, diff, log, show) and installs are impossible. PowerShell 5.1 has no && or ||; '
-                'use ; and if ($?). Build with powershell -NoProfile -File scripts/Invoke-Ucrt64.ps1 '
-                'followed by the quoted cmake command, and run built executables after '
+        bash = ('agy workers run shell commands in Windows PowerShell 5.1 without an OS sandbox '
+                '(user decision 2026-11-28), so AGENTS.md rules are your guard rail: git is read-only '
+                '(status, diff, log, show); never write to .git/, Lemmings Revolution/, or outside the '
+                'repository, and never attempt git writes, network access, package installs or the '
+                'original game. PowerShell 5.1 has no && or ||; use ; and if ($?). Build with '
+                'powershell -NoProfile -File scripts/Invoke-Ucrt64.ps1 followed by the quoted cmake '
+                'command, and run built executables after '
                 '$env:PATH = "C:/progs/msys2/ucrt64/bin;" + $env:PATH. Windows you open appear on a '
                 'hidden desktop: they draw and time normally, GL included, but never get input focus, so '
-                'do not rely on focus. A refused command ends your run, so never attempt git writes, '
-                'network access, installs or the original game. The rea_static MCP tools are not '
-                'available to agy workers; use retained evidence instead. '
-                'The budget is wall-clock time: run Get-Date at the start and again whenever you are '
-                'unsure how much is left. Ending early with criteria unmet fails the attempt, so keep '
-                'implementing and measuring until every criterion is met or about 10 minutes remain; '
-                'never stop to hand off while time remains. ')
+                'do not rely on focus. A refused tool call ends your run, so never attempt writes to '
+                'denied paths. The rea_static MCP tools are not available to agy workers; use retained '
+                'evidence instead. The budget is wall-clock time: run Get-Date at the start and again '
+                'whenever you are unsure how much is left. Ending early with criteria unmet fails the '
+                'attempt, so keep implementing and measuring until every criterion is met or about 10 '
+                'minutes remain; never stop to hand off while time remains. ')
     return (f'{instructions}\n\nAssigned task:\n{json.dumps(task, indent=2)}\n\n'
             f'Complete only this task. Worker budget is {minutes:.1f} minutes. '
             'After you exit the supervisor runs the smoke gate with its own budget: report it as '

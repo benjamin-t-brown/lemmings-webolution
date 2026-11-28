@@ -514,14 +514,15 @@ class LoopTests(unittest.TestCase):
         self.assertNotIn('--allowedTools', review)
         self.assertEqual(review[review.index('--tools') + 1], 'Read,Glob,Grep')
 
-    def test_agy_worker_is_sandboxed_and_review_refused(self):
+    def test_agy_worker_settings_and_review_refused(self):
         registry = {'agent_models': {'agy': {'model': 'gemini-4-hydrogen-high', 'effort': 'high'}},
                     'tools': {'agy': {'path': sys.executable}}}
         cmd = worker.command_for('agy', registry, self.root)
-        self.assertIn('--sandbox', cmd)
+        self.assertNotIn('--sandbox', cmd)
         self.assertEqual(cmd[cmd.index('--model') + 1], 'gemini-4-hydrogen-high')
         settings = json.loads(cmd[cmd.index('--settings') + 1])
         self.assertEqual(settings, worker.AGY_WORKER_SETTINGS)
+        self.assertIs(settings['enableTerminalSandbox'], False)
         self.assertIn(f'write_file({worker.ROOT.as_posix()}/)', settings['permissions']['allow'])
         self.assertIn(f'write_file({(worker.ROOT / ".git").as_posix()}/)', settings['permissions']['deny'])
         self.assertIn(f'write_file({(worker.ROOT / "Lemmings Revolution").as_posix()}/)', settings['permissions']['deny'])

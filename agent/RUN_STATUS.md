@@ -12,10 +12,10 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 - rat-hit-sound-002: **blocked** — A lemming punched off by a rat plays the original's sound, not Ohno
 - gl-presenter-web-001: **blocked** — OpenGL phase 2b: WebGL2 presenter, Start-page renderer choice and software fallback
 - gl-perf-001: **blocked** — OpenGL performance: native GL frame cost far below software, no per-frame GPU stalls
-- menu-logo-001: **ready** — Menu logo reads WEBOLUTION instead of REVOLUTION in the same lettering
 - gl-perf-003: **ready** — OpenGL performance: resident scene pass 1, Primary stage and tube on the GPU
 - gl-perf-004: **ready** — OpenGL performance: resident scene pass 2, remaining stages and animated scenery on the GPU
 - gl-perf-005: **ready** — OpenGL performance: resident scene pass 3, layout sizing, queries, HUD and final limits
+- menu-logo-001: **ready** — Menu logo reads WEBOLUTION instead of REVOLUTION in the same lettering
 - portrait-map-results-001: **ready** — Phone portrait: level-select map with enlarged node touch targets, and portrait results screen
 - gl-web-001: **ready** — OpenGL web: the finished GL renderer on WebGL2, with the parked presenter of gl-presenter-web-001
 - readme-shots-001: **ready** — Refresh the README screenshots after the logo, GL and portrait work
@@ -45,9 +45,9 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 
 ## Latest loop
 
-- Result: `build/agent-runs/loop-3a2d83363c6f4e0c8fe38fb57780150c/result.json`
+- Result: `build/agent-runs/loop-fdeaa149ae744fb7bf2cd10e133c0744/result.json`
 - Status: **cancelled**
-- Duration: 0h 07m 40s
+- Duration: 0h 01m 12s
 - Completed in this invocation: none
 - Reason: Worker cancelled
 

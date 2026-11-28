@@ -40060,24 +40060,6 @@
       }
     },
     {
-      "id": "menu-logo-001",
-      "title": "Menu logo reads WEBOLUTION instead of REVOLUTION in the same lettering",
-      "status": "ready",
-      "depends_on": [],
-      "requires_original_execution": false,
-      "verification": "smoke",
-      "stop_after_review": false,
-      "kind": "implementation",
-      "user_authorized": true,
-      "scope": "User request (2026-11-28): the splash image on the main menu should read WEBOLUTION instead of REVOLUTION, in the same font. The menu backdrop is TEXTURES\\MAIN_LOGO.BMP from the installed game (loaded in src/app/FrontendSession.cpp and used by renderMainMenu for the menu and the Language page, and by the portrait menus). Only the first and third letters change: R becomes W and V becomes B; E and OLUTION stay. Build the new letters at load time from the installed image, for example W from the V letterform mirrored and joined and B from the stem and bowl of R, matching the existing letters in height, stroke weight, outline, fill shading, highlights and shadow, and composite them over the original letters with the background behind them restored from the surrounding image. Original game files and anything derived from their pixels must not be committed: the repository may hold only code and hand-made data such as small masks or coordinates. Keep the letter spacing balanced if W is wider than R. The change applies to every renderer (software, native GL, the browser) because it edits the decoded texture. Difficulty: moderate. Recommended model: Sonnet. Reason: image work on one decoded texture with careful letter matching. Playable v1, per agent/IMPLEMENTATION_PLAN.md and AGENTS.md 'Project lead direction'. Evidence of failure: the playtest ledgers under docs/playtest/. Use retained evidence and the static REA profile for what the original does; where static evidence is insufficient choose the simplest behavior that is correct for a player and label it provisional. No original execution, debugger, hooks or capture. Use a private temporary save path; never the installed or normal user save. No subagents or concurrent writers; no queue, verifier, controller or shared-instruction edits. Short report under docs/scratch/ with the production call path, limitations and a two-line handoff. Finish needs_review. Replay policy: a promoted recording that diverges only because of this task's intended fix does not block acceptance; name it with step and reason in the report and the lead retires it. Never edit, rename or weaken a recording or the replay check. Gate (AGENTS.md \"Verification tiers\"): the supervisor runs the smoke profile. Do not add before/after replay fixtures, frozen-source builds, identity checks or per-task scripted routes. The recorded human wins under docs/playtest/replays/ are the regression routes: run `webolution --game-dir \"Lemmings Revolution\" --replay <file>` on the ones for levels this change can affect and report each result; if an intended change makes one diverge, say why and leave the file alone. Before finishing, build the smoke_tests target and run the smoke-labelled tests, not only the game executable. End the report with a what-to-check note: level, action, expected result. Disk space: never copy the game installation or its large files (lemmings.box, the AVI files, the disc image); read them from the registered Lemmings Revolution folder, or hard-link them with os.link when a separate game folder is needed. Before finishing, delete the probe and scratch executables and object files you built under build/<task-id>/; keep their sources, logs and frames.",
-      "acceptance": [
-        "The main menu, the Language page and the portrait menu show the logo reading WEBOLUTION where the installed image reads REVOLUTION, with the new W and B matching the other letters in height, stroke weight, outline, fill shading and shadow and no visible seams or leftovers of R and V, shown by before and after frames and enlarged crops of the logo under build/.",
-        "Pixels outside the rewritten letter area are unchanged from the installed image, shown by a difference mask and count under build/.",
-        "The new letters are generated at load time from the installed MAIN_LOGO.BMP and repository code or hand-made data with no pixels copied from game files, and no game file or image derived from one is added to the repository, shown by the changed call paths and the report.",
-        "Software and native GL menus both show the new logo, the Emscripten build compiles, the smoke profile passes, and the report ends with a what-to-check note."
-      ]
-    },
-    {
       "id": "gl-perf-003",
       "title": "OpenGL performance: resident scene pass 1, Primary stage and tube on the GPU",
       "status": "ready",
@@ -40293,6 +40275,38 @@
       "loop_attempts": 0,
       "finished": "2026-11-28T08:44:56.713707+00:00",
       "lead_note": "Split from gl-perf-003 on 2026-11-28; carries its original full criteria."
+    },
+    {
+      "id": "menu-logo-001",
+      "title": "Menu logo reads WEBOLUTION instead of REVOLUTION in the same lettering",
+      "status": "ready",
+      "depends_on": [],
+      "requires_original_execution": false,
+      "verification": "smoke",
+      "stop_after_review": false,
+      "kind": "implementation",
+      "user_authorized": true,
+      "scope": "User request (2026-11-28): the splash image on the main menu should read WEBOLUTION instead of REVOLUTION, in the same font. The menu backdrop is TEXTURES\\MAIN_LOGO.BMP from the installed game (loaded in src/app/FrontendSession.cpp and used by renderMainMenu for the menu and the Language page, and by the portrait menus). Only the first and third letters change: R becomes W and V becomes B; E and OLUTION stay. Build the new letters at load time from the installed image, for example W from the V letterform mirrored and joined and B from the stem and bowl of R, matching the existing letters in height, stroke weight, outline, fill shading, highlights and shadow, and composite them over the original letters with the background behind them restored from the surrounding image. Original game files and anything derived from their pixels must not be committed: the repository may hold only code and hand-made data such as small masks or coordinates. Keep the letter spacing balanced if W is wider than R. The change applies to every renderer (software, native GL, the browser) because it edits the decoded texture. Difficulty: moderate. Recommended model: Sonnet. Reason: image work on one decoded texture with careful letter matching. Playable v1, per agent/IMPLEMENTATION_PLAN.md and AGENTS.md 'Project lead direction'. Evidence of failure: the playtest ledgers under docs/playtest/. Use retained evidence and the static REA profile for what the original does; where static evidence is insufficient choose the simplest behavior that is correct for a player and label it provisional. No original execution, debugger, hooks or capture. Use a private temporary save path; never the installed or normal user save. No subagents or concurrent writers; no queue, verifier, controller or shared-instruction edits. Short report under docs/scratch/ with the production call path, limitations and a two-line handoff. Finish needs_review. Replay policy: a promoted recording that diverges only because of this task's intended fix does not block acceptance; name it with step and reason in the report and the lead retires it. Never edit, rename or weaken a recording or the replay check. Gate (AGENTS.md \"Verification tiers\"): the supervisor runs the smoke profile. Do not add before/after replay fixtures, frozen-source builds, identity checks or per-task scripted routes. The recorded human wins under docs/playtest/replays/ are the regression routes: run `webolution --game-dir \"Lemmings Revolution\" --replay <file>` on the ones for levels this change can affect and report each result; if an intended change makes one diverge, say why and leave the file alone. Before finishing, build the smoke_tests target and run the smoke-labelled tests, not only the game executable. End the report with a what-to-check note: level, action, expected result. Disk space: never copy the game installation or its large files (lemmings.box, the AVI files, the disc image); read them from the registered Lemmings Revolution folder, or hard-link them with os.link when a separate game folder is needed. Before finishing, delete the probe and scratch executables and object files you built under build/<task-id>/; keep their sources, logs and frames.",
+      "acceptance": [
+        "The main menu, the Language page and the portrait menu show the logo reading WEBOLUTION where the installed image reads REVOLUTION, with the new W and B matching the other letters in height, stroke weight, outline, fill shading and shadow and no visible seams or leftovers of R and V, shown by before and after frames and enlarged crops of the logo under build/.",
+        "Pixels outside the rewritten letter area are unchanged from the installed image, shown by a difference mask and count under build/.",
+        "The new letters are generated at load time from the installed MAIN_LOGO.BMP and repository code or hand-made data with no pixels copied from game files, and no game file or image derived from one is added to the repository, shown by the changed call paths and the report.",
+        "Software and native GL menus both show the new logo, the Emscripten build compiles, the smoke profile passes, and the report ends with a what-to-check note."
+      ],
+      "loop_attempts": 0,
+      "run_id": "20261128T183657-55144-9d4b2f61",
+      "started": "2026-11-28T18:36:58.285790+00:00",
+      "finished": "2026-11-28T18:37:30.966156+00:00",
+      "last_run": "build/agent-runs/20261128T183657-55144-9d4b2f61",
+      "last_failure": "Verification failed; inspect build/agent-runs/20261128T183618-55144-dd05fe7f/verification.log",
+      "prior_reviews": [
+        {
+          "run": "build/agent-runs/20261128T183657-55144-9d4b2f61",
+          "failure": "Verification failed; inspect build/agent-runs/20261128T183618-55144-dd05fe7f/verification.log"
+        }
+      ],
+      "blocker": null,
+      "lead_note": "2026-11-28 lead: the Codex worker declined this task; the user chose to keep the plan (letters generated at load from the installed image, nothing derived from game files committed) and run it on the Claude backend. Attempt 1 also failed verification on a stray PROBE line in HardwareLevelScene.cpp that was not part of this task."
     },
     {
       "id": "portrait-map-results-001",

@@ -10,9 +10,7 @@
 
 #include <expected>
 #include <string>
-#ifndef __EMSCRIPTEN__
 #include <vector>
-#endif
 
 namespace webo::app {
 
@@ -156,7 +154,6 @@ inline std::expected<GLuint, std::string> linkGlProgram(
   return std::unexpected(std::string("OpenGL program: ") + log);
 }
 
-#ifndef __EMSCRIPTEN__
 // Link each immutable shader once in the window's context. Scene legs retain
 // their own framebuffer, textures and geometry, and set uniforms before use.
 class GlProgramCache {
@@ -183,6 +180,4 @@ class GlProgramCache {
   CurrentGlContext context_;
   std::vector<Entry> entries_;
 };
-#endif
-
 }  // namespace webo::app

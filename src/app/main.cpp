@@ -982,6 +982,37 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
   const bool describeComparison = !args.opaqueComparison.empty();
   bool prepareGpuScene = describeComparison;
   bool recordComparisonRanges = describeComparison;
+  bool useResidentGeometry = false;
+  std::vector<app::ResidentPrimaryTriangle> residentPrimary;
+  const auto prepareCpuGeometry = [&](const app::PreparedLevelScene& frame, bool primary, bool tube) {
+    const auto& camera = frame.camera;
+    if (primary && backdrop) {
+      if (!c3Diagnostic && primaryDraws && sameCamera(*primaryPose, camera)) {
+        frame.primary = primaryDraws;
+      } else {
+        frame.primary = std::make_shared<app::BackdropScene::PreparedStage>(
+            backdrop->prepareStage(camera, *library, BackdropStage::Primary, false, c3Diagnostic,
+                                   recordComparisonRanges));
+        if (!c3Diagnostic && frame.cachePose) {
+          primaryDraws = frame.primary;
+          primaryPose = camera;
+        }
+      }
+    }
+    if (!tube) return;
+    const auto revision = scene->terrainBlocksRebuilt() + scene->counterGateRevision();
+    if (frame.cacheTube && tubeDraws && tubeTerrainRevision == revision && sameCamera(*tubePose, camera)) {
+      frame.tube = tubeDraws;
+    } else {
+      frame.tube = std::make_shared<app::TubeScene::PreparedTube>(
+          scene->prepareTube(camera, options, trackSceneHover, recordComparisonRanges, frame.residentTube.has_value()));
+      if (frame.cacheTube && frame.cachePose) {
+        tubeDraws = frame.tube;
+        tubePose = camera;
+        tubeTerrainRevision = revision;
+      }
+    }
+  };
   const auto prepareLevelScene = [&](const app::CameraBasis& camera) {
     app::profile::Scope profilePrepare(app::profile::Preparation);
     app::PreparedLevelScene frame;
@@ -997,33 +1028,22 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     const bool drawActors = options.drawCellRoute && (!options.composeActorsBeforeRoute || actorsBeforeRoute);
     frame.passes = app::prepareLevelPassOrder(drawActors, actorsBeforeRoute, darkBlueSky, frame.hasFluidDrowning);
     frame.cacheTube = options.depthTest && !options.flat && !options.composeActorsBeforeRoute && !c3Diagnostic;
+    if (useResidentGeometry) {
+      if (backdrop) frame.residentPrimary = &residentPrimary;
+      frame.residentTube = scene->residentRoute(options);
+      // CPU picking and the software fallback can materialize the displayed
+      // pose before the next simulation step replaces its scene.
+      frame.prepareCpuGeometry = [&](const app::PreparedLevelScene& displayed, bool includeTube) {
+        prepareCpuGeometry(displayed, displayed.residentPrimary && !displayed.primary,
+                           includeTube && displayed.residentTube && !displayed.tube);
+      };
+    }
     if (backdrop) {
-      if (!c3Diagnostic && primaryDraws && sameCamera(*primaryPose, camera)) {
-        frame.primary = primaryDraws;
-      } else {
-        frame.primary = std::make_shared<app::BackdropScene::PreparedStage>(
-            backdrop->prepareStage(camera, *library, BackdropStage::Primary, false, c3Diagnostic,
-                                   recordComparisonRanges));
-        if (!c3Diagnostic && frame.cachePose) {
-          primaryDraws = frame.primary;
-          primaryPose = camera;
-        }
-      }
+      prepareCpuGeometry(frame, !frame.residentPrimary, false);
       frame.legacy = backdrop->prepareStage(camera, *library, BackdropStage::LegacyUnattributed,
                                             trackSceneHover, false, recordComparisonRanges);
     }
-    const auto revision = scene->terrainBlocksRebuilt() + scene->counterGateRevision();
-    if (frame.cacheTube && tubeDraws && tubeTerrainRevision == revision && sameCamera(*tubePose, camera)) {
-      frame.tube = tubeDraws;
-    } else {
-      frame.tube = std::make_shared<app::TubeScene::PreparedTube>(
-          scene->prepareTube(camera, options, trackSceneHover, recordComparisonRanges));
-      if (frame.cacheTube && frame.cachePose) {
-        tubeDraws = frame.tube;
-        tubePose = camera;
-        tubeTerrainRevision = revision;
-      }
-    }
+    prepareCpuGeometry(frame, false, !frame.residentTube);
     if (backdrop) {
       const auto prepare = [&](BackdropStage stage) {
         return backdrop->prepareStage(camera, *library, stage, trackSceneHover, false, recordComparisonRanges);
@@ -1154,6 +1174,8 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     auto gpu = app::createHardwareLevelScene(*glCompositor->programCache());
     if (gpu) {
       hardwareScene = std::move(*gpu);
+      useResidentGeometry = true;
+      if (backdrop) residentPrimary = backdrop->prepareResidentPrimary(*library);
       if (logLevelDetails) std::printf("scene renderer: hardware OpenGL level=%s\n", args.level.c_str());
     } else if (sceneStartFailed(gpu.error())) {
       return 1;
@@ -1613,6 +1635,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     if (!*fallback) return false;
     glScene.reset();
     hardwareScene.reset();
+    useResidentGeometry = false;
     glCompositor = nullptr;
     prepareGpuScene = false;
     recordComparisonRanges = false;

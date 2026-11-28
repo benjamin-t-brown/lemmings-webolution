@@ -127,14 +127,15 @@ set(webolution_icon_png "${CMAKE_CURRENT_SOURCE_DIR}/src/app/icon/webolution.png
 
 if(WEBOLUTION_HAVE_SDL2)
   target_compile_definitions(webolution PRIVATE WEBOLUTION_HAVE_SDL2=1 WEBOLUTION_GL_SCENE=1)
-  target_sources(webolution PRIVATE src/app/NativeOpaqueComparison.cpp src/app/OpaqueSceneComparison.cpp)
+  target_sources(webolution PRIVATE src/app/NativeOpaqueComparison.cpp src/app/OpaqueSceneComparison.cpp
+    src/app/HardwareLevelScene.cpp)
   if(TARGET SDL2::SDL2)
     target_link_libraries(webolution PRIVATE SDL2::SDL2)
   elseif(TARGET PkgConfig::SDL2)
     target_link_libraries(webolution PRIVATE PkgConfig::SDL2)
   endif()
   if(NOT EMSCRIPTEN)
-    target_sources(webolution PRIVATE src/app/NativeGlPresenter.cpp src/app/HardwareLevelScene.cpp)
+    target_sources(webolution PRIVATE src/app/NativeGlPresenter.cpp)
     target_compile_definitions(webolution PRIVATE WEBOLUTION_NATIVE_GL=1)
     if(WIN32)
       target_link_libraries(webolution PRIVATE opengl32)

@@ -1,53 +1,39 @@
-# gl-perf-003: resident GPU level geometry (attempt 1, Claude): NOT IMPLEMENTED, scope blocker
+# gl-perf-003 · Resident Primary stage and tube
 
-Status: no production change. `git diff -- src` is empty and the tree equals HEAD. Acceptance criteria 1 to 5 are **not met**.
-Smoke gate: pending (the supervisor runs it). The only checks I ran are the measurements below.
+**Needs review.** The absolute warm-frame limits pass. Some workloads still exceed their historical p95. Two pixels exceed the two-byte visual tolerance away from traced edges or near-depth ties. The Release smoke target built. The supervisor runs smoke and recovery.
 
-## Why it did not fit in this attempt
-Camera-by-uniforms needs the CPU producers to emit world-space data, and today they emit camera-projected triangles
-(source-traced, not run):
-- `src/app/main.cpp:983-1046` `prepareLevelScene` calls `BackdropScene::prepareStage(camera, ...)` for Primary, Legacy,
-  GadgetEffect, FluidPipe, FluidGate, Secondary and TeleportEffect, `scene->prepareTube(camera, ...)`,
-  `prepareCounterGates(camera, ...)`, `prepareExplosionDecals(camera)` and `prepareActors(camera, ...)`.
-- `src/app/BackdropScene.cpp:1446` builds each vertex with `adaptPackedSceneMeshVertex(camera.cx + focalX*x/z, camera.cy - focalY*y/z, z, scale, projectionBias, ...)`.
-  Triangles with non-positive depth are rejected per triangle (`projectionRejected`, lines 1450, 1624, 1682, 1727). Billboards and sprite quads
-  are camera-facing, and the Secondary dispatch and kind-5 predicates take the camera.
-- `HardwareLevelScene.cpp` `prepare()`/`append()` then copies those screen-space `SceneRasterVertex` values into `Vertex{x, y, viewZ, rhw}`;
-  its vertex shader only maps them to clip space.
-- Resident geometry therefore needs world-space (or node-local plus matrix) output from `prepareStage` and `prepareTube`, a vertex shader
-  that applies `worldToView`, the perspective divide and the per-vertex projection bias, and a GPU-side stand-in for the per-triangle
-  rejection and the camera-dependent predicates. This is a rewrite of the producers (about 4,000 lines: `BackdropScene.cpp`, `TubeScene.cpp`)
-  plus re-proving parity on every scene. I judged it unsafe to start under a 50-minute budget with a 108-workload matrix still to run.
+## Production path
 
-## Measurements taken (to guide the next attempt)
-`build/gl-perf-003/m1/runs.tsv` (script `build/gl-perf-003/matrix.py`, summary `summ.py`): GL only, MM_CLIMB_002 and E19_KF_2, all
-modes, scales and pointer, three runs each, one Release build equal to HEAD semantics (see the experiment below).
-Worst-run GL p95 at scale 2, no pointer: MM_CLIMB_002 rest 0.44 ms, rotate 0.79 ms; E19_KF_2 rest 0.95 ms, rotate 1.45 ms. Mean upload per frame:
-MM_CLIMB_002 rest 60 KB, rotate 246 KB; E19_KF_2 rest 191 KB, rotate 370 KB. Mean preparation: 0.12 / 0.39 ms and 0.48 / 0.85 ms.
-So E19_KF_2 would still miss the 0.8 ms p95 and 0.15 ms preparation limits, and rest uploads exceed 32 KB.
+The [November 24 OpenGL request](../playtest/2026-11-24-opengl-request.md) covers the paired Primary stage and ordinary tube route. Native play calls `createHardwareLevelScene` and builds the Primary world-space inputs once per level leg. The scene keeps Primary vertices and indexed tube cell ranges in GPU buffers. A 144-byte camera uniform block supplies the view transform, focal scales and projection bias. The vertex shader rejects whole Primary triangles or tube quads at the near plane and preserves the tube bank selection and order. [Level entry](../../src/app/main.cpp:1174) · [Primary producer](../../src/app/BackdropScene.cpp:1427) · [Resident buffers](../../src/app/HardwareLevelScene.cpp:569) · [Shader](../../src/app/HardwareSceneShaders.h:25)
 
-## Experiment (reverted)
-I added a CPU shadow copy in `HardwareScene::upload` so that an identical rebuild skips `glBufferData`. Result in `m1`: no change at rest
-(MM_CLIMB_002 61 KB to 60 KB, E19_KF_2 194 KB to 191 KB) and preparation 0.01 to 0.02 ms higher, so it was removed.
-A temporary stderr probe (also removed) showed why: on MM_CLIMB_002 at rest, two geometry uploads of 20,400 and 40,080 bytes still happen
-in nearly every frame. Their vertices differ between frames, so some stage prepared per frame is animated scenery (inference: Secondary and/or
-Legacy/GadgetEffects; I did not attribute the passes). Resident buffers would still need per-frame data for that scenery, or GPU-side animation
-(node matrices and UV offsets as uniforms) to reach the 32 KB rest limit.
+Tube cell generations select the vertex and index ranges to replace on the edited frame. CPU input queries reuse the Primary source records and shared tube projections. For a clipped depth query the tube skips a cell only when its world bounds lie wholly outside a padded screen plane. Terrain and gate revisions refresh the corresponding bounds. A comparison against the full tube submission found zero depth differences at 51,636 sample positions across 24 rectangles, including the cut and close-camera captures. [Range update](../../src/app/HardwareLevelScene.cpp:707) · [Clipped CPU tube producer](../../src/app/TubeScene.cpp:1685) · [Depth results](../../build/gl-perf-003/revision-depth-validation/query-cull.tsv)
 
-## Suggested split for the next attempts
-1. Attribute the per-frame uploads at rest to passes and node kinds (hatch, pad beam, flipper, water UV); decide which animate on the GPU.
-2. Make `prepareStage` for Primary and the tube emit view-independent vertices (one buffer per level leg); move projection and bias into the mesh vertex shader
-   with camera matrices in a uniform block (ES 3.0 compatible); keep the CPU path for software and `--gl-exact` unchanged.
-3. Take target size, viewport and projection from `LevelLayout` (the hardware scene already sizes from `frame.camera.width/height`; `main.cpp:1997` and
-   `FrontendWindow.cpp:127` still disable portrait for GL), then the layout change only resizes targets.
-4. Rebuild hatch and pick queries from the camera matrix and cached data (E19_KF_2 spends 0.17 ms there).
+Pipe depth stores the float bits in `R32UI`. An unsigned integer attachment bypasses blending while the RGBA8 scene attachment uses the material blend state. The Emscripten target compiles the hardware scene source. A desktop ES context linked all five scene shader pairs as GLSL ES 3.00, reported the 144-byte block, and drew to the mixed colour and pipe-depth framebuffer with blending enabled. [Pipe attachment](../../src/app/HardwareLevelScene.cpp:393) · [ES probe](../../build/gl-perf-003/revision-es.log) · [Emscripten build](../../build/gl-perf-003/revision-emscripten-build.log) · [OpenGL ES 3.0.6 specification](https://registry.khronos.org/OpenGL/specs/es/3.0/es_spec_3.0.pdf)
 
-## Cleanup and checks not run
-Probe sources and executables: none left under `build/gl-perf-003/` besides the matrix script, summary script, logs and CSVs.
-Not run: smoke_tests build, replays, Emscripten build, images and heatmaps, window scales 1/2/3 comparison, the 108-workload matrix with software.
+The retained static evidence identifies Primary facing selectors at `0x46AE20` and `0x46AFA0`, and tube dispatch at `0x43A4EC` and `0x462465`. The registered x86 reference SHA-256 is `32675bdb49866e76502713251fdfd2b09078c2481c72ca22ff68ebf4b3737a2f`. The frame and performance comparisons use the clone's software and GL renderers. [Prior report](../../build/gl-perf-003/prior-review-report.md)
 
-## Handoff
-No source change. Camera-by-uniform resident geometry requires the producers to emit world-space data; a CPU-side skip-identical-upload experiment gave no gain and was reverted.
-Next: split gl-perf-003 as above, starting with the per-pass attribution of rest uploads; Opus or higher, one pass per attempt.
+## Measurements
 
-What to check: nothing has changed for play. Level MM_CLIMB_002, `--renderer gl`, rest and rotate: expect the same picture and timing as gl-perf-002.
+One Release build ran 36 workloads on Just Climb, Kriss Kross and M01_KF_1. Each used three warm GL and three software repeats at rest and rotating, at scales 1–3, with and without the pointer. The GL repeats used swap interval 0. The sample window was frames 30–229. [Raw CSV inventory](../../build/gl-perf-003/revision-clipped-release/runs.tsv) · [Per-workload cost split](../../build/gl-perf-003/revision-clipped-release/summary.tsv)
+
+| Rotating level | Mean preparation, ms | Mean upload, kB | GL draws per frame | Worst GL p95, ms |
+|---|---:|---:|---:|---:|
+| MM_CLIMB_002 | 0.388 → 0.136 | 257 → 61 | 260 | 0.819 → 0.817 |
+| E19_KF_2 | 0.842 → 0.500 | 378 → 200 | 388 | 1.586 → 1.402 |
+| M01_KF_1 | 0.833 → 0.499 | 419 → 197 | 446 | 1.452 → 1.215 |
+
+All 108 GL runs met the 1.5 ms p95 and 6.9 ms maximum. The highest warm p95 was 1.4020 ms and the largest warm frame was 3.0181 ms. Preparation and uploads decreased in every rotating comparison. Against `m1`, worst-repeat p95 rose in 12 of 24 workloads, including 2 of 12 rotating workloads. M01_KF_1 has no `m1` baseline. The table uses `gl-perf-002/rematrix` for that level, where 3 of 12 comparisons rose, all at rest. [Limit breakdown](../../build/gl-perf-003/revision-clipped-release/limits.txt) · [m1 inventory](../../build/gl-perf-003/m1/runs.tsv) · [M01_KF_1 comparison inventory](../../build/gl-perf-002/rematrix/runs.tsv)
+
+The 25,812 profiled GL frames after initialization recorded zero Primary or tube geometry uploads and zero readback time. Just Dig assigned Digger at frame 22. The first cut removed three cells in one block on frame 24 and uploaded 6,456 tube bytes in one range. Frame 30 also uploaded 6,456 bytes in one range. Frame 26 used the edited geometry at yaw 49.5 with zero resident geometry uploads. Both renderers recorded yaw 32.0 on the cut frame and 49.5 after the turn. [Edit log](../../build/gl-perf-003/revision-depth-validation/dig-gl/run.log) · [Edit profile](../../build/gl-perf-003/revision-depth-validation/dig-gl/frames.csv)
+
+## Checks and open items
+
+- Just Climb at rest, turning and close to the near plane, Just Dig at the cut and after the turn, and Kriss Kross with lemming 11 drowning at tick 188 each had 99.9919% to 99.9990% of pixels within two bytes per RGB channel. The close pose crossed 68 Primary triangles and 47 selected tube quads. Of 86 pixels above tolerance, 77 had a triangle-edge candidate within one pixel and 7 had near-depth candidates. The other two differed by three bytes. Both reproduce with CPU-projected geometry on the hardware path, including one in the retained gl-perf-002 capture. [Images and heatmaps](../../build/gl-perf-003/revision-depth-validation/) · [Difference counts](../../build/gl-perf-003/revision-depth-validation/differences.tsv) · [Depth and edge candidates](../../build/gl-perf-003/revision-depth-validation/depth-attribution.tsv) · [Two pixel samples](../../build/gl-perf-003/revision-depth-origin/interior.tsv)
+- The Just Build probe matched hatch ID and rate, hovered and marked actor, point owner and depth, assignment and zoom reference. Three `--gl-exact` comparisons reproduced the retained frame counts. All 32 promoted human recordings passed through `--replay` with a private save. [Input comparison](../../build/gl-perf-003/revision-depth-validation/input-parity.txt) · [Exact comparison](../../build/gl-perf-003/revision-depth-validation/retained-exact.tsv) · [Individual replay results](../../build/gl-perf-003/revision-replays.tsv)
+- The Release `smoke_tests` target and game built. Supervisor smoke and recovery are pending. Browser runtime validation belongs to gl-web-001. Scratch executables and objects were removed. [Smoke target build](../../build/gl-perf-003/revision-clipped-build.log) · [Final native build](../../build/gl-perf-003/revision-final-build.log)
+
+> Review the same-frame tube update, the relative p95 misses and the two interior pixels.
+>
+> The supervisor runs smoke and recovery from this checkout.
+
+**What to check** on Just Dig (MM_DIG_000), assign a Digger and turn the camera as the first cut opens. The cut should appear as soon as the terrain changes and stay in place as the view turns. On Kriss Kross (E19_KF_2), rotate through a drowning and check the swimmer and water layering against software.

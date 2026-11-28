@@ -174,8 +174,24 @@ class TubeScene {
     bool depthTest = true;
   };
   PreparedTube prepareTube(const CameraBasis&, const SceneOptions&, bool trackHighlights,
-                           bool recordBlocks = false) const;
+                           bool recordBlocks = false, bool reuseRouteProjection = false,
+                           std::optional<PickBox> routeClip = std::nullopt) const;
   static void drawTube(Raster&, const PreparedTube&);
+
+  struct ResidentRoute {
+    const TubeScene* tube;
+    double outerBias, innerBias;
+  };
+  struct RouteTexture {
+    const Texture* image;
+    SceneAddress address;
+  };
+  std::optional<ResidentRoute> residentRoute(const SceneOptions&) const;
+  void drawResidentRouteDepth(Raster&, const CameraBasis&, const ResidentRoute&) const;
+  RouteTexture routeTexture(std::uint32_t material, bool inner) const;
+  double cylinderExtent() const { return cylinderExtent_; }
+  std::size_t routeRevision() const { return routeRevision_; }
+  std::span<const std::size_t> routeCellRevisions() const { return routeCellRevisions_; }
 
   // Draw after scenery, terrain and fluid. Reset the actor coverage
   // shared by bodies, particles and highlights.
@@ -380,6 +396,24 @@ class TubeScene {
 
   // The per-cell mesh derived from the collision grid (src/assets/CellMesh).
   CellMeshes cellMesh_;
+  // A generation per cell survives skipped draws and renderer recovery.
+  std::size_t routeRevision_ = 0;
+  std::vector<std::size_t> routeCellRevisions_;
+  struct RouteProjection {
+    std::array<double, 4> point{};
+    std::size_t generation = 0;
+    bool visible = false;
+  };
+  mutable std::vector<RouteProjection> routeProjection_;
+  mutable std::size_t routeProjectionGeneration_ = 0;
+  mutable std::size_t routeTriangleCount_ = 0;
+  struct RouteCellBounds {
+    std::array<double, 3> low, high;
+    bool bounded = false;
+  };
+  mutable std::vector<RouteCellBounds> routeCellBounds_;
+  mutable std::optional<std::size_t> routeBoundsRevision_;
+  void refreshRouteCellBounds() const;
 
   // Synthesized static terrain vertices share the editable key table and surface pool.
   bool ensureTerrainVertex(int x, int y, int layer);

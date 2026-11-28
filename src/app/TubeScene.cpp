@@ -180,6 +180,7 @@ std::expected<TubeScene, std::string> TubeScene::build(const AssetLibrary& lib,
     }
     if (built) {
       scene.cellMesh_ = std::move(*built);
+      scene.routeCellRevisions_.resize(scene.cellMesh_.cells.size());
     } else {
       scene.missing_.push_back(std::format("cell mesh: {}", built.error()));
     }
@@ -1665,8 +1666,66 @@ std::vector<std::optional<ActorSpritePlacement>> TubeScene::injectedWalkerScreen
   return boxes;
 }
 
+std::optional<TubeScene::ResidentRoute> TubeScene::residentRoute(const SceneOptions& options) const {
+  if (options.drawCellRoute && options.depthTest && !options.flat && !options.drawWall &&
+      !options.drawSurface && !options.drawCellMesh && !options.drawPolyList &&
+      !options.routeSwapBanks && !options.routeNoInner && !options.routeFlipCentre &&
+      !options.routeTexBankSwap && !options.composeActorsBeforeRoute)
+    return ResidentRoute{this, options.outerContext, options.innerContext};
+  return std::nullopt;
+}
+
+TubeScene::RouteTexture TubeScene::routeTexture(std::uint32_t material, bool inner) const {
+  const auto tile = material % 24;
+  if (const auto* entry = findTile(!inner, static_cast<int>(tile % 8), static_cast<int>(tile / 8)))
+    return {&entry->texture, entry->routeAddress};
+  return {nullptr, SceneAddress::Wrap};
+}
+
+void TubeScene::refreshRouteCellBounds() const {
+  if (routeBoundsRevision_ == routeRevision_) return;
+  routeCellBounds_.resize(cellMesh_.cells.size());
+  for (std::size_t i = 0; i < cellMesh_.cells.size(); ++i) {
+    if (routeBoundsRevision_ && routeCellRevisions_[i] <= *routeBoundsRevision_) continue;
+    const auto& cell = cellMesh_.cells[i];
+    auto& bounds = routeCellBounds_[i];
+    bounds.low.fill(std::numeric_limits<double>::infinity());
+    bounds.high.fill(-std::numeric_limits<double>::infinity());
+    bool hasPoint = false, finite = true;
+    const auto include = [&](const CellMeshQuad& quad) {
+      for (const auto index : quad.index) {
+        if (index >= mesh_.surface.size()) continue;
+        const auto& v = mesh_.surface[index];
+        const std::array point{v.x, v.y, v.z};
+        hasPoint = true;
+        for (int axis = 0; axis < 3; ++axis) {
+          finite &= std::isfinite(point[axis]);
+          bounds.low[axis] = std::min(bounds.low[axis], point[axis]);
+          bounds.high[axis] = std::max(bounds.high[axis], point[axis]);
+        }
+      }
+    };
+    if (cell.hasInner) include(cell.inner);
+    for (const auto& quad : cell.mesh0) include(quad);
+    for (const auto& quad : cell.mesh4) include(quad);
+    bounds.bounded = hasPoint && finite;
+  }
+  routeBoundsRevision_ = routeRevision_;
+}
+
+void TubeScene::drawResidentRouteDepth(Raster& raster, const CameraBasis& camera,
+                                       const ResidentRoute& route) const {
+  SceneOptions options;
+  options.drawWall = false;
+  options.drawCellRoute = true;
+  options.outerContext = route.outerBias;
+  options.innerContext = route.innerBias;
+  drawTube(raster, prepareTube(camera, options, false, false, true, raster.clip()));
+}
+
 TubeScene::PreparedTube TubeScene::prepareTube(const CameraBasis& camera,
-    const SceneOptions& options, bool trackHighlights, bool recordBlocks) const {
+    const SceneOptions& options, bool trackHighlights, bool recordBlocks, bool reuseRouteProjection,
+    std::optional<PickBox> routeClip) const {
   PreparedTube prepared;
   prepared.depthTest = options.depthTest;
   using Bank = PreparedTube::Bank;
@@ -1874,6 +1933,33 @@ TubeScene::PreparedTube TubeScene::prepareTube(const CameraBasis& camera,
   prepared.beforeRoute = prepared.triangles.size();
 
   if (options.drawCellRoute && cellMesh_.buckets > 0 && cellMesh_.bands > 0) {
+    if (reuseRouteProjection) {
+      // The CPU still resolves depth for native GL input. Reuse each surface
+      // point's projection across quads in this preparation only.
+      if (++routeProjectionGeneration_ == 0) {
+        routeProjection_.clear();
+        ++routeProjectionGeneration_;
+      }
+      routeProjection_.resize(mesh_.surface.size());
+      if (!routeClip) prepared.triangles.reserve(routeTriangleCount_);
+    }
+    std::array<std::array<double, 4>, 4> clipPlanes{};
+    if (routeClip) {
+      refreshRouteCellBounds();
+      // For corners at positive depth, the padded screen box becomes four
+      // linear inequalities in world space. A whole cell outside any plane
+      // cannot contribute depth in the query, including at a near-plane crossing.
+      const auto& m = camera.worldToView;
+      const auto plane = [&](int axis, double focal, double offset) {
+        std::array<double, 4> coefficients;
+        for (int i = 0; i < 4; ++i) coefficients[i] = focal * m[3 * i + axis] + offset * m[3 * i + 2];
+        return coefficients;
+      };
+      clipPlanes = {plane(0, camera.focalX, camera.cx - routeClip->left + 1),
+                    plane(0, -camera.focalX, routeClip->right - camera.cx + 1),
+                    plane(1, -camera.focalY, camera.cy - routeClip->top + 1),
+                    plane(1, camera.focalY, routeClip->bottom - camera.cy + 1)};
+    }
     // 0x43A4EC centres the bucket range from the camera turn fraction
     // (`0x43c990 -> fsub 0.5, fmul 32.0`). Bracket it by the extent and
     // 0.7 of the extent, truncate with 0x49C5AC, then shift together by 32s.
@@ -1890,9 +1976,7 @@ TubeScene::PreparedTube TubeScene::prepareTube(const CameraBasis& camera,
       return findTile(outer, static_cast<int>(tile % 8), static_cast<int>(tile / 8));
     };
 
-    const auto drawRouteQuad = [&](const CellMeshQuad& quad, std::uint32_t materialIndex,
-                                   double context) {
-      const Tile* tile = tileFor(materialIndex);
+    const auto drawRouteQuad = [&](const CellMeshQuad& quad, const Tile* tile, double context) {
       if (tile == nullptr)
         return;
       std::array<std::array<double, 4>, 4> projected{};
@@ -1900,8 +1984,17 @@ TubeScene::PreparedTube TubeScene::prepareTube(const CameraBasis& camera,
         const std::uint32_t index = quad.index[i];
         if (index >= mesh_.surface.size())
           return;
-        if (!project(camera, mesh_.surface[index], projected[i]))
+        if (reuseRouteProjection) {
+          auto& cached = routeProjection_[index];
+          if (cached.generation != routeProjectionGeneration_) {
+            cached.visible = project(camera, mesh_.surface[index], cached.point);
+            cached.generation = routeProjectionGeneration_;
+          }
+          if (!cached.visible) return;
+          projected[i] = cached.point;
+        } else if (!project(camera, mesh_.surface[index], projected[i])) {
           return;
+        }
         projected[i][2] -= context;
       }
       const double cc = std::clamp(quad.colour / 255.0, 0.0, 1.0);
@@ -1930,16 +2023,31 @@ TubeScene::PreparedTube TubeScene::prepareTube(const CameraBasis& camera,
 
     const int bands = static_cast<int>(cellMesh_.bands);
     const bool swap = options.routeSwapBanks;
-    const auto cellAt = [&](int bucket, int band) {
-      return cellMesh_.at(bucket & 31, band);
+    const auto cellAt = [&](int bucket, int band) -> const CellMeshCell* {
+      const auto* cell = cellMesh_.at(bucket & 31, band);
+      if (!routeClip || !cell) return cell;
+      const auto& bounds = routeCellBounds_[cell - cellMesh_.cells.data()];
+      if (!bounds.bounded) return cell;
+      for (const auto& plane : clipPlanes) {
+        double farthest = plane[3];
+        double magnitude = std::abs(plane[3]);
+        for (int i = 0; i < 3; ++i) {
+          const double term = plane[i] * (plane[i] < 0 ? bounds.low[i] : bounds.high[i]);
+          farthest += term;
+          magnitude += std::abs(term);
+        }
+        if (farthest < -1e-9 * std::max(1.0, magnitude)) return nullptr;
+      }
+      return cell;
     };
     // The side routes draw their bank from the last element back to the first
     // (`0x4623A5` / `0x462404`); the centre route walks both banks forward.
     const auto drawBankReversed = [&](const CellMeshCell& cell, bool useMesh4) {
       const auto& bank = useMesh4 ? cell.mesh4 : cell.mesh0;
       const auto first = prepared.triangles.size();
+      const Tile* tile = bank.empty() ? nullptr : tileFor(cell.material);
       for (auto it = bank.rbegin(); it != bank.rend(); ++it)
-        drawRouteQuad(*it, cell.material, options.outerContext);
+        drawRouteQuad(*it, tile, options.outerContext);
       recordBlock(cell, useMesh4 ? Bank::Mesh4 : Bank::Mesh0, first);
     };
 
@@ -1951,7 +2059,7 @@ TubeScene::PreparedTube TubeScene::prepareTube(const CameraBasis& camera,
           const CellMeshCell* cell = cellAt(i, j);
           if (cell != nullptr && cell->hasInner) {
             const auto first = prepared.triangles.size();
-            drawRouteQuad(cell->inner, cell->material + 24, options.innerContext);
+            drawRouteQuad(cell->inner, tileFor(cell->material + 24), options.innerContext);
             recordBlock(*cell, Bank::Inner, first);
           }
         }
@@ -1982,19 +2090,21 @@ TubeScene::PreparedTube TubeScene::prepareTube(const CameraBasis& camera,
         continue;
       const auto& first = swap ? cell->mesh4 : cell->mesh0;
       const auto& second = swap ? cell->mesh0 : cell->mesh4;
+      const Tile* tile = tileFor(cell->material);
       const auto firstBank = prepared.triangles.size();
       for (const auto& quad : first)
         if (options.routeFlipCentre ? (quad.coord >= centreColumn)
                                     : (quad.coord < centreColumn))
-          drawRouteQuad(quad, cell->material, options.outerContext);
+          drawRouteQuad(quad, tile, options.outerContext);
       recordBlock(*cell, swap ? Bank::Mesh4 : Bank::Mesh0, firstBank);
       const auto secondBank = prepared.triangles.size();
       for (const auto& quad : second)
         if (options.routeFlipCentre ? (quad.coord < centreColumn)
                                     : (quad.coord >= centreColumn))
-          drawRouteQuad(quad, cell->material, options.outerContext);
+          drawRouteQuad(quad, tile, options.outerContext);
       recordBlock(*cell, swap ? Bank::Mesh0 : Bank::Mesh4, secondBank);
     }
+    if (reuseRouteProjection && !routeClip) routeTriangleCount_ = prepared.triangles.size();
   }
 
   if (options.drawPolyList) {
@@ -2133,6 +2243,9 @@ void TubeScene::syncTerrain(const sim::Terrain& terrain, std::span<const sim::Co
   terrainUnresolved_ = cellMesh_.rebuildUnresolved;
   terrainCellsChanged_ += changed;
   terrainBlocksRebuilt_ += blocks.size();
+  ++routeRevision_;
+  for (const auto& [bucket, band] : blocks)
+    routeCellRevisions_[std::size_t(bucket) * cellMesh_.bands + band] = routeRevision_;
 }
 
 void TubeScene::syncCounterGates(std::span<const sim::CounterGate> gates) {
@@ -2144,6 +2257,7 @@ void TubeScene::syncCounterGates(std::span<const sim::CounterGate> gates) {
   counterGateMeshedBlocks_ = terrainBlocksRebuilt_;
   footprint_.reset();
   ++counterGateRevision_;
+  std::set<std::uint32_t> movedVertices;
   counterGateVertexOwners_.assign(mesh_.surface.size(), {});
   if (haveCollision_) gateThickness_.assign(collision_.cells.size(), 1.0);
   for (std::size_t i = 0; i < gates.size(); ++i) {
@@ -2164,15 +2278,32 @@ void TubeScene::syncCounterGates(std::span<const sim::CounterGate> gates) {
       const auto a = cylinderTemplateVertex(mesh_, x, y, 0, static_cast<int>(mesh_.faceCount));
       const auto b = cylinderTemplateVertex(mesh_, x, y, 1, static_cast<int>(mesh_.faceCount));
       if (!a || !b) return;
-      mesh_.surface[index] = {a->x + (b->x - a->x) * fractions[i],
-                              a->y + (b->y - a->y) * fractions[i],
-                              a->z + (b->z - a->z) * fractions[i]};
+      const Vec3 position{a->x + (b->x - a->x) * fractions[i],
+                          a->y + (b->y - a->y) * fractions[i],
+                          a->z + (b->z - a->z) * fractions[i]};
+      auto& old = mesh_.surface[index];
+      if (old.x != position.x || old.y != position.y || old.z != position.z) {
+        movedVertices.insert(index);
+        old = position;
+      }
       counterGateVertexOwners_[index] = {SceneHighlightKind::CounterGate, static_cast<std::uint32_t>(i)};
     };
     // The original binds these exact extra-vertex indices. They can alias
     // keys used by several faces: mutate the shared vertex, not a decal.
     for (const auto& t : counterGateCoordinates_)
       place(t[2], static_cast<int>(t[0]), static_cast<int>(t[1]));
+  }
+  if (!movedVertices.empty()) {
+    ++routeRevision_;
+    const auto moves = [&](const CellMeshQuad& quad) {
+      return std::ranges::any_of(quad.index, [&](auto index) { return movedVertices.contains(index); });
+    };
+    for (std::size_t i = 0; i < cellMesh_.cells.size(); ++i) {
+      const auto& cell = cellMesh_.cells[i];
+      if ((cell.hasInner && moves(cell.inner)) || std::ranges::any_of(cell.mesh0, moves) ||
+          std::ranges::any_of(cell.mesh4, moves))
+        routeCellRevisions_[i] = routeRevision_;
+    }
   }
 }
 

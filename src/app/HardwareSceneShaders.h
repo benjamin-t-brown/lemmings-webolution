@@ -22,6 +22,93 @@ void main() {
 }
 )glsl";
 
+inline constexpr std::string_view kHardwareResidentMeshVertex = R"glsl(
+layout(location = 0) in vec4 position; // World XYZ and projection bias or billboard X offset
+layout(location = 1) in vec2 texcoord;
+layout(location = 2) in vec4 diffuse;
+layout(location = 3) in vec4 peer0; // Other corner XYZ and tube centre-route coordinate
+layout(location = 4) in vec3 peer1;
+layout(location = 5) in vec3 peer2;
+layout(location = 6) in vec4 facingPlane;
+layout(std140) uniform Camera {
+  vec4 viewX, viewY, viewZ;
+  vec4 lens; // Focal X/Y, centre X/Y
+  vec4 eyeAndMeshScale;
+  vec4 billboardX, billboardY, billboardZ;
+  vec4 billboardProjection; // Native final projection, then source-to-physical Z scale
+};
+uniform vec2 viewportScale;
+uniform vec2 depthMap; // Lower view Z and scale to window depth
+uniform int projectionKind; // Primary mesh, tube, Primary billboard
+uniform int centreSide; // Zero for the unfiltered banks, -1/+1 for centre mesh0/mesh4
+uniform float centreColumn;
+out vec2 uv;
+out vec4 tint;
+
+bool positive(float value) {
+  return value > 0.0 && !isinf(value);
+}
+
+float viewDepth(vec3 point) {
+  return dot(viewZ, vec4(point, 1.0));
+}
+
+float meshDepth(float viewZ) {
+  return viewZ * eyeAndMeshScale.w - position.w;
+}
+
+bool projectResident(out vec4 screen) {
+  if (projectionKind == 3) {
+    float z = dot(billboardZ, vec4(position.xyz, 1.0));
+    float za = (z - peer0.x) * billboardProjection.z;
+    float zb = (z - peer0.y) * billboardProjection.z;
+    if (!positive(za) || !positive(zb)) return false;
+    bool top = peer0.w > 0.0;
+    float own = top ? zb : za;
+    float crossed = top ? za : zb;
+    float x = dot(billboardX, vec4(position.xyz, 1.0)) + position.w;
+    float y = dot(billboardY, vec4(position.xyz, 1.0)) + (top ? -peer0.z : peer0.z);
+    screen = vec4(lens.zw + vec2(x, -y) * billboardProjection.xy / vec2(own, crossed),
+                  own / billboardProjection.w, 0.25 / own);
+    return true;
+  }
+  if ((centreSide < 0 && peer0.w >= centreColumn) ||
+      (centreSide > 0 && peer0.w < centreColumn)) return false;
+  vec4 world = vec4(position.xyz, 1.0);
+  float z = dot(viewZ, world);
+  float z0 = viewDepth(peer0.xyz), z1 = viewDepth(peer1), z2 = viewDepth(peer2);
+  // Mesh fans drop individual triangles. Tube quads drop both triangles
+  // together if any of their four corners lies behind the camera.
+  if (!positive(z) || !positive(z0) || !positive(z1) || !positive(z2)) return false;
+  vec2 xy = vec2(dot(viewX, world), -dot(viewY, world)) * lens.xy / z + lens.zw;
+  if (projectionKind == 2) {
+    screen = vec4(xy, z - position.w, 1.0 / z);
+    return true;
+  }
+  if (!(dot(facingPlane, vec4(eyeAndMeshScale.xyz, 1.0)) > 0.0)) return false;
+  float nativeZ = meshDepth(z);
+  if (!positive(nativeZ) || !positive(meshDepth(z0)) || !positive(meshDepth(z1)) ||
+      !positive(meshDepth(z2))) return false;
+  screen = vec4(xy, nativeZ / eyeAndMeshScale.w, 0.25 / nativeZ);
+  return true;
+}
+
+void main() {
+  uv = texcoord;
+  tint = diffuse;
+  vec4 screen;
+  if (!projectResident(screen)) {
+    // Identical out-of-clip position on every corner rejects the primitive.
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+  float w = 1.0 / screen.w;
+  vec2 xy = screen.xy * viewportScale + vec2(-1.0, 1.0);
+  float z = (screen.z - depthMap.x) * depthMap.y;
+  gl_Position = vec4(xy * w, (2.0 * z - 1.0) * w, w);
+}
+)glsl";
+
 inline constexpr std::string_view kHardwareMeshFragment = R"glsl(
 uniform sampler2D surfaceImage;
 uniform sampler2D occlusionDepth;
@@ -31,7 +118,7 @@ uniform float alphaReference;
 in vec2 uv;
 in vec4 tint;
 layout(location = 0) out vec4 colour;
-layout(location = 1) out float pipeDepth;
+layout(location = 1) out uint pipeDepth;
 void main() {
   if (checkOcclusion != 0 &&
       gl_FragCoord.z >= texelFetch(occlusionDepth, ivec2(gl_FragCoord.xy), 0).r) discard;
@@ -39,14 +126,14 @@ void main() {
   colour = source * tint;
   if (selectTextureAlpha != 0) colour.a = source.a;
   if (alphaReference >= 0.0 && colour.a <= alphaReference) discard;
-  pipeDepth = gl_FragCoord.z;
+  pipeDepth = floatBitsToUint(gl_FragCoord.z);
 }
 )glsl";
 
 inline constexpr std::string_view kHardwareSpriteFragment = R"glsl(
 uniform sampler2D atlas;
 uniform sampler2D scenery;
-uniform sampler2D pipes;
+uniform highp usampler2D pipes;
 uniform sampler2D beforeFluid;
 uniform sampler2D afterFluid;
 uniform sampler2D brickDepth;
@@ -139,7 +226,7 @@ void main() {
       scene == texelFetch(afterFluid, pixel, 0).r)
     scene = texelFetch(beforeFluid, pixel, 0).r;
   if (depth >= scene) discard;
-  if (!origin && mode != 4 && depth >= texelFetch(pipes, pixel, 0).r) discard;
+  if (!origin && mode != 4 && depth >= uintBitsToFloat(texelFetch(pipes, pixel, 0).r)) discard;
   if (body.a > 239.0 / 255.0 && (origin || !insideTerrain(centre, z))) {
     // The sprite's lighting is an integer multiply before additive effects.
     vec3 rgb = floor((body.rgb * 255.0 * tintStrength.rgb + 0.001) / 255.0);

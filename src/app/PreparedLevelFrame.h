@@ -9,6 +9,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace webo::app {
@@ -24,9 +25,12 @@ enum class LevelScenePass {
 struct PreparedLevelScene {
   CameraBasis camera;
   std::vector<LevelScenePass> passes;
-  std::shared_ptr<const BackdropScene::PreparedStage> primary;
+  mutable std::shared_ptr<const BackdropScene::PreparedStage> primary;
   BackdropScene::PreparedStage legacy, gadgetEffects, pipes, fluid, secondary, teleportEffects;
-  std::shared_ptr<const TubeScene::PreparedTube> tube;
+  mutable std::shared_ptr<const TubeScene::PreparedTube> tube;
+  const std::vector<ResidentPrimaryTriangle>* residentPrimary = nullptr;
+  std::optional<TubeScene::ResidentRoute> residentTube;
+  mutable std::function<void(const PreparedLevelScene&, bool includeTube)> prepareCpuGeometry;
   std::vector<PreparedSceneTriangle> counterGates, explosionMarks;
   TubeScene::PreparedActors actors;
   std::vector<PreparedHatchQuery> hatchQueries;
@@ -36,6 +40,16 @@ struct PreparedLevelScene {
   bool cacheTube = false;
   bool hasPipes = false;
   bool hasFluidDrowning = false;
+
+  void ensureCpuGeometry(bool includeTube = true) const {
+    if (!prepareCpuGeometry) return;
+    if (includeTube) {
+      const auto prepare = std::exchange(prepareCpuGeometry, {});
+      prepare(*this, true);
+    } else {
+      prepareCpuGeometry(*this, false);
+    }
+  }
 };
 
 inline std::vector<LevelScenePass> prepareLevelPassOrder(bool drawActors, bool actorsBeforeRoute,
@@ -93,6 +107,7 @@ class SoftwareLevelRaster {
   void draw(Raster& target, const PreparedLevelScene& frame, BackdropStats& stats,
       const SceneRasterObserver* primaryObserver = nullptr,
       const SceneRasterObserver* secondaryObserver = nullptr, Image* actorScratch = nullptr) {
+    frame.ensureCpuGeometry();
     const auto& camera = frame.camera;
     const bool clipped = target.clip().has_value();
     pipeDepth_.clear();
@@ -312,6 +327,7 @@ class NativeLevelQueries {
   }
 
   const Raster& depthRegion(const PreparedLevelScene& frame, PickBox box) {
+    frame.ensureCpuGeometry(false);
     auto& target = region(frame, box);
     target.clear(0, 0, 0);
     BackdropStats stats;
@@ -320,7 +336,9 @@ class NativeLevelQueries {
     };
     if (frame.primary) draw(*frame.primary);
     draw(frame.legacy);
-    TubeScene::drawTube(target, *frame.tube);
+    if (frame.tube) TubeScene::drawTube(target, *frame.tube);
+    else if (frame.residentTube)
+      frame.residentTube->tube->drawResidentRouteDepth(target, frame.camera, *frame.residentTube);
     draw(frame.gadgetEffects);
     draw(frame.pipes);
     draw(frame.fluid);

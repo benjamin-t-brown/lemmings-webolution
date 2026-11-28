@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstdio>
 #include <format>
+#include <iterator>
 #include <stdexcept>
 #include "lemmings/compiled_level.hpp"
 
@@ -111,15 +112,18 @@ Matrix nativeAffine(const BillboardAffine3x4& a){return {a.values[0],a.values[4]
 // before composing the facing predicate.
 Matrix predicateContext(const CameraBasis& camera){const auto chain=buildBillboardCameraChain(camera);return compose(nativeAffine(BillboardAffine3x4{chain.parentCamera}),nativeAffine(BillboardAffine3x4{chain.sourceTransform}));}
 void collectEyes(const SceneNode& n,const Matrix& parent,const Matrix& context,std::map<std::size_t,std::array<double,3>>& out){auto m=compose(n.matrix,parent);out[n.sourceOffset]=eyeLocal(compose(m,context));for(auto&c:n.children)collectEyes(c,m,context,out);}
-bool passesFacingPredicate(const SceneMeshRecordSource& rec,
-                           const std::map<std::size_t, std::array<double, 3>>& eyes,
-                           bool gravityEffect = false) {
+bool usesFacingPredicate(const SceneMeshRecordSource& rec, bool gravityEffect = false) {
   // Kinds 4/5 (0x46AE20/0x46AFA0) and kind-7 emitters (0x46B2A0/0x46B350)
   // use the authored normal and first indexed vertex.
   const bool singleSidedQuad = rec.kind == 7 &&
       (gravityEffect || rec.materialName == R"(Models\bg_mine01\^WaterFall01)" ||
        rec.materialName == R"(Models\bg_tree04\Background_01)");
-  if ((rec.kind != 4 && rec.kind != 5 && !singleSidedQuad) || rec.corners.empty()) return true;
+  return (rec.kind == 4 || rec.kind == 5 || singleSidedQuad) && !rec.corners.empty();
+}
+bool passesFacingPredicate(const SceneMeshRecordSource& rec,
+                           const std::map<std::size_t, std::array<double, 3>>& eyes,
+                           bool gravityEffect = false) {
+  if (!usesFacingPredicate(rec, gravityEffect)) return true;
   const auto eye = eyes.find(rec.nodeSourceOffset);
   if (eye == eyes.end()) return false;
   const auto& e = eye->second;
@@ -1401,6 +1405,120 @@ void BackdropScene::applyFluidState(SceneNode& g,const FluidRecord& rec,const Fl
 }
 namespace {
 const SceneRgbaImage whiteSceneTexture{1,1,{255,255,255,255}};
+
+SceneRasterOptions backdropMeshMaterial(const SceneMeshRecordSource& rec) {
+  if (!rec.materialName.starts_with(mineBackdropMaterials))
+    return options(false, rec.blendSelector == 1);
+  const auto flags = textureNameFlags(rec.materialName);
+  auto state = blendOptions((flags & 3) != 0, rec.blendSelector);
+  // 0x47261F: ~ and + modulate alpha. Other mine textures select texture alpha.
+  if ((flags & (4 | 16)) == 0) state.alphaOperation = SceneAlphaOperation::SelectTexture;
+  return state;
+}
+
+SceneRasterOptions backdropBillboardMaterial(std::uint32_t blendSelector) {
+  // Additive lights test the backdrop depth and retain it for later draws.
+  auto state = conditionalCaretFlags8Policy(blendOptions(false, blendSelector));
+  if (state.destinationBlend == SceneBlendFactor::One) state.depthWrite = false;
+  return state;
+}
+}
+
+std::vector<ResidentPrimaryTriangle> BackdropScene::prepareResidentPrimary(const AssetLibrary& lib) {
+  std::vector<ResidentPrimaryTriangle> meshes, billboards;
+  auto& sources = primaryMeshSources_.emplace();
+  for (const auto& root : roots_) {
+    if (root.source.stage != Stage::Primary) continue;
+    const auto getTexture = [&](const std::string& name, std::size_t source) -> const SceneRgbaImage* {
+      if (name.empty()) return &whiteSceneTexture;
+      const auto texture = stageTexture(lib, "TEXTURES\\" + name + ".BMP", false);
+      if (texture) return *texture;
+      const auto message = context(levelId_, root.source, source) + "missing texture " + name + ": " + texture.error();
+      std::fprintf(stderr, "backdrop: %s\n", message.c_str());
+      return nullptr;
+    };
+    const auto visit = [&](const auto& self, const SceneNode& node, const Matrix& parent) -> void {
+      const auto world = compose(node.matrix, parent);
+      sources.transforms.emplace(node.sourceOffset, world);
+      if (node.type == 2 && node.type2.branch == 0) {
+        if (const auto* texture = getTexture(node.type2.branchName, node.sourceOffset)) {
+          const auto& uv = node.type2.branchDoubles;
+          const std::array<std::array<double, 2>, 4> slots{{{uv[0], uv[3]}, {uv[0], uv[2]},
+                                                          {uv[1], uv[2]}, {uv[1], uv[3]}}};
+          for (const auto ids : {std::array{0, 3, 2}, std::array{0, 2, 1}}) {
+            ResidentPrimaryTriangle triangle{};
+            triangle.texture = texture;
+            triangle.material = backdropBillboardMaterial(node.type2.trailingWord);
+            const auto& size = node.type2.leading;
+            triangle.billboard = ResidentPrimaryTriangle::Billboard{{size[0] / 2, size[1] / 2, size[2] / 2}, ids};
+            for (std::size_t i = 0; i < ids.size(); ++i)
+              triangle.corners[i] = {{world[9], world[10], world[11]}, slots[ids[i]], {255, 255, 255, 255}};
+            billboards.push_back(triangle);
+          }
+        }
+      }
+      for (const auto& child : node.children) self(self, child, world);
+    };
+    visit(visit, root.node, identity());
+    if (!root.visible) continue;
+    auto records = buildSceneMeshSource(root.node, identity(), identity());
+    if (!records) {
+      const auto message = context(levelId_, root.source, root.node.sourceOffset) + records.error();
+      std::fprintf(stderr, "backdrop: %s\n", message.c_str());
+      continue;
+    }
+    for (const auto& rec : *records) {
+      const auto* texture = getTexture(rec.materialName, rec.recordSourceOffset);
+      if (!texture) continue;
+      ResidentPrimaryTriangle triangle{};
+      triangle.texture = texture;
+      triangle.material = backdropMeshMaterial(rec);
+      triangle.projectionBias = root.projectionBias;
+      triangle.testFacing = usesFacingPredicate(rec);
+      if (triangle.testFacing) {
+        // Evaluate the authored local-space plane at the world origin and
+        // transform its normal with the inverse of the node's linear basis.
+        const auto& world = sources.transforms.at(rec.nodeSourceOffset);
+        const auto& first = rec.corners.front();
+        const auto dot = [&](const auto& point) {
+          const auto& n = first.localNormal;
+          return point[0] * n[0] + point[1] * n[1] + point[2] * n[2];
+        };
+        const auto origin = eyeLocal(world);
+        if (!std::isfinite(origin[0])) continue;
+        triangle.facingPlane[3] = dot(origin) - dot(first.localPosition);
+        for (int axis = 0; axis < 3; ++axis) {
+          auto shifted = world;
+          std::fill_n(shifted.begin() + 9, 3, 0.0);
+          shifted[9 + axis] = -1;
+          triangle.facingPlane[axis] = dot(eyeLocal(shifted));
+        }
+      }
+      for (std::size_t k = 1; k + 1 < rec.corners.size(); ++k) {
+        const std::array ids{std::size_t{0}, k, k + 1};
+        bool valid = true;
+        for (std::size_t i = 0; i < ids.size(); ++i) {
+          const auto& corner = rec.corners[ids[i]];
+          const auto& a = corner.attributes;
+          // Use the existing packed diffuse and UV conversion at a neutral
+          // depth. The shader performs the camera-dependent part of the pack.
+          const auto packed = adaptPackedSceneMeshVertex(0, 0, 1, 1, 0,
+              {a[2], a[3], a[4], a[5]}, a[0], a[1], rec.materialUvOffset);
+          if (!packed) {
+            valid = false;
+            break;
+          }
+          triangle.corners[i] = {corner.worldPosition, {packed->u, packed->v}, packed->diffuse};
+        }
+        if (valid) meshes.push_back(triangle);
+      }
+    }
+    sources.records.insert(sources.records.end(), std::make_move_iterator(records->begin()),
+                           std::make_move_iterator(records->end()));
+  }
+  meshes.insert(meshes.end(), billboards.begin(), billboards.end());
+  sources.triangleCount = meshes.size();
+  return meshes;
 }
 
 void BackdropScene::prepareFluid(PreparedStage& prepared, const CameraBasis& camera,
@@ -1522,6 +1640,15 @@ BackdropScene::PreparedStage BackdropScene::prepareStage(
  };
   const auto context=predicateContext(camera);
   const auto meshProjectionScale=buildBillboardCameraChain(camera).projectionTransform[10];
+  // Ordinary GL can materialize CPU geometry for queries and fallback. Reuse
+  // the static Primary records there and compose the same node-to-view matrix.
+  const bool cachedPrimary = stage == Stage::Primary && primaryMeshSources_ && !observeCandidates && !describeDraws;
+  std::map<std::size_t, Matrix> primaryView;
+  if (cachedPrimary) {
+    prepared.draws.reserve(primaryMeshSources_->triangleCount);
+    for (const auto& [node, matrix] : primaryMeshSources_->transforms)
+      primaryView.emplace(node, compose(matrix, camera.worldToView));
+  }
   std::map<std::size_t,std::array<double,3>> eyes;
    std::map<std::size_t,std::vector<SceneMeshRecordSource>> secondaryMeshes;
    std::vector<SceneMeshRecordSource> primaryMeshes, legacyMeshes;
@@ -1548,6 +1675,7 @@ BackdropScene::PreparedStage BackdropScene::prepareStage(
       continue;
     }
     collectEyes(root, identity(), context, eyes);
+    if (cachedPrimary) continue;
     auto records = buildSceneMeshSource(root, identity(), camera.worldToView);
     if (!records) {
       const auto message = webo::app::context(levelId_, owned.source, root.sourceOffset) + records.error();
@@ -1582,7 +1710,7 @@ BackdropScene::PreparedStage BackdropScene::prepareStage(
     if (!tex) return;
     const bool gravityEffect = gadgetEffectPass && nodeOwners.at(rec.nodeSourceOffset)->source.owner == "tagged-gravity";
     if(!passesFacingPredicate(rec,eyes,gravityEffect)){++stats.predicateRejected;return;}
-    auto state=options(false,rec.blendSelector==1);
+    auto state=backdropMeshMaterial(rec);
     if (gadgetEffectPass) {
       // Flag 4 modulates alpha for selector-3 coils (SrcAlpha/One). Plain
       // pad textures select texture alpha, with selector 2 adding One/One.
@@ -1598,17 +1726,21 @@ BackdropScene::PreparedStage BackdropScene::prepareStage(
       // Provisional clone occlusion for additive light. Solids and actor
       // silhouettes can hide it, and the light leaves both depths intact.
       state.depthWrite = false;
-    } else if (rec.materialName.starts_with(mineBackdropMaterials)) {
-      const auto flags = textureNameFlags(rec.materialName);
-      state = blendOptions((flags & 3) != 0, rec.blendSelector);
-      // 0x47261F: ~ and + modulate alpha. Other mine textures select texture alpha.
-      if ((flags & (4 | 16)) == 0) state.alphaOperation = SceneAlphaOperation::SelectTexture;
     }
     state.highlight = highlightOwner(rec.nodeSourceOffset);
     state.highlightTextureRgb = !isNull;
     const auto first = prepared.draws.size();
+    const Matrix* view = cachedPrimary ? &primaryView.at(rec.nodeSourceOffset) : nullptr;
     for(std::size_t k=1;k+1<rec.corners.size();++k){std::array<SceneRasterVertex,3> v{};bool valid=true;const std::size_t ids[3]={0,k,k+1};
-    for(int j=0;j<3;++j){const auto& c=rec.corners[ids[j]];const auto p=c.viewPosition;if(!(p[2]>0)){valid=false;break;}auto a=c.attributes;
+    for(int j=0;j<3;++j){const auto& c=rec.corners[ids[j]];auto p=c.viewPosition;
+      if (view) {
+        p = {};
+        for (int axis = 0; axis < 3; ++axis) {
+          for (int i = 0; i < 3; ++i) p[axis] += c.localPosition[i] * (*view)[3 * i + axis];
+          p[axis] += (*view)[9 + axis];
+        }
+      }
+      if(!(p[2]>0)){valid=false;break;}auto a=c.attributes;
        auto adapted=adaptPackedSceneMeshVertex(
            camera.cx+camera.focalX*p[0]/p[2], camera.cy-camera.focalY*p[1]/p[2], p[2],
            meshProjectionScale, nodeBias.at(rec.nodeSourceOffset), {a[2],a[3],a[4],a[5]},
@@ -1627,10 +1759,12 @@ BackdropScene::PreparedStage BackdropScene::prepareStage(
    if (describeDraws)
      prepared.describeRange(first, rec.nodeSourceOffset, rec.materialName, PreparedStage::DrawKind::Mesh);
   };
-   const auto& meshes=stage==Stage::Primary?primaryMeshes:legacyMeshes;
-   if(stage==Stage::Primary)stats.stageMeshRecords+=primaryMeshes.size();
+   const auto& meshes = cachedPrimary ? primaryMeshSources_->records :
+       stage == Stage::Primary ? primaryMeshes : legacyMeshes;
+   if(stage==Stage::Primary)stats.stageMeshRecords+=meshes.size();
    else if(stage!=Stage::Secondary)stats.stageMeshRecords+=legacyMeshes.size();
    else for(const auto& [offset,items]:secondaryMeshes){(void)offset;stats.stageMeshRecords+=items.size();}
+   if (cachedPrimary) stats.meshRecords += meshes.size();
    if(stage!=Stage::Secondary)for(const auto& rec:meshes)drawMesh(rec);
   const auto builtChain=buildBillboardCameraChain(camera);
   BillboardSourceInputs chain;chain.parentCamera.values=builtChain.parentCamera;
@@ -1702,10 +1836,7 @@ BackdropScene::PreparedStage BackdropScene::prepareStage(
     // The plain Light02 bitmap (flags 0) shares the caret texture's alpha row
     // in 0x47261F. The node's independent blend selector reaches 0x414D80,
     // where selector 2 adds the texture RGB to the backdrop with ONE/ONE.
-    auto st=conditionalCaretFlags8Policy(blendOptions(false,b.blendSelector));
-    // Provisional clone policy: depth-test additive light and retain the
-    // underlying scene depth for later scenery and actor clipping.
-    if (st.destinationBlend == SceneBlendFactor::One) st.depthWrite = false;
+    auto st=backdropBillboardMaterial(b.blendSelector);
     st.highlight = highlightOwner(b.sourceOffset);
     st.highlightTextureRgb = !name.empty();
     const auto first = prepared.draws.size();

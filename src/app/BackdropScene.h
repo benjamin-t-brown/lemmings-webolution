@@ -5,7 +5,9 @@
 #include "app/SceneBillboardSource.h"
 #include "assets/Sprite.h"
 #include "app/SceneRaster.h"
+#include "app/ResidentPrimary.h"
 #include "app/SceneDispatch.h"
+#include "app/SceneMeshSource.h"
 #include "app/HatchAnimation.h"
 #include "app/HoverFeedback.h"
 #include "app/Pick.h"
@@ -237,6 +239,7 @@ class BackdropScene {
   void renderStage(Raster&, const CameraBasis&, const AssetLibrary&, BackdropStats&, Stage,
                   SceneRasterObserver* observer = nullptr,
                   std::vector<double>* depthOutput = nullptr) const;
+  std::vector<ResidentPrimaryTriangle> prepareResidentPrimary(const AssetLibrary&);
   PreparedStage prepareStage(const CameraBasis&, const AssetLibrary&, Stage,
                              bool trackHighlights, bool observeCandidates = false,
                              bool describeDraws = false) const;
@@ -337,6 +340,12 @@ class BackdropScene {
     mutable SpriteTemporalState state;
   };
   std::vector<OwnedRoot> roots_;
+  struct PrimaryMeshSources {
+    std::vector<SceneMeshRecordSource> records;
+    std::map<std::size_t, std::array<double, 12>> transforms;
+    std::size_t triangleCount = 0;
+  };
+  std::optional<PrimaryMeshSources> primaryMeshSources_;
   struct WaterUvTrack {
     std::vector<GravityPresentation::Key> keys;
     std::size_t materialSlot;

@@ -520,7 +520,11 @@ class LoopTests(unittest.TestCase):
         cmd = worker.command_for('agy', registry, self.root)
         self.assertIn('--sandbox', cmd)
         self.assertEqual(cmd[cmd.index('--model') + 1], 'gemini-4-hydrogen-high')
-        self.assertEqual(json.loads(cmd[cmd.index('--settings') + 1]), worker.AGY_WORKER_SETTINGS)
+        settings = json.loads(cmd[cmd.index('--settings') + 1])
+        self.assertEqual(settings, worker.AGY_WORKER_SETTINGS)
+        self.assertIn(f'write_file({worker.ROOT.as_posix()}/)', settings['permissions']['allow'])
+        self.assertIn(f'write_file({(worker.ROOT / ".git").as_posix()}/)', settings['permissions']['deny'])
+        self.assertIn(f'write_file({(worker.ROOT / "Lemmings Revolution").as_posix()}/)', settings['permissions']['deny'])
         self.assertIn(str(self.root / 'prompt.txt'), cmd[cmd.index('--print') + 1])
         self.assertNotIn('--dangerously-skip-permissions', cmd)
         with self.assertRaises(ValueError):

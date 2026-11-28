@@ -44,11 +44,11 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 
 ## Latest loop
 
-- Result: `build/agent-runs/loop-aa6c3e9ddd2e4929a7afe0e08dad7ddc/result.json`
-- Status: **interrupted**
-- Duration: 0h 55m 31s
+- Result: `build/agent-runs/loop-658a1bbf626240cfb93925edb0cf32d8/result.json`
+- Status: **blocked**
+- Duration: 0h 08m 06s
 - Completed in this invocation: none
-- Reason: Worker stopped; inspect build/agent-runs/20261128T210528-59208-afbfc79e
+- Reason: Worker stopped; inspect build/agent-runs/20261128T214208-62820-2171d25c
 
 ## Documentation handoff
 

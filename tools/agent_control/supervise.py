@@ -126,10 +126,20 @@ CLAUDE_WORKER_DENY = [
 WORKER_DESKTOP = 'webolution-agents'
 
 # agy deny rules did not hold against a command(*) allow in a lead test (2026-11-28), and a refused
-# tool ends an agy run, so agy workers allow every command inside agy's terminal sandbox, which keeps
-# out network access and writes outside the workspace or to .git.
-AGY_WORKER_SETTINGS = {'agentMode': '', 'enableTerminalSandbox': True,
-                       'permissions': {'allow': ['command(*)']}}
+# tool ends an agy run, so agy workers allow every command inside agy's terminal sandbox (which keeps
+# out network access and writes outside the workspace or to .git), plus repo-scoped write_file with
+# explicit denies for .git/ and the installed game directory (lead-tested 2026-11-28).
+AGY_WORKER_SETTINGS = {
+    'agentMode': '',
+    'enableTerminalSandbox': True,
+    'permissions': {
+        'allow': ['command(*)', f'write_file({ROOT.as_posix()}/)'],
+        'deny': [
+            f'write_file({(ROOT / ".git").as_posix()}/)',
+            f'write_file({(ROOT / "Lemmings Revolution").as_posix()}/)',
+        ],
+    },
+}
 
 
 def command_for(backend, registry, run_dir, *, read_only=False, schema=None, task=None, role=None):

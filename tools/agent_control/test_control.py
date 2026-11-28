@@ -57,6 +57,22 @@ class JobTests(unittest.TestCase):
         self.assertEqual(result['reason'], 'exited')
         self.assertIn('synthetic worker', (self.root / 'stdout.log').read_text())
 
+    def test_hidden_desktop(self):
+        path = self.root / 'worker.py'
+        path.write_text(
+            'import ctypes as C\n'
+            'u = C.WinDLL("user32"); k = C.WinDLL("kernel32")\n'
+            'u.GetThreadDesktop.restype = C.c_void_p\n'
+            'h = u.GetThreadDesktop(k.GetCurrentThreadId())\n'
+            'b = C.create_unicode_buffer(256); n = C.c_ulong()\n'
+            'u.GetUserObjectInformationW(C.c_void_p(h), 2, b, C.sizeof(b), C.byref(n))\n'
+            'print(b.value)\n')
+        result = run_tree([sys.executable, str(path)], cwd=self.root, stdin_path=None,
+                          stdout_path=self.root / 'stdout.log', stderr_path=self.root / 'stderr.log',
+                          deadline=time.monotonic() + 10, desktop='webolution-agents-test')
+        self.assertEqual(result['exit_code'], 0)
+        self.assertEqual((self.root / 'stdout.log').read_text().strip(), 'webolution-agents-test')
+
     def test_timeout_kills_child_tree(self):
         result = self.run_script(
             'import subprocess,sys,time\nfrom pathlib import Path\n'

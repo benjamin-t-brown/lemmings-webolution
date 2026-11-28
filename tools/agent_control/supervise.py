@@ -119,6 +119,10 @@ CLAUDE_WORKER_DENY = [
     'Bash(*Lemmings Revolution.exe*)']
 
 
+# Claude workers have no OS sandbox; their windows go to this hidden desktop (user report 2026-11-28).
+WORKER_DESKTOP = 'webolution-agents'
+
+
 def command_for(backend, registry, run_dir, *, read_only=False, schema=None, task=None, role=None):
     selected = model_settings(backend, registry)
     executable = registry['tools'][backend]['path']
@@ -182,7 +186,8 @@ def make_prompt(task, minutes, backend):
             'scripts/Invoke-Ucrt64.ps1 with the cmake command, and prepend /c/progs/msys2/ucrt64/bin to '
             'PATH to run built executables. Git is read-only (status, diff, log, show); git writes, '
             'network access, package installs and the original game are denied and must not be '
-            'attempted another way. For long commands set timeout=600000 and run_in_background=false. '
+            'attempted another way. Windows you open appear on a hidden desktop: they draw and time '
+            'normally, GL included, but never get input focus, so do not rely on focus. For long commands set timeout=600000 and run_in_background=false. '
             if backend == 'claude' else '')
     return (f'{instructions}\n\nAssigned task:\n{json.dumps(task, indent=2)}\n\n'
             f'Complete only this task. Worker budget is {minutes:.1f} minutes. '
@@ -332,7 +337,8 @@ def main(argv=None, *, lease=None, result_sink=None, overall_deadline=float("inf
         result['worker'] = run_tree(command, cwd=ROOT, stdin_path=prompt_file,
                                     stdout_path=run_dir / 'worker.jsonl',
                                     stderr_path=run_dir / 'worker.stderr.log',
-                                    deadline=deadline, stop_path=stop)
+                                    deadline=deadline, stop_path=stop,
+                                    desktop=WORKER_DESKTOP if args.backend == 'claude' else None)
         worker = result['worker']
         if control_hashes() != controls_before:
             raise RuntimeError('Worker changed supervisor controls/instructions; verification refused')

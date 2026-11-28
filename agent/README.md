@@ -203,6 +203,9 @@ so they can build, run the source-built clone and run their own scripts. Deny ru
 (`CLAUDE_WORKER_DENY` in supervise.py) refuse git writes, network and package tools
 and any command naming the original game's exe. Unlike Codex there is no OS sandbox,
 and a worker script could reach what the deny rules refuse, so AGENTS.md stays the rule.
+Claude workers run on a hidden Windows desktop (`WORKER_DESKTOP`, created by
+`winjob.hidden_desktop`), so windows they open draw normally but never show on or
+take focus from the user's desktop.
 Planning/review retain read-only file tools. All authorized roles use the explicit
 project-owned static REA profile; hooks/plugins and inherited settings stay isolated.
 No permission bypass is added. Current scope is in AGENTS.md; exact launch behavior

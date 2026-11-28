@@ -50,8 +50,25 @@ class EXTENDED_LIMIT(C.Structure):
                 ('PeakJobMemoryUsed', C.c_size_t)]
 
 
+_desktops = {}
+
+
+def hidden_desktop(name):
+    """Return WinSta0\\name, creating the desktop once per process. It is never switched to, so
+    windows opened on it draw normally but never show on or take focus from the user's desktop."""
+    if name not in _desktops:
+        u = C.WinDLL('user32', use_last_error=True)
+        u.CreateDesktopW.argtypes = [W.LPCWSTR, W.LPCWSTR, C.c_void_p, W.DWORD, W.DWORD, C.c_void_p]
+        u.CreateDesktopW.restype = W.HANDLE
+        handle = u.CreateDesktopW(name, None, None, 0, 0x10000000, None)  # GENERIC_ALL
+        if not handle:
+            raise C.WinError(C.get_last_error())
+        _desktops[name] = handle  # kept open for the process lifetime
+    return 'WinSta0\\' + name
+
+
 def run_tree(command, *, cwd, stdin_path, stdout_path, stderr_path,
-             deadline, stop_path=None):
+             deadline, stop_path=None, desktop=None):
     """Return exit/reason; always close the job, including on Ctrl+C/error."""
     if os.name != 'nt':
         raise RuntimeError('This supervisor requires Windows Job Objects')
@@ -100,6 +117,8 @@ def run_tree(command, *, cwd, stdin_path, stdout_path, stderr_path,
             si.cb = C.sizeof(si)
             si.dwFlags = 0x100  # STARTF_USESTDHANDLES
             si.hStdInput, si.hStdOutput, si.hStdError = handles
+            if desktop:
+                si.lpDesktop = hidden_desktop(desktop)
             commandline = C.create_unicode_buffer(subprocess.list2cmdline(command))
             try:
                 check(k.CreateProcessW(str(command[0]), commandline, None, None,

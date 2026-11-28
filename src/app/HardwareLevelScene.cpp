@@ -128,6 +128,10 @@ class HardwareScene final : public HardwareLevelScene {
              m("alphaReference")};
     gl_.Uniform1i(m("surfaceImage"), 0);
     gl_.Uniform1i(m("occlusionDepth"), 1);
+    // Every program ordinary play can reach is linked here, so no frame pays a driver compile.
+    if (auto sprites = startSprites(); !sprites) return sprites;
+    if (auto sky = startSky(); !sky) return sky;
+    if (auto probe = startVisibility(); !probe) return probe;
 
     gl_.GenTextures(images_.size(), images_.data());
     gl_.GenFramebuffers(targets_.size(), targets_.data());
@@ -171,8 +175,6 @@ class HardwareScene final : public HardwareLevelScene {
         std::ranges::find(frame.passes, Pass::Actors) != frame.passes.end();
     const bool hasParticles = !frame.particles.draws.empty();
     if (hasActors || hasParticles) {
-      if (!spriteProgram_)
-        if (auto linked = startSprites(); !linked) return linked;
       if (auto effects = prepareEffects(frame.actors); !effects) return effects;
     }
     gl_.BindFramebuffer(GL_FRAMEBUFFER, targets_[Scene]);
@@ -501,14 +503,24 @@ class HardwareScene final : public HardwareLevelScene {
     gl_.BindSampler(0, 0);
   }
 
+  std::expected<void, std::string> startSky() {
+    auto program = link(kPresentationVertex, kHardwareSkyFragment);
+    if (!program) return std::unexpected(program.error());
+    skyProgram_ = *program;
+    gl_.UseProgram(skyProgram_);
+    gl_.Uniform1i(location(skyProgram_, "sceneDepth"), 1);
+    return {};
+  }
+
+  std::expected<void, std::string> startVisibility() {
+    auto program = link(kPresentationVertex, kHardwareVisibilityFragment);
+    if (!program) return std::unexpected(program.error());
+    visibilityProgram_ = *program;
+    visibilityBounds_ = location(visibilityProgram_, "bounds");
+    return {};
+  }
+
   std::expected<void, std::string> fillSky() {
-    if (!skyProgram_) {
-      auto program = link(kPresentationVertex, kHardwareSkyFragment);
-      if (!program) return std::unexpected(program.error());
-      skyProgram_ = *program;
-      gl_.UseProgram(skyProgram_);
-      gl_.Uniform1i(location(skyProgram_, "sceneDepth"), 1);
-    }
     gl_.ActiveTexture(GL_TEXTURE0);
     gl_.BindFramebuffer(GL_FRAMEBUFFER, targets_[Sky]);
     if (!skyReady_) {
@@ -568,10 +580,6 @@ class HardwareScene final : public HardwareLevelScene {
       brickReady_ = true;
     }
     if (!probeReady_ && std::ranges::any_of(actors.draws, needsDrowningProbe)) {
-      auto program = link(kPresentationVertex, kHardwareVisibilityFragment);
-      if (!program) return std::unexpected(program.error());
-      visibilityProgram_ = *program;
-      visibilityBounds_ = location(visibilityProgram_, "bounds");
       gl_.BindFramebuffer(GL_FRAMEBUFFER, targets_[Probe]);
       allocate(ProbeCoverage, GL_R8, GL_RED, GL_UNSIGNED_BYTE);
       attach(GL_COLOR_ATTACHMENT0, ProbeCoverage);

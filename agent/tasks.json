@@ -40062,7 +40062,7 @@
     {
       "id": "gl-perf-003",
       "title": "OpenGL performance: resident scene pass 1, Primary stage and tube on the GPU",
-      "status": "ready",
+      "status": "done",
       "depends_on": [
         "gl-perf-002"
       ],
@@ -40078,11 +40078,11 @@
         "Ordinary GL frames of Just Climb at rest and rotating, Just Dig after a dig and while rotating after it, and Kriss Kross with a drowning show the same objects, layers and effects as software in the same frame, including near-plane cases where the camera is close to geometry, with at least 99.5 percent of pixels within two bytes per channel and larger differences confined to one-pixel bands at triangle edges or depth ties or to isolated pixels that the accepted gl-perf-002 hardware path also shows, shown by images, heatmaps and difference counts under build/.",
         "Pick, hover and highlight targets match software, the scene uses no feature missing from OpenGL ES 3.0, software and --gl-exact output are unchanged, the Emscripten build compiles, the smoke profile passes, and the report ends with a what-to-check note."
       ],
-      "loop_attempts": 2,
-      "run_id": "20261128T195733-24852-a18f5196",
-      "started": "2026-11-28T19:57:33.604362+00:00",
-      "finished": "2026-11-28T19:58:23.201124+00:00",
-      "last_run": "build/agent-runs/20261128T195733-24852-a18f5196",
+      "loop_attempts": 3,
+      "run_id": "20261128T200425-55144-52050a6f",
+      "started": "2026-11-28T20:04:26.442460+00:00",
+      "finished": "2026-11-28T20:05:57.585280+00:00",
+      "last_run": "build/agent-runs/20261128T200425-55144-52050a6f",
       "review_feedback": {
         "decision": "revise",
         "reason": "Primary and tube residency, same-frame terrain uploads, the absolute GL timing limits, and the compatibility checks pass. GL p95 is higher than m1 in 12 of 24 matched workloads, including two rotating workloads. The m1 inventory has no M01_KF_1 baseline. All required frame pairs clear the 99.5% pixel threshold, but two Just Climb pixels exceed the two-byte tolerance without a qualifying edge or depth tie.",
@@ -40423,7 +40423,118 @@
         }
       ],
       "blocker": null,
-      "lead_note": " 2026-11-28 lead: split into three passes after attempt 1 found the producer rewrite too large for one attempt; attempt 2 was stopped about 5 minutes in. Fresh attempt count for this pass. 2026-11-28 lead decision: per-workload p95 against an older run is noise, so the speed criterion compares preparation and uploads per workload and the worst rotating p95 per level, with gl-perf-002/rematrix as the M01_KF_1 baseline; isolated pixels that gl-perf-002 also shows are accepted. Attempt 2 (build/gl-perf-003/revision-clipped-release and revision-depth-validation) already meets the amended criteria by its own report; confirm against them, finish the report and change code only if something fails. Attempt 3 was stopped at once with no file changed and is not counted."
+      "lead_note": " 2026-11-28 lead: split into three passes after attempt 1 found the producer rewrite too large for one attempt; attempt 2 was stopped about 5 minutes in. Fresh attempt count for this pass. 2026-11-28 lead decision: per-workload p95 against an older run is noise, so the speed criterion compares preparation and uploads per workload and the worst rotating p95 per level, with gl-perf-002/rematrix as the M01_KF_1 baseline; isolated pixels that gl-perf-002 also shows are accepted. Attempt 2 (build/gl-perf-003/revision-clipped-release and revision-depth-validation) already meets the amended criteria by its own report; confirm against them, finish the report and change code only if something fails. Attempt 3 was stopped at once with no file changed and is not counted.",
+      "review": {
+        "decision": "accept",
+        "reason": "All four criteria are met under the lead's amended wording of 2026-11-28. Resident Primary and tube geometry uploads once, and the camera moves through a uniform block. Terrain edits update one range in the frame of the edit. Rotating preparation and upload bytes fall in every workload. The worst rotating p95 per level is no higher than its baseline, and the absolute GL limits hold. Two isolated pixels exceed the two-byte tolerance, and both also appear on the CPU-projected GL path. The compatibility checks hold and the supervisor's smoke and recovery runs pass. No PROBE leftovers remain in src/.",
+        "checks": [
+          {
+            "criterion": "When only the camera moves, ordinary GL play uploads no Primary stage or tube geometry, and the projection of that geometry runs in the vertex shader from camera uniforms, while terrain edits update only the affected buffer range in the frame of the edit, shown by the changed call paths and by per-pass upload counts in profile CSVs under build/.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/gl-perf-003/revision-clipped-release/limits.txt",
+                "detail": "Lines 35-36 record 0 of 21,600 warm frames and 0 of 25,812 frames after the initial draw with Primary or tube geometry uploads. This holds across all 108 GL repeats, rotating included, so camera-only motion uploads no resident geometry."
+              },
+              {
+                "path": "build/gl-perf-003/revision-clipped-release/summary.tsv",
+                "detail": "The gl_primary_geometry_bytes_sum, gl_primary_geometry_updates_sum, gl_tube_geometry_bytes_sum and gl_tube_geometry_updates_sum columns are 0 in every warm-window row. Rotating rows still show a small upload of about 60-200 KB per frame, which is actors, HUD and the other stages. These stay on the CPU path for gl-perf-004 and gl-perf-005."
+              },
+              {
+                "path": "build/gl-perf-003/revision-depth-validation/dig-gl/frames.csv",
+                "detail": "Frame 24, the first cut, records one 6,456-byte tube cell-range update and zero Primary bytes. Frame 26, after the camera turns, records zero resident geometry uploads. Frame 30 records one more 6,456-byte single-range update. Terrain edits therefore upload only the affected range, in the same frame."
+              },
+              {
+                "path": "docs/scratch/gl-perf-003.md",
+                "detail": "The report's production-path section names the changed call path: level entry in main.cpp builds Primary world-space data once, HardwareLevelScene keeps resident buffers, tube cell revisions drive glBufferSubData ranges, and a 144-byte camera block drives the vertex-shader projection with near-plane triangle rejection."
+              }
+            ]
+          },
+          {
+            "criterion": "On MM_CLIMB_002, E19_KF_2 and M01_KF_1 at rest and rotating, scales 1 to 3, with and without the pointer, three GL and three software runs each on one Release build, mean preparation and mean upload bytes per frame while rotating are lower than the baseline for the same workload (build/gl-perf-003/m1, or build/gl-perf-002/rematrix for M01_KF_1), the worst rotating GL p95 of each level is no higher than its baseline, and GL p95 stays at most 1.5 ms and GL max at most 6.9 ms, shown by CSVs and a summary table under build/.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/gl-perf-003/revision-clipped-release/summary.tsv",
+                "detail": "All 36 workloads (3 levels x rest/rotate x 3 scales x 2 pointer states) have GL and software columns. In all 18 rotating rows the prep_lower and upload_lower flags are 1. Examples: MM_CLIMB_002 prep 0.388 -> 0.14 ms and upload 257 -> 61 KB; E19_KF_2 0.83 -> 0.50 ms and 374 -> 199 KB; M01_KF_1 0.83 -> 0.48 ms and 418 -> 198 KB. The M01_KF_1 baseline is gl-perf-002/rematrix, as the lead decided."
+              },
+              {
+                "path": "build/gl-perf-003/revision-clipped-release/limits.txt",
+                "detail": "Worst rotating p95 against baseline: MM_CLIMB_002 0.8166 vs 0.8185 ms, E19_KF_2 1.402 vs 1.5861 ms, M01_KF_1 1.2145 vs 1.4524 ms, so no level exceeds its baseline. No run has p95 above 1.5 ms (worst 1.402 ms) or max above 6.9 ms (worst 3.0181 ms). The per-workload p95 rises against m1 in 2 of 12 rotating workloads and in 12 of 24 workloads overall. The lead's decision treats that as run noise, and the criterion does not use it."
+              },
+              {
+                "path": "build/gl-perf-003/revision-clipped-release/runs.tsv",
+                "detail": "The inventory records three GL and three software repeats per workload on one Release build."
+              }
+            ]
+          },
+          {
+            "criterion": "Ordinary GL frames of Just Climb at rest and rotating, Just Dig after a dig and while rotating after it, and Kriss Kross with a drowning show the same objects, layers and effects as software in the same frame, including near-plane cases where the camera is close to geometry, with at least 99.5 percent of pixels within two bytes per channel and larger differences confined to one-pixel bands at triangle edges or depth ties or to isolated pixels that the accepted gl-perf-002 hardware path also shows, shown by images, heatmaps and difference counts under build/.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/gl-perf-003/revision-depth-validation/differences.tsv",
+                "detail": "All six required scene pairs are at 99.9919% to 99.9990% within two bytes per channel, far above the 99.5% threshold. The six pairs are climb-rest, climb-rotate, climb-close, dig first-edit, dig rotated-edit and drowning. At most 25 bad pixels occur in any pair."
+              },
+              {
+                "path": "build/gl-perf-003/revision-depth-validation/depth-attribution.tsv",
+                "detail": "Of the 86 pixels above tolerance, 84 have an edge or near-depth candidate. The remaining two are isolated pixels, Just Climb at (88,36) and the close pose at (51,43)."
+              },
+              {
+                "path": "build/gl-perf-003/revision-depth-origin/interior.tsv",
+                "detail": "Both isolated pixels have the same colour on the CPU-projected hardware path as on the resident path. The rest pixel is read from the retained accepted gl-perf-002 capture build/gl-perf-002/revision-frames/climb-rest-gl/frame.png, so it is present before this change. The close pixel is read from a CPU-projected GL render built under revision-depth-origin (close-cpu-projected.png, which exists). Together they fall under the isolated-pixel allowance."
+              },
+              {
+                "path": "build/gl-perf-003/revision-depth-validation/dig-gl/run.log",
+                "detail": "The dig captures are at frames 24 and 26, with yaw 32.0 at the cut and 49.5 after the turn. The matching software log is at dig-software/run.log."
+              },
+              {
+                "path": "build/gl-perf-003/revision-depth-validation/climb-close-frame-heat.png",
+                "detail": "The heatmap for the close-camera pose, which has 68 straddling Primary triangles and 47 straddling selected tube quads, shows the difference is confined to edges."
+              },
+              {
+                "path": "build/gl-perf-003/revision-depth-validation/drowning-gl/frame.png",
+                "detail": "The drowning capture shows the drowned actor and water layering. This is the retained evidence for the Kriss Kross drowning scene."
+              }
+            ]
+          },
+          {
+            "criterion": "Pick, hover and highlight targets match software, the scene uses no feature missing from OpenGL ES 3.0, software and --gl-exact output are unchanged, the Emscripten build compiles, the smoke profile passes, and the report ends with a what-to-check note.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/gl-perf-003/revision-depth-validation/input-parity.txt",
+                "detail": "The Just Build mark and control cases match software on hatch ID and rate, hovered actor, point owner and depth, mark state, skill assignment and zoom reference. The control cases pair the same actor and hatch frames."
+              },
+              {
+                "path": "build/gl-perf-003/revision-es.log",
+                "detail": "All five shader pairs link as GLSL ES 3.00 on an ES context. The 144-byte camera block and the R32UI pipe-depth target work with blending on, so no desktop-only feature is used."
+              },
+              {
+                "path": "build/gl-perf-003/revision-depth-validation/retained-exact.tsv",
+                "detail": "The three retained software-versus-exact comparisons reproduce their prior frame difference counts, so software and --gl-exact output are unchanged."
+              },
+              {
+                "path": "build/gl-perf-003/revision-emscripten-build.log",
+                "detail": "The Emscripten build compiles HardwareLevelScene.cpp and links webolution.js."
+              },
+              {
+                "path": "build/agent-runs/20261128T200425-55144-52050a6f/verification.log",
+                "detail": "The supervisor's smoke run for this submission passes 95 of 95 tests, and the recovery run passes 84 of 84."
+              },
+              {
+                "path": "docs/scratch/gl-perf-003.md",
+                "detail": "The report ends with a what-to-check note that names Just Dig (MM_DIG_000) with a Digger and a turning camera, and Kriss Kross (E19_KF_2) with a drowning, and gives the expected result for each. A two-line handoff precedes it. The tree contains no PROBE leftovers in src/."
+              }
+            ]
+          }
+        ]
+      },
+      "accepted_at": "2026-11-28T20:06:42.992186+00:00",
+      "accepted_verification": {
+        "log": "build\\agent-runs\\20261128T200425-55144-52050a6f\\verification.log",
+        "verified_content": "776964d58f3ccffa266800d193e6344a3664199e0c1ec1e8463cd36485bba7b6"
+      }
     },
     {
       "id": "gl-perf-004",
@@ -40445,8 +40556,151 @@
         "Pick, hover and highlight targets match software, the scene uses no feature missing from OpenGL ES 3.0, software and --gl-exact output are unchanged, the Emscripten build compiles, the smoke profile passes, and the report ends with a what-to-check note."
       ],
       "loop_attempts": 0,
-      "finished": "2026-11-28T08:44:56.713707+00:00",
-      "lead_note": "Split from gl-perf-003 on 2026-11-28."
+      "finished": "2026-11-28T20:28:05.830671+00:00",
+      "lead_note": "Split from gl-perf-003 on 2026-11-28. 2026-11-28 lead: attempts 1 and 2 stopped after 11 and 6 minutes of the 60-minute budget, each reporting the budget as spent; attempt 3 was stopped at start. Attempt count reset. Their unreviewed work is committed: static Legacy, GadgetEffect, FluidPipe and TeleportEffect meshes in world space and the upload attribution (docs/scratch/gl-perf-004.md, build/gl-perf-004/). Still to do per the reviews: animated roots (hatch sway, exit bob, levers, pads) through uniforms, the Secondary and FluidGate stages, counter gates, decals, actors by instance data, the full measurement set against the accepted gl-perf-003 values, the image comparisons and the criterion 4 checks. Use the whole budget.",
+      "run_id": "20261128T202748-55144-519b0515",
+      "started": "2026-11-28T20:27:48.589537+00:00",
+      "last_run": "build/agent-runs/20261128T202748-55144-519b0515",
+      "review_feedback": {
+        "decision": "revise",
+        "reason": "The task is still partial, and the report (docs/scratch/gl-perf-004.md) says so. Attempt 2 made Legacy, GadgetEffect, FluidPipe and TeleportEffect meshes resident, including animated roots that are posed by a node-matrix texture. Legacy geometry uploads at rest fell to roughly zero, and preparation fell. It also ran all 32 promoted replays and the Release smoke_tests build with ctest -L smoke at 95/95, and compared three levels against software at 99.86\u201399.99% within two bytes. The four acceptance criteria are still not demonstrated.\n\nCriterion 1 fails. The Secondary stage still uploads 18\u201383 KB per frame. By the report's own numbers, E19_KF_2 uploads about 98 KB per frame and M01_KF_1 about 90\u201394 KB, against the 32 KB limit. FluidGate, Legacy billboards, counter gates, explosion decals and actors are not converted. Water UVs are not driven by a uniform. There is no per-pass upload table separating HUD from non-HUD or frames with geometry changes from frames without.\n\nCriterion 2 fails. Only scale 1, no pointer, and one GL run per workload were measured. Scales 2 and 3, the pointer runs, the three-run repeats and every software run are missing. There is no comparison against the accepted gl-perf-003 values and no summary table of that kind. GL p95 on E19_KF_2 rotate is 1.29 ms and on M01_KF_1 rotate is 1.40 ms, both close to the 1.5 ms limit. The M01_KF_1 rotate max of 1.81 ms is within 6.9 ms.\n\nCriterion 3 fails. The menu, map, Just Dig after a dig, Kriss Kross with a drowning, Just Bomb after a blast, a teleporter and a hovered actor were not compared. No heatmaps were made, and the bad pixels were not traced to one-pixel edge or depth-tie bands.\n\nCriterion 4 fails. Pick, hover and highlight were not compared against software. The --gl-exact output check, the Emscripten build and the ES 3.0 probe were not run. Only the smoke-profile part is evidenced.\n\nRequired fixes:\n- Make the Secondary stage resident, with node-local meshes and a per-frame index list in dispatch order. Animate water UVs by uniform.\n- Convert FluidGate, Legacy billboards, counter gates and decals, and draw actors from instance data. Then show per-pass upload CSVs at or below 32 KB per frame (HUD excluded) at rest and rotating.\n- Run the full 108-workload gl-perf matrix as gl-perf-002 did, covering scales 1\u20133, the pointer, three GL and three software runs, with a summary table compared to gl-perf-003.\n- Run the pixel comparisons for every scene listed in criterion 3, with heatmaps and edge-band analysis.\n- Run the pick/hover/highlight comparison, the --gl-exact output check, the Emscripten build and the ES 3.0 probe.",
+        "checks": [
+          {
+            "criterion": "When only the camera moves, or nothing moves, ordinary GL play uploads no stage, gate, decal or scenery geometry and only per-actor instance data and uniforms, with animated scenery driven by uniforms, shown by the changed call paths and by per-pass upload counts in profile CSVs in which mean upload bytes per frame at rest and while rotating are at most 32 KB outside frames with geometry changes, excluding the HUD.",
+            "passed": false,
+            "evidence": [
+              {
+                "path": "docs/scratch/gl-perf-004.md",
+                "detail": "The report's table shows E19_KF_2 at 98,525 B per frame at rest and 98,353 rotating, and M01_KF_1 at 89,962 and 93,620, against the 32 KB limit. Secondary (20\u201383 KB) still uploads every frame. FluidGate, Legacy billboards, counter gates, decals and actors are listed as not converted. Only MM_CLIMB_002 (22\u201324 KB) is under the limit, with no HUD split. It credits a node-matrix texture for Legacy, GadgetEffect, FluidPipe and TeleportEffect animated roots, which is partial progress."
+              },
+              {
+                "path": "build/gl-perf-004/n1/summary.tsv",
+                "detail": "The per-workload summary of the final single-run measurements, from which the report table is drawn. It records the upload bytes that remain above 32 KB."
+              }
+            ]
+          },
+          {
+            "criterion": "On MM_CLIMB_002, E19_KF_2 and M01_KF_1 at rest and rotating, scales 1 to 3, with and without the pointer, three GL and three software runs each on one Release build, mean preparation and GL p95 are no higher than in the accepted gl-perf-003 measurements for the same workload, GL p95 stays at most 1.5 ms and GL max at most 6.9 ms, shown by CSVs and a summary table under build/.",
+            "passed": false,
+            "evidence": [
+              {
+                "path": "docs/scratch/gl-perf-004.md",
+                "detail": "The report states that scales 2\u20133, the pointer runs, the software runs and the comparison with the accepted gl-perf-003 CSVs were not done. Only one GL run per workload at scale 1 was measured. GL p95 is 1.29 ms on E19_KF_2 rotate and 1.40 ms on M01_KF_1 rotate. The required matrix and comparison table are absent."
+              },
+              {
+                "path": "build/gl-perf-004/n1/summary.tsv",
+                "detail": "This covers 6 workloads at scale 1 only, so it is not the required matrix."
+              }
+            ]
+          },
+          {
+            "criterion": "Ordinary GL frames of the menu, map, Just Climb at rest and rotating, Just Dig after a dig, Kriss Kross with a drowning, Just Bomb after a blast, a teleporter and a hovered actor show the same objects, layers, effects, animation phases and highlights as software in the same frame, with at least 99.5 percent of pixels within two bytes per channel and larger differences confined to one-pixel bands at triangle edges or depth ties, shown by images, heatmaps and difference counts under build/.",
+            "passed": false,
+            "evidence": [
+              {
+                "path": "build/gl-perf-004/px/differences.tsv",
+                "detail": "Difference counts exist only for MM_CLIMB_002, E19_KF_2 and M01_KF_1 at ticks 40 and 180 (99.86\u201399.99% within two bytes). The menu, map, dig, drowning, blast, teleporter and hover scenes are absent. There are no heatmaps, and the bad pixels were not shown to lie in edge or depth-tie bands."
+              },
+              {
+                "path": "docs/scratch/gl-perf-004.md",
+                "detail": "The report says the remaining scenes were not compared and no heatmaps were made."
+              }
+            ]
+          },
+          {
+            "criterion": "Pick, hover and highlight targets match software, the scene uses no feature missing from OpenGL ES 3.0, software and --gl-exact output are unchanged, the Emscripten build compiles, the smoke profile passes, and the report ends with a what-to-check note.",
+            "passed": false,
+            "evidence": [
+              {
+                "path": "build/gl-perf-004/ctest-smoke2.log",
+                "detail": "Worker-run ctest -L smoke passed 95 of 95, and the report ends with a what-to-check note. These two parts are met."
+              },
+              {
+                "path": "build/gl-perf-004/replays.tsv",
+                "detail": "All 32 promoted --replay recordings passed. These are headless simulation runs, so they are only regression evidence and do not show pick or hover parity under GL."
+              },
+              {
+                "path": "docs/scratch/gl-perf-004.md",
+                "detail": "The report says the pick/hover comparison, the --gl-exact comparison, the Emscripten build and the ES 3.0 probe were not run. Those parts of the criterion are unmet."
+              }
+            ]
+          }
+        ]
+      },
+      "last_failure": "The task is still partial, and the report (docs/scratch/gl-perf-004.md) says so. Attempt 2 made Legacy, GadgetEffect, FluidPipe and TeleportEffect meshes resident, including animated roots that are posed by a node-matrix texture. Legacy geometry uploads at rest fell to roughly zero, and preparation fell. It also ran all 32 promoted replays and the Release smoke_tests build with ctest -L smoke at 95/95, and compared three levels against software at 99.86\u201399.99% within two bytes. The four acceptance criteria are still not demonstrated.\n\nCriterion 1 fails. The Secondary stage still uploads 18\u201383 KB per frame. By the report's own numbers, E19_KF_2 uploads about 98 KB per frame and M01_KF_1 about 90\u201394 KB, against the 32 KB limit. FluidGate, Legacy billboards, counter gates, explosion decals and actors are not converted. Water UVs are not driven by a uniform. There is no per-pass upload table separating HUD from non-HUD or frames with geometry changes from frames without.\n\nCriterion 2 fails. Only scale 1, no pointer, and one GL run per workload were measured. Scales 2 and 3, the pointer runs, the three-run repeats and every software run are missing. There is no comparison against the accepted gl-perf-003 values and no summary table of that kind. GL p95 on E19_KF_2 rotate is 1.29 ms and on M01_KF_1 rotate is 1.40 ms, both close to the 1.5 ms limit. The M01_KF_1 rotate max of 1.81 ms is within 6.9 ms.\n\nCriterion 3 fails. The menu, map, Just Dig after a dig, Kriss Kross with a drowning, Just Bomb after a blast, a teleporter and a hovered actor were not compared. No heatmaps were made, and the bad pixels were not traced to one-pixel edge or depth-tie bands.\n\nCriterion 4 fails. Pick, hover and highlight were not compared against software. The --gl-exact output check, the Emscripten build and the ES 3.0 probe were not run. Only the smoke-profile part is evidenced.\n\nRequired fixes:\n- Make the Secondary stage resident, with node-local meshes and a per-frame index list in dispatch order. Animate water UVs by uniform.\n- Convert FluidGate, Legacy billboards, counter gates and decals, and draw actors from instance data. Then show per-pass upload CSVs at or below 32 KB per frame (HUD excluded) at rest and rotating.\n- Run the full 108-workload gl-perf matrix as gl-perf-002 did, covering scales 1\u20133, the pointer, three GL and three software runs, with a summary table compared to gl-perf-003.\n- Run the pixel comparisons for every scene listed in criterion 3, with heatmaps and edge-band analysis.\n- Run the pick/hover/highlight comparison, the --gl-exact output check, the Emscripten build and the ES 3.0 probe.",
+      "prior_reviews": [
+        {
+          "run": "build/agent-runs/20261128T202748-55144-519b0515",
+          "feedback": {
+            "decision": "revise",
+            "reason": "The task is still partial, and the report (docs/scratch/gl-perf-004.md) says so. Attempt 2 made Legacy, GadgetEffect, FluidPipe and TeleportEffect meshes resident, including animated roots that are posed by a node-matrix texture. Legacy geometry uploads at rest fell to roughly zero, and preparation fell. It also ran all 32 promoted replays and the Release smoke_tests build with ctest -L smoke at 95/95, and compared three levels against software at 99.86\u201399.99% within two bytes. The four acceptance criteria are still not demonstrated.\n\nCriterion 1 fails. The Secondary stage still uploads 18\u201383 KB per frame. By the report's own numbers, E19_KF_2 uploads about 98 KB per frame and M01_KF_1 about 90\u201394 KB, against the 32 KB limit. FluidGate, Legacy billboards, counter gates, explosion decals and actors are not converted. Water UVs are not driven by a uniform. There is no per-pass upload table separating HUD from non-HUD or frames with geometry changes from frames without.\n\nCriterion 2 fails. Only scale 1, no pointer, and one GL run per workload were measured. Scales 2 and 3, the pointer runs, the three-run repeats and every software run are missing. There is no comparison against the accepted gl-perf-003 values and no summary table of that kind. GL p95 on E19_KF_2 rotate is 1.29 ms and on M01_KF_1 rotate is 1.40 ms, both close to the 1.5 ms limit. The M01_KF_1 rotate max of 1.81 ms is within 6.9 ms.\n\nCriterion 3 fails. The menu, map, Just Dig after a dig, Kriss Kross with a drowning, Just Bomb after a blast, a teleporter and a hovered actor were not compared. No heatmaps were made, and the bad pixels were not traced to one-pixel edge or depth-tie bands.\n\nCriterion 4 fails. Pick, hover and highlight were not compared against software. The --gl-exact output check, the Emscripten build and the ES 3.0 probe were not run. Only the smoke-profile part is evidenced.\n\nRequired fixes:\n- Make the Secondary stage resident, with node-local meshes and a per-frame index list in dispatch order. Animate water UVs by uniform.\n- Convert FluidGate, Legacy billboards, counter gates and decals, and draw actors from instance data. Then show per-pass upload CSVs at or below 32 KB per frame (HUD excluded) at rest and rotating.\n- Run the full 108-workload gl-perf matrix as gl-perf-002 did, covering scales 1\u20133, the pointer, three GL and three software runs, with a summary table compared to gl-perf-003.\n- Run the pixel comparisons for every scene listed in criterion 3, with heatmaps and edge-band analysis.\n- Run the pick/hover/highlight comparison, the --gl-exact output check, the Emscripten build and the ES 3.0 probe.",
+            "checks": [
+              {
+                "criterion": "When only the camera moves, or nothing moves, ordinary GL play uploads no stage, gate, decal or scenery geometry and only per-actor instance data and uniforms, with animated scenery driven by uniforms, shown by the changed call paths and by per-pass upload counts in profile CSVs in which mean upload bytes per frame at rest and while rotating are at most 32 KB outside frames with geometry changes, excluding the HUD.",
+                "passed": false,
+                "evidence": [
+                  {
+                    "path": "docs/scratch/gl-perf-004.md",
+                    "detail": "The report's table shows E19_KF_2 at 98,525 B per frame at rest and 98,353 rotating, and M01_KF_1 at 89,962 and 93,620, against the 32 KB limit. Secondary (20\u201383 KB) still uploads every frame. FluidGate, Legacy billboards, counter gates, decals and actors are listed as not converted. Only MM_CLIMB_002 (22\u201324 KB) is under the limit, with no HUD split. It credits a node-matrix texture for Legacy, GadgetEffect, FluidPipe and TeleportEffect animated roots, which is partial progress."
+                  },
+                  {
+                    "path": "build/gl-perf-004/n1/summary.tsv",
+                    "detail": "The per-workload summary of the final single-run measurements, from which the report table is drawn. It records the upload bytes that remain above 32 KB."
+                  }
+                ]
+              },
+              {
+                "criterion": "On MM_CLIMB_002, E19_KF_2 and M01_KF_1 at rest and rotating, scales 1 to 3, with and without the pointer, three GL and three software runs each on one Release build, mean preparation and GL p95 are no higher than in the accepted gl-perf-003 measurements for the same workload, GL p95 stays at most 1.5 ms and GL max at most 6.9 ms, shown by CSVs and a summary table under build/.",
+                "passed": false,
+                "evidence": [
+                  {
+                    "path": "docs/scratch/gl-perf-004.md",
+                    "detail": "The report states that scales 2\u20133, the pointer runs, the software runs and the comparison with the accepted gl-perf-003 CSVs were not done. Only one GL run per workload at scale 1 was measured. GL p95 is 1.29 ms on E19_KF_2 rotate and 1.40 ms on M01_KF_1 rotate. The required matrix and comparison table are absent."
+                  },
+                  {
+                    "path": "build/gl-perf-004/n1/summary.tsv",
+                    "detail": "This covers 6 workloads at scale 1 only, so it is not the required matrix."
+                  }
+                ]
+              },
+              {
+                "criterion": "Ordinary GL frames of the menu, map, Just Climb at rest and rotating, Just Dig after a dig, Kriss Kross with a drowning, Just Bomb after a blast, a teleporter and a hovered actor show the same objects, layers, effects, animation phases and highlights as software in the same frame, with at least 99.5 percent of pixels within two bytes per channel and larger differences confined to one-pixel bands at triangle edges or depth ties, shown by images, heatmaps and difference counts under build/.",
+                "passed": false,
+                "evidence": [
+                  {
+                    "path": "build/gl-perf-004/px/differences.tsv",
+                    "detail": "Difference counts exist only for MM_CLIMB_002, E19_KF_2 and M01_KF_1 at ticks 40 and 180 (99.86\u201399.99% within two bytes). The menu, map, dig, drowning, blast, teleporter and hover scenes are absent. There are no heatmaps, and the bad pixels were not shown to lie in edge or depth-tie bands."
+                  },
+                  {
+                    "path": "docs/scratch/gl-perf-004.md",
+                    "detail": "The report says the remaining scenes were not compared and no heatmaps were made."
+                  }
+                ]
+              },
+              {
+                "criterion": "Pick, hover and highlight targets match software, the scene uses no feature missing from OpenGL ES 3.0, software and --gl-exact output are unchanged, the Emscripten build compiles, the smoke profile passes, and the report ends with a what-to-check note.",
+                "passed": false,
+                "evidence": [
+                  {
+                    "path": "build/gl-perf-004/ctest-smoke2.log",
+                    "detail": "Worker-run ctest -L smoke passed 95 of 95, and the report ends with a what-to-check note. These two parts are met."
+                  },
+                  {
+                    "path": "build/gl-perf-004/replays.tsv",
+                    "detail": "All 32 promoted --replay recordings passed. These are headless simulation runs, so they are only regression evidence and do not show pick or hover parity under GL."
+                  },
+                  {
+                    "path": "docs/scratch/gl-perf-004.md",
+                    "detail": "The report says the pick/hover comparison, the --gl-exact comparison, the Emscripten build and the ES 3.0 probe were not run. Those parts of the criterion are unmet."
+                  }
+                ]
+              }
+            ]
+          },
+          "failure": "The task is still partial, and the report (docs/scratch/gl-perf-004.md) says so. Attempt 2 made Legacy, GadgetEffect, FluidPipe and TeleportEffect meshes resident, including animated roots that are posed by a node-matrix texture. Legacy geometry uploads at rest fell to roughly zero, and preparation fell. It also ran all 32 promoted replays and the Release smoke_tests build with ctest -L smoke at 95/95, and compared three levels against software at 99.86\u201399.99% within two bytes. The four acceptance criteria are still not demonstrated.\n\nCriterion 1 fails. The Secondary stage still uploads 18\u201383 KB per frame. By the report's own numbers, E19_KF_2 uploads about 98 KB per frame and M01_KF_1 about 90\u201394 KB, against the 32 KB limit. FluidGate, Legacy billboards, counter gates, explosion decals and actors are not converted. Water UVs are not driven by a uniform. There is no per-pass upload table separating HUD from non-HUD or frames with geometry changes from frames without.\n\nCriterion 2 fails. Only scale 1, no pointer, and one GL run per workload were measured. Scales 2 and 3, the pointer runs, the three-run repeats and every software run are missing. There is no comparison against the accepted gl-perf-003 values and no summary table of that kind. GL p95 on E19_KF_2 rotate is 1.29 ms and on M01_KF_1 rotate is 1.40 ms, both close to the 1.5 ms limit. The M01_KF_1 rotate max of 1.81 ms is within 6.9 ms.\n\nCriterion 3 fails. The menu, map, Just Dig after a dig, Kriss Kross with a drowning, Just Bomb after a blast, a teleporter and a hovered actor were not compared. No heatmaps were made, and the bad pixels were not traced to one-pixel edge or depth-tie bands.\n\nCriterion 4 fails. Pick, hover and highlight were not compared against software. The --gl-exact output check, the Emscripten build and the ES 3.0 probe were not run. Only the smoke-profile part is evidenced.\n\nRequired fixes:\n- Make the Secondary stage resident, with node-local meshes and a per-frame index list in dispatch order. Animate water UVs by uniform.\n- Convert FluidGate, Legacy billboards, counter gates and decals, and draw actors from instance data. Then show per-pass upload CSVs at or below 32 KB per frame (HUD excluded) at rest and rotating.\n- Run the full 108-workload gl-perf matrix as gl-perf-002 did, covering scales 1\u20133, the pointer, three GL and three software runs, with a summary table compared to gl-perf-003.\n- Run the pixel comparisons for every scene listed in criterion 3, with heatmaps and edge-band analysis.\n- Run the pick/hover/highlight comparison, the --gl-exact output check, the Emscripten build and the ES 3.0 probe."
+        }
+      ],
+      "blocker": null
     },
     {
       "id": "gl-perf-005",

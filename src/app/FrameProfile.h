@@ -15,7 +15,9 @@ enum Cost { Other, Simulation, Preparation, TextureDecode, BackdropRaster,
             BodyFootprint, BuilderBrick, Particles,
             GlScene, GlCompose, GlWindowCopy, GlSwap, GlReadback, GlQuery, Count };
 enum QueryCost { HatchQueries, ActorHighlight, QueryCount };
-enum GeometryUpload { PrimaryGeometry, TubeGeometry, GeometryUploadCount };
+enum GeometryUpload { PrimaryGeometry, TubeGeometry, LegacyGeometry, GadgetGeometry, PipeGeometry,
+                      FluidGeometry, SecondaryGeometry, CounterGateGeometry, DecalGeometry,
+                      TeleportGeometry, ActorGeometry, GeometryUploadCount };
 struct State {
   std::array<double, Count> ms{};
   std::array<double, QueryCount> queryMs{};
@@ -90,7 +92,12 @@ class Run {
         "level,frame,alive,total_ms,other_ms,simulation_ms,preparation_ms,texture_decode_ms,backdrop_raster_ms,tube_raster_ms,actors_ms,fluid_raster_ms,hud_ms,upload_ms,copy_ms,present_ms,idle_ms,body_footprint_ms,builder_brick_ms,particles_ms,"
         "gl_scene_ms,gl_compose_ms,gl_window_copy_ms,gl_swap_ms,gl_readback_ms,gl_query_ms,"
         "gl_draw_calls,gl_upload_bytes,gpu_sample_frame,gpu_elapsed_ms,hatch_queries_ms,actor_highlight_ms,"
-        "gl_primary_geometry_bytes,gl_primary_geometry_updates,gl_tube_geometry_bytes,gl_tube_geometry_updates\n");
+        "gl_primary_geometry_bytes,gl_primary_geometry_updates,gl_tube_geometry_bytes,gl_tube_geometry_updates,"
+        "gl_legacy_geometry_bytes,gl_legacy_geometry_updates,gl_gadget_geometry_bytes,gl_gadget_geometry_updates,"
+        "gl_pipe_geometry_bytes,gl_pipe_geometry_updates,gl_fluid_geometry_bytes,gl_fluid_geometry_updates,"
+        "gl_secondary_geometry_bytes,gl_secondary_geometry_updates,gl_countergate_geometry_bytes,gl_countergate_geometry_updates,"
+        "gl_decal_geometry_bytes,gl_decal_geometry_updates,gl_teleport_geometry_bytes,gl_teleport_geometry_updates,"
+        "gl_actor_geometry_bytes,gl_actor_geometry_updates\n");
     }
   }
   ~Run() { if (file_) std::fclose(file_); }

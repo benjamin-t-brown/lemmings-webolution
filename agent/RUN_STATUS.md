@@ -12,7 +12,6 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 - rat-hit-sound-002: **blocked** — A lemming punched off by a rat plays the original's sound, not Ohno
 - gl-presenter-web-001: **blocked** — OpenGL phase 2b: WebGL2 presenter, Start-page renderer choice and software fallback
 - gl-perf-001: **blocked** — OpenGL performance: native GL frame cost far below software, no per-frame GPU stalls
-- gl-perf-003: **ready** — OpenGL performance: resident scene pass 1, Primary stage and tube on the GPU
 - gl-perf-004: **ready** — OpenGL performance: resident scene pass 2, remaining stages and animated scenery on the GPU
 - gl-perf-005: **ready** — OpenGL performance: resident scene pass 3, layout sizing, queries, HUD and final limits
 - menu-logo-001: **ready** — Menu logo reads WEBOLUTION instead of REVOLUTION in the same lettering
@@ -22,10 +21,6 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 
 ## Recently completed queue entries
 
-- gl-effects-001: OpenGL phase 6: explosion marks, drowning, debris and particles on GL
-  Accepted: 2026-11-24T22:34:16.462364+00:00
-  Verification evidence: `build/agent-runs/20261124T220128-9332-97a88ddf/verification.log`
-  Verification evidence: `build\agent-runs\20261124T220128-9332-97a88ddf\verification.log`
 - gl-2d-play-001: OpenGL phase 7: 2D compositor and ordinary play on the GL renderer
   Accepted: 2026-11-24T23:13:50.148535+00:00
   Verification evidence: `build/agent-runs/20261124T223416-9332-0e6f18d1/verification.log`
@@ -42,13 +37,17 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
   Accepted: 2026-11-28T08:07:28.315791+00:00
   Verification evidence: `build/agent-runs/20261128T074803-58536-fbe24e49/verification.log`
   Verification evidence: `build\agent-runs\20261128T074803-58536-fbe24e49\verification.log`
+- gl-perf-003: OpenGL performance: resident scene pass 1, Primary stage and tube on the GPU
+  Accepted: 2026-11-28T20:06:42.992186+00:00
+  Verification evidence: `build/agent-runs/20261128T200425-55144-52050a6f/verification.log`
+  Verification evidence: `build\agent-runs\20261128T200425-55144-52050a6f\verification.log`
 
 ## Latest loop
 
-- Result: `build/agent-runs/loop-f8592b8d4b124d8ba0465132c3b39eb3/result.json`
+- Result: `build/agent-runs/loop-d679467df80847a6a3c7e0b3135f336d/result.json`
 - Status: **cancelled**
-- Duration: 1h 18m 23s
-- Completed in this invocation: none
+- Duration: 0h 23m 40s
+- Completed in this invocation: gl-perf-003
 - Reason: Worker cancelled
 
 ## Documentation handoff

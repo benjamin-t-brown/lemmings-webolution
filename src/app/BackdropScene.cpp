@@ -559,6 +559,7 @@ std::expected<GravityPresentation,std::string> BackdropScene::gravityPresentatio
  return result;
 }
 void BackdropScene::animateGravity(const GravityPresentation& presentation){
+ for(const auto& b:presentation.bindings)markAnimated(b.root);
  for(const auto& binding:presentation.bindings){
    std::vector<SceneNode*> nodes;
    collectSceneNodes(roots_.at(binding.root).node, nodes);
@@ -686,6 +687,7 @@ std::string BackdropScene::triggerGadget(GadgetPresentation& presentation,bool t
  return sample;
 }
 void BackdropScene::animateGadgets(const GadgetPresentation& presentation,double seconds){
+ for(const auto& b:presentation.bindings)markAnimated(b.root);
  if(!std::isfinite(seconds))return;
  for(const auto& b:presentation.bindings){
    auto& owned=roots_.at(b.root);owned.node=b.original;
@@ -733,6 +735,7 @@ std::expected<CrabPresentation,std::string> BackdropScene::crabPresentation(std:
  return presentation;
 }
 void BackdropScene::setCrabStates(const CrabPresentation& presentation,std::span<const sim::Crab> states){
+ for(const auto& b:presentation.bindings)markAnimated(b.root);
  for(const auto& binding:presentation.bindings){
    const auto state=std::find_if(states.begin(),states.end(),[&](const auto& c){return c.entityIndex==binding.entityIndex;});
    const bool attacking=state!=states.end()&&state->attacking;
@@ -797,6 +800,7 @@ std::expected<NamedHazardPresentation,std::string> BackdropScene::namedHazardPre
 }
 void BackdropScene::setNamedHazardStates(const NamedHazardPresentation& presentation,
     std::span<const sim::NamedHazard> states){
+ for(const auto& b:presentation.bindings)markAnimated(b.root);
  for(const auto& binding:presentation.bindings){
    auto& root=roots_.at(binding.root).node;
    std::vector<SceneNode*> nodes;
@@ -893,6 +897,7 @@ std::expected<PressurePadPresentation,std::string> BackdropScene::pressurePadPre
  return presentation;
 }
 void BackdropScene::setPressurePadStates(PressurePadPresentation& presentation,std::span<const std::pair<int,int>> idStates){
+ for(const auto& b:presentation.bindings)markAnimated(b.root);
  for(auto& binding:presentation.bindings){
    int state=binding.initialState;
    for(const auto& [id,current]:idStates)if(id==binding.id){state=current;break;}
@@ -943,6 +948,7 @@ std::expected<LeverPresentation,std::string> BackdropScene::leverPresentation(st
  return presentation;
 }
 void BackdropScene::setLeverFaces(const LeverPresentation& presentation,std::span<const std::pair<int,int>> idFaces){
+ for(const auto& b:presentation.bindings)markAnimated(b.root);
  for(const auto& binding:presentation.bindings){
    int face=binding.initialFace;
    for(const auto& [id,current]:idFaces)if(id==binding.id){face=current;break;}
@@ -994,6 +1000,7 @@ std::expected<EntranceExitPresentation,std::string> BackdropScene::entranceExitP
 }
 void BackdropScene::setEntranceExitPresentation(const EntranceExitPresentation& presentation,
     double openingProgress, double departureSeconds, double levelSeconds, double swayScale) {
+ for(const auto& e:presentation.entrances)markAnimated(e.root);for(const auto& e:presentation.exits)markAnimated(e.root);
  if(!std::isfinite(openingProgress)||!std::isfinite(departureSeconds)||!std::isfinite(levelSeconds)||
     !std::isfinite(swayScale))return;
  const double time = std::max(0.0, departureSeconds);
@@ -1521,6 +1528,165 @@ std::vector<ResidentPrimaryTriangle> BackdropScene::prepareResidentPrimary(const
   return meshes;
 }
 
+// View-independent meshes of the Legacy, GadgetEffect, FluidPipe and
+// TeleportEffect stages. Mirrors the mesh selection, material and facing
+// handling of prepareStage; billboards stay on the camera producer.
+std::vector<ResidentPrimaryTriangle> BackdropScene::prepareResidentStageMeshes(
+    const AssetLibrary& lib, Stage stage, std::vector<std::array<double, 6>>* nodeBounds) const {
+  std::vector<ResidentPrimaryTriangle> meshes;
+  const bool gadgetEffectPass = stage == Stage::GadgetEffect;
+  const bool teleportEffectPass = stage == Stage::TeleportEffect;
+  int nodeCount = 0;
+  for (const auto& owned : roots_) {
+    if (!residentStageIncludes(owned, stage)) continue;
+    // A hidden animated root keeps its slots and is posed away every frame.
+    if (!owned.visible && !owned.animated) continue;
+    const bool gravityRoot = owned.source.owner == "tagged-gravity";
+    const bool pressurePadRoot = owned.source.owner == "tagged-pressure-pad";
+    const bool teleportRoot = owned.source.owner.starts_with("teleport-");
+    std::map<std::size_t, Matrix> transforms;
+    std::map<std::size_t, int> nodeIds;
+    const auto visit = [&](const auto& self, const SceneNode& node, const Matrix& parent) -> void {
+      const auto world = compose(node.matrix, parent);
+      transforms.emplace(node.sourceOffset, world);
+      if (owned.animated) {
+        nodeIds.emplace(node.sourceOffset, nodeCount);
+        ++nodeCount;
+        if (nodeBounds) nodeBounds->push_back({1e300, 1e300, 1e300, -1e300, -1e300, -1e300});
+      }
+      for (const auto& child : node.children) self(self, child, world);
+    };
+    visit(visit, owned.node, identity());
+    auto records = buildSceneMeshSource(owned.node, identity(), identity());
+    if (!records) {
+      const auto message = context(levelId_, owned.source, owned.node.sourceOffset) + records.error();
+      std::fprintf(stderr, "backdrop: %s\n", message.c_str());
+      continue;
+    }
+    for (const auto& rec : *records) {
+      if (gravityRoot || pressurePadRoot) {
+        const auto flags = textureNameFlags(rec.materialName);
+        const bool additiveEffect = gravityRoot ? rec.blendSelector == 3 && flags == 4
+            : rec.blendSelector == 2 && flags == 0 && !rec.materialName.empty();
+        if (additiveEffect != gadgetEffectPass) continue;
+      }
+      if (teleportRoot) {
+        const bool additiveEffect = rec.blendSelector == 2 || rec.blendSelector == 3;
+        if (additiveEffect != teleportEffectPass) continue;
+      }
+      const bool isNull = rec.materialName.empty();
+      const SceneRgbaImage* texture = &whiteSceneTexture;
+      if (!isNull) {
+        const bool alphaFromRgb = (gadgetEffectPass && rec.materialName == gravityShaftMaterial) ||
+                                  (teleportEffectPass && textureNameFlags(rec.materialName) == 4);
+        auto loaded = stageTexture(lib, "TEXTURES\\" + rec.materialName + ".BMP", alphaFromRgb);
+        if (!loaded) {
+          std::fprintf(stderr, "backdrop: %smissing texture %s: %s\n",
+                       context(levelId_, owned.source, rec.recordSourceOffset).c_str(),
+                       rec.materialName.c_str(), loaded.error().c_str());
+          continue;
+        }
+        texture = *loaded;
+      }
+      const bool gravityEffect = gadgetEffectPass && gravityRoot;
+      auto state = backdropMeshMaterial(rec);
+      if (gadgetEffectPass) {
+        state = blendOptions(false, rec.blendSelector);
+        if (gravityEffect) state.depthWrite = false;
+        if (textureNameFlags(rec.materialName) == 0) state.alphaOperation = SceneAlphaOperation::SelectTexture;
+      } else if (teleportEffectPass) {
+        const auto flags = textureNameFlags(rec.materialName);
+        state = blendOptions((flags & 3) != 0, rec.blendSelector);
+        if ((flags & (4 | 16)) == 0) state.alphaOperation = SceneAlphaOperation::SelectTexture;
+        state.depthWrite = false;
+      }
+      ResidentPrimaryTriangle triangle{};
+      triangle.texture = texture;
+      triangle.material = state;
+      triangle.projectionBias = owned.projectionBias;
+      triangle.testFacing = usesFacingPredicate(rec, gravityEffect);
+      const int nodeId = owned.animated ? nodeIds.at(rec.nodeSourceOffset) : -1;
+      triangle.node = nodeId;
+      if (triangle.testFacing) {
+        const auto& first = rec.corners.front();
+        const auto dot = [&](const auto& point) {
+          const auto& n = first.localNormal;
+          return point[0] * n[0] + point[1] * n[1] + point[2] * n[2];
+        };
+        if (nodeId >= 0) {
+          // Node-local plane; the shader tests it against the node-space eye.
+          for (int axis = 0; axis < 3; ++axis) triangle.facingPlane[axis] = first.localNormal[axis];
+          triangle.facingPlane[3] = -dot(first.localPosition);
+        } else {
+          const auto& world = transforms.at(rec.nodeSourceOffset);
+          const auto origin = eyeLocal(world);
+          if (!std::isfinite(origin[0])) continue;
+          triangle.facingPlane[3] = dot(origin) - dot(first.localPosition);
+          for (int axis = 0; axis < 3; ++axis) {
+            auto shifted = world;
+            std::fill_n(shifted.begin() + 9, 3, 0.0);
+            shifted[9 + axis] = -1;
+            triangle.facingPlane[axis] = dot(eyeLocal(shifted));
+          }
+        }
+      }
+      for (std::size_t k = 1; k + 1 < rec.corners.size(); ++k) {
+        const std::array ids{std::size_t{0}, k, k + 1};
+        bool valid = true;
+        for (std::size_t i = 0; i < ids.size(); ++i) {
+          const auto& corner = rec.corners[ids[i]];
+          const auto& a = corner.attributes;
+          const auto packed = adaptPackedSceneMeshVertex(0, 0, 1, 1, 0,
+              {a[2], a[3], a[4], a[5]}, a[0], a[1], rec.materialUvOffset);
+          if (!packed) { valid = false; break; }
+          triangle.corners[i] = {nodeId >= 0 ? corner.localPosition : corner.worldPosition,
+                                 {packed->u, packed->v}, packed->diffuse};
+        }
+        if (!valid) continue;
+        meshes.push_back(triangle);
+        if (nodeId >= 0 && nodeBounds) {
+          auto& box = (*nodeBounds)[std::size_t(nodeId)];
+          for (const auto& corner : triangle.corners)
+            for (int axis = 0; axis < 3; ++axis) {
+              box[axis] = std::min(box[axis], corner.world[axis]);
+              box[3 + axis] = std::max(box[3 + axis], corner.world[axis]);
+            }
+        }
+      }
+    }
+  }
+  return meshes;
+}
+
+// Same stage membership as prepareStage, without the visibility test.
+bool BackdropScene::residentStageIncludes(const OwnedRoot& owned, Stage stage) {
+  if (stage == Stage::GadgetEffect)
+    return owned.source.owner == "tagged-gravity" || owned.source.owner == "tagged-pressure-pad";
+  if (stage == Stage::TeleportEffect) return owned.source.owner.starts_with("teleport-");
+  return owned.source.stage == stage;
+}
+
+std::vector<ResidentNode> BackdropScene::residentStageNodes(Stage stage, const std::array<double, 3>& eye) const {
+  std::vector<ResidentNode> nodes;
+  for (const auto& owned : roots_) {
+    if (!owned.animated || !residentStageIncludes(owned, stage)) continue;
+    const bool shown = owned.visible;
+    const auto visit = [&](const auto& self, const SceneNode& node, const Matrix& parent) -> void {
+      const auto world = compose(node.matrix, parent);
+      ResidentNode out;
+      out.world = world;
+      auto shifted = world;
+      for (int axis = 0; axis < 3; ++axis) shifted[9 + axis] -= eye[axis];
+      out.eyeLocal = eyeLocal(shifted);
+      out.visible = shown && std::isfinite(out.eyeLocal[0]);
+      nodes.push_back(out);
+      for (const auto& child : node.children) self(self, child, world);
+    };
+    visit(visit, owned.node, identity());
+  }
+  return nodes;
+}
+
 void BackdropScene::prepareFluid(PreparedStage& prepared, const CameraBasis& camera,
                                  bool observeCandidates, bool describeDraws) const {
  if(!hasFluidState_||fluidRoots_.empty())return;
@@ -1579,7 +1745,7 @@ void BackdropScene::prepareFluid(PreparedStage& prepared, const CameraBasis& cam
 }
 BackdropScene::PreparedStage BackdropScene::prepareStage(
     const CameraBasis& camera, const AssetLibrary& lib, Stage stage,
-    bool trackHighlights, bool observeCandidates, bool describeDraws) const {
+    bool trackHighlights, bool observeCandidates, bool describeDraws, bool residentMeshes) const {
  PreparedStage prepared{};
  prepared.stage = stage;
  prepared.levelId = levelId_;
@@ -1674,6 +1840,7 @@ BackdropScene::PreparedStage BackdropScene::prepareStage(
       }
       continue;
     }
+    if (residentMeshes) continue;
     collectEyes(root, identity(), context, eyes);
     if (cachedPrimary) continue;
     auto records = buildSceneMeshSource(root, identity(), camera.worldToView);

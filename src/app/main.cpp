@@ -984,8 +984,26 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
   bool recordComparisonRanges = describeComparison;
   bool useResidentGeometry = false;
   std::vector<app::ResidentPrimaryTriangle> residentPrimary;
-  const auto prepareCpuGeometry = [&](const app::PreparedLevelScene& frame, bool primary, bool tube) {
+  // World-space meshes of the Legacy, GadgetEffect, FluidPipe and TeleportEffect stages.
+  constexpr std::array residentStageIds{BackdropStage::LegacyUnattributed, BackdropStage::GadgetEffect,
+                                        BackdropStage::FluidPipe, BackdropStage::TeleportEffect};
+  std::array<app::ResidentStageMeshes, residentStageIds.size()> residentStages;
+  std::uint64_t residentStageRevision = ~std::uint64_t{0};
+  const auto prepareCpuGeometry = [&](const app::PreparedLevelScene& frame, bool primary, bool tube,
+                                      bool stages = false) {
     const auto& camera = frame.camera;
+    if (stages && backdrop) {
+      // The resident stages hold only billboards on the CPU. Queries and the
+      // software fallback need their meshes in this pose too.
+      const auto full = [&](BackdropStage stage) {
+        return backdrop->prepareStage(camera, *library, stage, trackSceneHover, false, recordComparisonRanges);
+      };
+      frame.legacy = full(BackdropStage::LegacyUnattributed);
+      frame.gadgetEffects = full(BackdropStage::GadgetEffect);
+      frame.pipes = full(BackdropStage::FluidPipe);
+      frame.teleportEffects = full(BackdropStage::TeleportEffect);
+      frame.cpuStagesComplete = true;
+    }
     if (primary && backdrop) {
       if (!c3Diagnostic && primaryDraws && sameCamera(*primaryPose, camera)) {
         frame.primary = primaryDraws;
@@ -1031,22 +1049,43 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     if (useResidentGeometry) {
       if (backdrop) frame.residentPrimary = &residentPrimary;
       frame.residentTube = scene->residentRoute(options);
+      if (backdrop) {
+        if (backdrop->meshRevision() != residentStageRevision) {
+          residentStageRevision = backdrop->meshRevision();
+          for (std::size_t i = 0; i < residentStages.size(); ++i) {
+            residentStages[i].nodeBounds.clear();
+            residentStages[i].triangles = backdrop->prepareResidentStageMeshes(
+                *library, residentStageIds[i], &residentStages[i].nodeBounds);
+            ++residentStages[i].generation;
+          }
+        }
+        for (std::size_t i = 0; i < residentStages.size(); ++i) {
+          frame.residentStages[i] = &residentStages[i];
+          if (!residentStages[i].nodeBounds.empty())
+            frame.residentNodes[i] = backdrop->residentStageNodes(residentStageIds[i], camera.eyeWorld);
+        }
+      }
       // CPU picking and the software fallback can materialize the displayed
       // pose before the next simulation step replaces its scene.
       frame.prepareCpuGeometry = [&](const app::PreparedLevelScene& displayed, bool includeTube) {
         prepareCpuGeometry(displayed, displayed.residentPrimary && !displayed.primary,
-                           includeTube && displayed.residentTube && !displayed.tube);
+                           includeTube && displayed.residentTube && !displayed.tube,
+                           displayed.residentStages[0] && !displayed.cpuStagesComplete);
       };
     }
     if (backdrop) {
       prepareCpuGeometry(frame, !frame.residentPrimary, false);
       frame.legacy = backdrop->prepareStage(camera, *library, BackdropStage::LegacyUnattributed,
-                                            trackSceneHover, false, recordComparisonRanges);
+                                            trackSceneHover, false, recordComparisonRanges,
+                                            frame.residentStages[0] != nullptr);
     }
     prepareCpuGeometry(frame, false, !frame.residentTube);
     if (backdrop) {
       const auto prepare = [&](BackdropStage stage) {
-        return backdrop->prepareStage(camera, *library, stage, trackSceneHover, false, recordComparisonRanges);
+        const bool resident = std::ranges::find(residentStageIds, stage) != residentStageIds.end() &&
+                              frame.residentStages[0] != nullptr;
+        return backdrop->prepareStage(camera, *library, stage, trackSceneHover, false, recordComparisonRanges,
+                                      resident);
       };
       frame.gadgetEffects = prepare(BackdropStage::GadgetEffect);
       frame.pipes = prepare(BackdropStage::FluidPipe);
@@ -1062,7 +1101,8 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     frame.particles = scene->prepareDeathParticles(camera, *library);
     if (backdrop)
       frame.teleportEffects = backdrop->prepareStage(camera, *library, BackdropStage::TeleportEffect,
-                                                     trackSceneHover, false, recordComparisonRanges);
+                                                     trackSceneHover, false, recordComparisonRanges,
+                                                     frame.residentStages[0] != nullptr);
     return frame;
   };
   const auto renderLevelScene = [&](const app::PreparedLevelScene& frame, app::Raster& target) {

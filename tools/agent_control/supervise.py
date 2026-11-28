@@ -188,6 +188,10 @@ def make_prompt(task, minutes, backend):
             'network access, package installs and the original game are denied and must not be '
             'attempted another way. Windows you open appear on a hidden desktop: they draw and time '
             'normally, GL included, but never get input focus, so do not rely on focus. For long commands set timeout=600000 and run_in_background=false. '
+            'The budget is wall-clock time: run date at the start and again whenever you are unsure how '
+            'much is left. Ending early with criteria unmet fails the attempt, so keep implementing and '
+            'measuring until every criterion is met or about 10 minutes remain; never stop to hand '
+            'off while time remains. '
             if backend == 'claude' else '')
     return (f'{instructions}\n\nAssigned task:\n{json.dumps(task, indent=2)}\n\n'
             f'Complete only this task. Worker budget is {minutes:.1f} minutes. '

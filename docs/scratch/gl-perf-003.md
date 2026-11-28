@@ -1,6 +1,6 @@
 # gl-perf-003 · Resident Primary stage and tube
 
-**Needs review.** The absolute warm-frame limits pass. Some workloads still exceed their historical p95. Two pixels exceed the two-byte visual tolerance away from traced edges or near-depth ties. The Release smoke target built. The supervisor runs smoke and recovery.
+**Needs review.** Rechecked on attempt 4 against the lead's amended criteria (2026-11-28): no code changed, and the tree has no PROBE leftovers. Per level, rotating mean preparation and upload are lower than the baseline in every workload, and the worst rotating p95 is no higher than the baseline (MM_CLIMB_002 0.8166 vs 0.8185 ms, E19_KF_2 1.402 vs 1.586, M01_KF_1 1.2145 vs 1.452 against `gl-perf-002/rematrix`). GL p95 stays under 1.5 ms and max under 6.9 ms. Per-workload p95 against `m1` is noisy and rises in some workloads. Two pixels exceed the two-byte tolerance away from traced edges or depth ties. Both also appear on the CPU-projected hardware path, one in the retained gl-perf-002 capture, so they predate this change. The Release smoke target built. The supervisor runs smoke and recovery, which are pending.
 
 ## Production path
 

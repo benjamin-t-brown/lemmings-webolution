@@ -30,6 +30,7 @@ layout(location = 3) in vec4 peer0; // Other corner XYZ and tube centre-route co
 layout(location = 4) in vec3 peer1;
 layout(location = 5) in vec3 peer2;
 layout(location = 6) in vec4 facingPlane;
+layout(location = 7) in float nodeIndex; // Animated node slot, negative for world-space vertices
 layout(std140) uniform Camera {
   vec4 viewX, viewY, viewZ;
   vec4 lens; // Focal X/Y, centre X/Y
@@ -42,6 +43,8 @@ uniform vec2 depthMap; // Lower view Z and scale to window depth
 uniform int projectionKind; // Primary mesh, tube, Primary billboard
 uniform int centreSide; // Zero for the unfiltered banks, -1/+1 for centre mesh0/mesh4
 uniform float centreColumn;
+uniform sampler2D nodeMatrices; // Five texels per node: basis rows, translation and visibility, eye
+vec3 corner0, corner1, corner2, corner3, eyePoint;
 out vec2 uv;
 out vec4 tint;
 
@@ -55,6 +58,27 @@ float viewDepth(vec3 point) {
 
 float meshDepth(float viewZ) {
   return viewZ * eyeAndMeshScale.w - position.w;
+}
+
+bool poseNode() {
+  corner0 = position.xyz;
+  corner1 = peer0.xyz;
+  corner2 = peer1;
+  corner3 = peer2;
+  eyePoint = eyeAndMeshScale.xyz;
+  if (nodeIndex < 0.0) return true;
+  int row = int(nodeIndex);
+  vec3 a = texelFetch(nodeMatrices, ivec2(0, row), 0).xyz;
+  vec3 b = texelFetch(nodeMatrices, ivec2(1, row), 0).xyz;
+  vec3 c = texelFetch(nodeMatrices, ivec2(2, row), 0).xyz;
+  vec4 d = texelFetch(nodeMatrices, ivec2(3, row), 0);
+  if (d.w < 0.5) return false;
+  eyePoint = texelFetch(nodeMatrices, ivec2(4, row), 0).xyz;
+  corner0 = corner0.x * a + corner0.y * b + corner0.z * c + d.xyz;
+  corner1 = corner1.x * a + corner1.y * b + corner1.z * c + d.xyz;
+  corner2 = corner2.x * a + corner2.y * b + corner2.z * c + d.xyz;
+  corner3 = corner3.x * a + corner3.y * b + corner3.z * c + d.xyz;
+  return true;
 }
 
 bool projectResident(out vec4 screen) {
@@ -74,9 +98,10 @@ bool projectResident(out vec4 screen) {
   }
   if ((centreSide < 0 && peer0.w >= centreColumn) ||
       (centreSide > 0 && peer0.w < centreColumn)) return false;
-  vec4 world = vec4(position.xyz, 1.0);
+  if (!poseNode()) return false;
+  vec4 world = vec4(corner0, 1.0);
   float z = dot(viewZ, world);
-  float z0 = viewDepth(peer0.xyz), z1 = viewDepth(peer1), z2 = viewDepth(peer2);
+  float z0 = viewDepth(corner1), z1 = viewDepth(corner2), z2 = viewDepth(corner3);
   // Mesh fans drop individual triangles. Tube quads drop both triangles
   // together if any of their four corners lies behind the camera.
   if (!positive(z) || !positive(z0) || !positive(z1) || !positive(z2)) return false;
@@ -85,7 +110,7 @@ bool projectResident(out vec4 screen) {
     screen = vec4(xy, z - position.w, 1.0 / z);
     return true;
   }
-  if (!(dot(facingPlane, vec4(eyeAndMeshScale.xyz, 1.0)) > 0.0)) return false;
+  if (!(dot(facingPlane, vec4(eyePoint, 1.0)) > 0.0)) return false;
   float nativeZ = meshDepth(z);
   if (!positive(nativeZ) || !positive(meshDepth(z0)) || !positive(meshDepth(z1)) ||
       !positive(meshDepth(z2))) return false;

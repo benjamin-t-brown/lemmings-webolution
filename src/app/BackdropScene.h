@@ -240,9 +240,18 @@ class BackdropScene {
                   SceneRasterObserver* observer = nullptr,
                   std::vector<double>* depthOutput = nullptr) const;
   std::vector<ResidentPrimaryTriangle> prepareResidentPrimary(const AssetLibrary&);
+  // Changes when a root first becomes animated, which moves its meshes out of the
+  // resident Legacy, GadgetEffect, FluidPipe and TeleportEffect set.
+  std::uint64_t meshRevision() const { return meshRevision_; }
+  // Animated roots become node-local triangles; residentStageNodes then poses their nodes.
+  std::vector<ResidentPrimaryTriangle> prepareResidentStageMeshes(
+      const AssetLibrary&, Stage, std::vector<std::array<double, 6>>* nodeBounds = nullptr) const;
+  std::vector<ResidentNode> residentStageNodes(Stage, const std::array<double, 3>& eyeWorld) const;
+  // residentMeshes leaves the meshes of Legacy, GadgetEffect, FluidPipe and
+  // TeleportEffect to prepareResidentStageMeshes and returns only the rest.
   PreparedStage prepareStage(const CameraBasis&, const AssetLibrary&, Stage,
                              bool trackHighlights, bool observeCandidates = false,
-                             bool describeDraws = false) const;
+                             bool describeDraws = false, bool residentMeshes = false) const;
   static void drawStage(Raster&, const PreparedStage&, BackdropStats&,
                         const SceneRasterObserver* = nullptr, std::span<double> depthOutput = {});
   // Dispatches the parsed trees with the supplied inputs.
@@ -332,7 +341,16 @@ class BackdropScene {
   };
   static SceneryTelemetry& telemetry();
  private:
-  struct OwnedRoot { RootSource source; SceneNode node; double projectionBias = 0.0; bool visible = true; };
+  // An animated root has its node state rewritten by a presentation call. Its meshes stay on
+  // the camera producer, and the others become view-independent resident meshes.
+  struct OwnedRoot { RootSource source; SceneNode node; double projectionBias = 0.0; bool visible = true; bool animated = false; };
+  static bool residentStageIncludes(const OwnedRoot&, Stage);
+  void markAnimated(std::size_t root) {
+    auto& owned = roots_.at(root);
+    if (owned.animated) return;
+    owned.animated = true;
+    ++meshRevision_;
+  }
   struct SpriteNode {
     std::string sheetName;  // registry name -> SPRITES\<name>.SPR
     std::size_t clip = 0;
@@ -340,6 +358,7 @@ class BackdropScene {
     mutable SpriteTemporalState state;
   };
   std::vector<OwnedRoot> roots_;
+  std::uint64_t meshRevision_ = 0;
   struct PrimaryMeshSources {
     std::vector<SceneMeshRecordSource> records;
     std::map<std::size_t, std::array<double, 12>> transforms;

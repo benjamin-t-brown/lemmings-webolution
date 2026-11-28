@@ -2,6 +2,9 @@
 
 #include "app/SceneRaster.h"
 
+#include <cstdint>
+#include <vector>
+
 namespace webo::app {
 
 struct ResidentPrimaryTriangle {
@@ -16,6 +19,9 @@ struct ResidentPrimaryTriangle {
   double projectionBias = 0;
   std::array<double, 4> facingPlane{};
   bool testFacing = false;
+  // Index into the stage's animated nodes. The corners and the facing plane are
+  // then node-local and the node matrix places them. -1 means world space.
+  int node = -1;
   // A branch-0 billboard has a world-space origin and source-space corner
   // offsets. Its native Y projection uses the opposite vertical corner.
   struct Billboard {
@@ -23,6 +29,24 @@ struct ResidentPrimaryTriangle {
     std::array<int, 3> slots;
   };
   std::optional<Billboard> billboard;
+};
+
+// World-space triangles of one non-Primary mesh stage. The generation changes
+// whenever the scenery that feeds the stage may have changed.
+struct ResidentStageMeshes {
+  std::vector<ResidentPrimaryTriangle> triangles;
+  std::uint64_t generation = 0;
+  // Node-local bounds (low xyz, high xyz) of the animated nodes, in node order.
+  std::vector<std::array<double, 6>> nodeBounds;
+};
+
+// Per-frame pose of one animated node: the node-to-world matrix (row-vector
+// convention, three basis rows then translation), the camera eye in node space
+// and whether the root is shown. Rebuilt every frame without touching meshes.
+struct ResidentNode {
+  std::array<double, 12> world{};
+  std::array<double, 3> eyeLocal{};
+  bool visible = true;
 };
 
 }  // namespace webo::app

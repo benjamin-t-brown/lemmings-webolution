@@ -26,9 +26,15 @@ struct PreparedLevelScene {
   CameraBasis camera;
   std::vector<LevelScenePass> passes;
   mutable std::shared_ptr<const BackdropScene::PreparedStage> primary;
-  BackdropScene::PreparedStage legacy, gadgetEffects, pipes, fluid, secondary, teleportEffects;
+  mutable BackdropScene::PreparedStage legacy, gadgetEffects, pipes, secondary, teleportEffects;
+  BackdropScene::PreparedStage fluid;
   mutable std::shared_ptr<const TubeScene::PreparedTube> tube;
   const std::vector<ResidentPrimaryTriangle>* residentPrimary = nullptr;
+  // Legacy, GadgetEffect, FluidPipe and TeleportEffect meshes in world space.
+  std::array<const ResidentStageMeshes*, 4> residentStages{};
+  // Poses of the animated nodes in each resident stage, rebuilt every frame.
+  std::array<std::vector<ResidentNode>, 4> residentNodes;
+  mutable bool cpuStagesComplete = false;
   std::optional<TubeScene::ResidentRoute> residentTube;
   mutable std::function<void(const PreparedLevelScene&, bool includeTube)> prepareCpuGeometry;
   std::vector<PreparedSceneTriangle> counterGates, explosionMarks;

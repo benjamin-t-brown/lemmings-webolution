@@ -16,6 +16,7 @@
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace webo::test {
 inline Image hatchEntryFixture(const AssetLibrary& library,
@@ -77,10 +78,12 @@ inline Image hatchEntryFixture(const AssetLibrary& library,
   }
   const auto font = require(loadTexture(library, "TEXTURES\\^FONT.BMP"));
   // Window frames start with the pointer centered on the hatch.
+  const int cursorX = image.width / 2, cursorY = image.height / 2;
   bool overHatch = false;
   if (hoverFeedback) {
     auto hatches = backdrop.hatchHoverTargets(camera, raster);
-    if (const auto hit = app::hoveredHatch(hatches, image.width/2, image.height/2)) {
+    app::drawHatchRateButtons(image, font, hatches, std::pair{cursorX, cursorY});
+    if (const auto hit = app::hoveredHatch(hatches, cursorX, cursorY)) {
       auto& h = hatches[*hit];
       h.remaining = world.remainingFromEntrance(h.index);
       app::drawHatchHover(image, font, h);
@@ -105,7 +108,7 @@ inline Image hatchEntryFixture(const AssetLibrary& library,
   const auto cursor = require(app::RuntimeCursor::load(library));
   // Initial hatch hover uses the installed entrance cursor.
   cursor.draw(image, overHatch ? app::CursorState::Entrance : app::CursorState::NoLemming,
-              image.width / 2, image.height / 2);
+              cursorX, cursorY);
   return image;
 }
 }  // namespace webo::test

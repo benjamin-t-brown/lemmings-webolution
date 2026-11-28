@@ -39312,7 +39312,7 @@
     {
       "id": "rate-button-fixture-001",
       "title": "frontendentry reference frame draws the spawner rate buttons that live play now shows",
-      "status": "ready",
+      "status": "done",
       "depends_on": [],
       "requires_original_execution": false,
       "verification": "smoke",
@@ -39324,7 +39324,67 @@
         "HatchEntryFixture draws the spawner rate buttons through the same production layout as the live level, and the frontendentry frames match byte for byte again, shown by the test log and frames under build/.",
         "The stray TRACEFULL line is gone, no comparison, assertion or production drawing changed, the smoke profile passes, and the report ends with a what-to-check note."
       ],
-      "lead_note": "2026-11-27 lead: queued first because the smoke gate fails on opengl until the fixture matches the merged rate buttons."
+      "lead_note": "2026-11-27 lead: queued first because the smoke gate fails on opengl until the fixture matches the merged rate buttons.",
+      "loop_attempts": 1,
+      "run_id": "20261128T055045-61928-3f2c0afc",
+      "started": "2026-11-28T05:50:45.941062+00:00",
+      "finished": "2026-11-28T05:59:27.922257+00:00",
+      "last_run": "build/agent-runs/20261128T055045-61928-3f2c0afc",
+      "review": {
+        "decision": "accept",
+        "reason": "Both acceptance criteria are met. The Just Climb software entry frames match the fixture byte for byte, and the supervisor smoke profile passed all 95 main tests and 84 recovery tests. Interactive hover remains a playtest check.",
+        "checks": [
+          {
+            "criterion": "HatchEntryFixture draws the spawner rate buttons through the same production layout as the live level, and the frontendentry frames match byte for byte again, shown by the test log and frames under build/.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/__test__/HatchEntryFixture.h",
+                "detail": "The fixture passes the full raster-derived hatch target list and centered pointer to drawHatchRateButtons before drawing the hatch hover count."
+              },
+              {
+                "path": "src/app/RuntimeHud.cpp",
+                "detail": "The fixture's drawing helper calls layoutHatchRateButtons, which determines glyph placement, hit bounds, and orange or red coloring."
+              },
+              {
+                "path": "src/app/main.cpp",
+                "detail": "The live level loop calls the same layout with the displayed hatch targets, supplies hover coordinates when the pointer is in the window, and queues the buttons before the hatch hover count."
+              },
+              {
+                "path": "build/agent-native/main/Testing/Temporary/LastTest.log",
+                "detail": "The supervisor's frontendentry test passed and identifies run-1795845506150400100 as the retained frame directory."
+              },
+              {
+                "path": "build/agent-native/main/frontend-entry-test/run-1795845506150400100/expected.png",
+                "detail": "Independent read-only comparisons found this 922,218-byte reference identical to both entry.png and entry-reset.png. The expected-zero.png positive control differed."
+              }
+            ]
+          },
+          {
+            "criterion": "The stray TRACEFULL line is gone, no comparison, assertion or production drawing changed, the smoke profile passes, and the report ends with a what-to-check note.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/agent-runs/loop-d57cf7388f0e46168f517605668570f2/0002-review-e23b4c/before-diff.txt",
+                "detail": "The only source changes are the fixture update and removal of the malformed TRACEFULL call and its supporting argument and includes from NativeLevelQueries::full. The remaining raster code, production HUD drawing, and test comparisons and assertions are intact."
+              },
+              {
+                "path": "build/agent-runs/20261128T055045-61928-3f2c0afc/verification.log",
+                "detail": "The supervisor ran the smoke-labelled main suite, including frontendentry and the installed-level sweep, and recorded 95 of 95 main tests and 84 of 84 recovery tests passing."
+              },
+              {
+                "path": "docs/scratch/rate-button-fixture-001.md",
+                "detail": "After the two-line handoff, the report ends by asking the playtester to enter Just Climb from the map and hover each rate button. It specifies orange buttons flanking the hatch and red for the hovered button."
+              }
+            ]
+          }
+        ]
+      },
+      "accepted_at": "2026-11-28T06:00:52.888656+00:00",
+      "accepted_verification": {
+        "log": "build\\agent-runs\\20261128T055045-61928-3f2c0afc\\verification.log",
+        "verified_content": "644533e3cdd1d77bcfa03a8bfbbfdf2f10049ac7eed1d7d196c51c7b86cd881d"
+      }
     },
     {
       "id": "gl-default-001",
@@ -39339,13 +39399,399 @@
       "stop_after_review": false,
       "kind": "implementation",
       "user_authorized": true,
-      "scope": "User decision (2026-11-27): on the opengl branch the default renderer is always GL, on every platform and device including phones, and the software renderer is a last-resort legacy fallback. This task makes the native default; the browser default and phone portrait under WebGL2 belong to gl-web-001, so the web Start page keeps its current default here and phones keep their software portrait layout until WebGL2 can draw it. Native: with no --renderer option the clone requests GL for the frontend and levels on the ordinary path (not --gl-exact or a comparison mode) and presents through software only when a GL 3.3 context cannot be created or is lost, logging the requested and actual backend once and keeping the session, save lock, selected level, focus and pause state, as the existing RendererChoice::Auto and fallbackToSoftware paths already do for auto. --renderer software stays an explicit choice and --renderer gl stays strict; update the --help text and scripts/Play-Clone.ps1 so its default follows the clone. Tests, diagnostic tools and scripts that compare against software output or read CPU frames (for example frontendentry's direct render, --shot, FrontendRenderDump, the level sweep, the replays and the image fixtures) request software explicitly or otherwise keep their current backend, so the smoke tier gives the same result on machines with and without a GPU and under dummy video drivers. Do not change test assertions or timeouts. rate-button-fixture-001 brought frontendentry's reference frame up to date with the merged rate buttons. gl-perf-002 follows and owns GL speed; this task changes only the default and the fallback. Difficulty: routine. Recommended model: Sonnet. Reason: the auto selection and software fallback already exist; the work is the default, the fallback triggers and explicit test invocations. OpenGL renderer work pulled forward by the user on 2026-11-24 ahead of playable v1 (docs/playtest/2026-11-24-opengl-request.md), following docs/OPENGL_PLAN.md: its renderer boundary, GPU contracts and parity rules (exact, one byte per channel, and boundary review; user accepted 2026-11-18). This is clone software versus clone GPU parity: it does not reopen the parked original depth-test or clipping fidelity, and a matched software defect is a parity success. User decisions (2026-11-18): the renderer must not rely on threads, so all GL work runs on the thread that owns the context and the GL path adds no worker threads; User decision (2026-11-27) supersedes the later-qualification rollout: on the opengl branch GL is the default renderer on every platform and device, phones included, and software is a last-resort legacy fallback, used only when GL cannot start or its context is lost and by explicit test and comparison runs; software stays the parity reference for the comparison modes. Keep the software smoke and recovery gate working with dummy drivers. Native GL uses SDL2 and the system opengl32 with the registered MinGW toolchain (OpenGL 3.3 core); the browser uses WebGL2 (ES 3.0); one shader body per operation with a generated version preamble. Real GL runs use a source-built clone on this machine; browser runs use a headless browser already on this machine, with a private profile and save root. Use retained evidence and the static REA profile for what the original does; where static evidence is insufficient choose the simplest behavior that is correct for a player and label it provisional. No original execution, debugger, hooks or capture. Use a private temporary save path; never the installed or normal user save. No subagents or concurrent writers; no queue, verifier, controller or shared-instruction edits. Short report under docs/scratch/ with the production call path, limitations and a two-line handoff. Finish needs_review. Replay policy: a promoted recording that diverges only because of this task's intended fix does not block acceptance; name it with step and reason in the report and the lead retires it. Never edit, rename or weaken a recording or the replay check. Gate (AGENTS.md \"Verification tiers\"): the supervisor runs the smoke profile. Do not add before/after replay fixtures, frozen-source builds, identity checks or per-task scripted routes. The recorded human wins under docs/playtest/replays/ are the regression routes: run `webolution --game-dir \"Lemmings Revolution\" --replay <file>` on the ones for levels this change can affect and report each result; if an intended change makes one diverge, say why and leave the file alone. Before finishing, build the smoke_tests target and run the smoke-labelled tests, not only the game executable. End the report with a what-to-check note: level, action, expected result. Disk space: never copy the game installation or its large files (lemmings.box, the AVI files, the disc image); read them from the registered Lemmings Revolution folder, or hard-link them with os.link when a separate game folder is needed. Before finishing, delete the probe and scratch executables and object files you built under build/<task-id>/; keep their sources, logs and frames.",
+      "scope": "User decision (2026-11-27): on the opengl branch the default renderer is always GL, on every platform and device including phones, and the software renderer is a last-resort legacy fallback. This task makes the native default; the browser default and phone portrait under WebGL2 belong to gl-web-001, so the web Start page keeps its current default here and phones keep their software portrait layout until WebGL2 can draw it. Native: with no --renderer option the clone requests GL for the frontend and levels on the ordinary path (not --gl-exact or a comparison mode) and presents through software only when a GL 3.3 context cannot be created or is lost, logging the requested and actual backend once and keeping the session, saved progress, selected level, window and pause state, as the existing RendererChoice::Auto and fallbackToSoftware paths already do for auto. --renderer software stays an explicit choice and --renderer gl stays strict; update the --help text and scripts/Play-Clone.ps1 so its default follows the clone. Tests, diagnostic tools and scripts that compare against software output or read CPU frames (for example frontendentry's direct render, --shot, FrontendRenderDump, the level sweep, the replays and the image fixtures) request software explicitly or otherwise keep their current backend, so the smoke tier gives the same result on machines with and without a GPU and under dummy video drivers. Do not change test assertions or timeouts. rate-button-fixture-001 brought frontendentry's reference frame up to date with the merged rate buttons. gl-perf-002 follows and owns GL speed; this task changes only the default and the fallback. Difficulty: routine. Recommended model: Sonnet. Reason: the auto selection and software fallback already exist; the work is the default, the fallback triggers and explicit test invocations. OpenGL renderer work pulled forward by the user on 2026-11-24 ahead of playable v1 (docs/playtest/2026-11-24-opengl-request.md), following docs/OPENGL_PLAN.md: its renderer boundary, GPU contracts and parity rules (exact, one byte per channel, and boundary review; user accepted 2026-11-18). This is clone software versus clone GPU parity: it does not reopen the parked original depth-test or clipping fidelity, and a matched software defect is a parity success. User decisions (2026-11-18): the renderer must not rely on threads, so all GL work runs on the thread that owns the context and the GL path adds no worker threads; User decision (2026-11-27) supersedes the later-qualification rollout: on the opengl branch GL is the default renderer on every platform and device, phones included, and software is a last-resort legacy fallback, used only when GL cannot start or its context is lost and by explicit test and comparison runs; software stays the parity reference for the comparison modes. Keep the software smoke and recovery gate working with dummy drivers. Native GL uses SDL2 and the system opengl32 with the registered MinGW toolchain (OpenGL 3.3 core); the browser uses WebGL2 (ES 3.0); one shader body per operation with a generated version preamble. Real GL runs use a source-built clone on this machine; browser runs use a headless browser already on this machine, with a private profile and save root. Use retained evidence and the static REA profile for what the original does; where static evidence is insufficient choose the simplest behavior that is correct for a player and label it provisional. No original execution, debugger, hooks or capture. Use a private temporary save path; never the installed or normal user save. No subagents or concurrent writers; no queue, verifier, controller or shared-instruction edits. Short report under docs/scratch/ with the production call path, limitations and a two-line handoff. Finish needs_review. Replay policy: a promoted recording that diverges only because of this task's intended fix does not block acceptance; name it with step and reason in the report and the lead retires it. Never edit, rename or weaken a recording or the replay check. Gate (AGENTS.md \"Verification tiers\"): the supervisor runs the smoke profile. Do not add before/after replay fixtures, frozen-source builds, identity checks or per-task scripted routes. The recorded human wins under docs/playtest/replays/ are the regression routes: run `webolution --game-dir \"Lemmings Revolution\" --replay <file>` on the ones for levels this change can affect and report each result; if an intended change makes one diverge, say why and leave the file alone. Before finishing, build the smoke_tests target and run the smoke-labelled tests, not only the game executable. End the report with a what-to-check note: level, action, expected result. Disk space: never copy the game installation or its large files (lemmings.box, the AVI files, the disc image); read them from the registered Lemmings Revolution folder, or hard-link them with os.link when a separate game folder is needed. Before finishing, delete the probe and scratch executables and object files you built under build/<task-id>/; keep their sources, logs and frames.",
       "acceptance": [
         "With no --renderer option the native clone logs a GL request and an actual GL backend and runs the menu, map, Just Climb with a skill assignment, results and the return to the map on the ordinary GL path, shown by logs and frames under build/.",
-        "When GL context creation fails or the context is lost, the same route continues through software presentation with the session, save lock, selected level and pause state intact, and the explicit --renderer software and --renderer gl choices behave as before, shown by logs under build/.",
+        "When GL context creation fails or the context is lost, the same route continues through software presentation in the same SDL window with the session, saved progress, selected level and pause state intact, and the explicit --renderer software and --renderer gl choices behave as before, shown by logs under build/.",
         "Tests, tools and scripts that need software output request it explicitly, the Release and Emscripten builds compile, the smoke profile passes, and the report ends with a what-to-check note."
       ],
-      "lead_note": "2026-11-27 lead: queued ahead of gl-perf-002 on the user's decision that GL is always the default on this branch."
+      "lead_note": "2026-11-27 lead: queued ahead of gl-perf-002 on the user's decision that GL is always the default on this branch. 2026-11-28 lead decision: the native clone has no session save lock; the existing lock belongs to the browser Start flow and stays with gl-web-001, so native fallback must keep the saved progress. SDL input focus cannot be obtained on the isolated runner desktop; keeping the same SDL window (window ID and handle) through the switch is the evidence, and a focused-window check belongs in the what-to-check note. Attempt 2 already showed the window, level, pause menu and clocks carrying over a simulated failed swap; confirm the criteria against that evidence and finish the report.",
+      "loop_attempts": 1,
+      "run_id": "20261128T062544-61928-994f703d",
+      "started": "2026-11-28T06:25:44.671881+00:00",
+      "finished": "2026-11-28T06:38:11.479926+00:00",
+      "last_run": "build/agent-runs/20261128T062544-61928-994f703d",
+      "review_feedback": {
+        "decision": "revise",
+        "reason": "Default native OpenGL and the build and smoke checks are supported. The fallback evidence covers unavailable GL at startup and a deliberately unbound context in play. The tested Windows driver reported reset notification unavailable, and the presenter has no recovery signal for a failed swap that leaves the context marked current. The paused probe also started without SDL input focus. Resolve those gaps and clarify the save-lock requirement, since the existing lock belongs to the browser and the native route verifies only save persistence.",
+        "checks": [
+          {
+            "criterion": "With no --renderer option the native clone logs a GL request and an actual GL backend and runs the menu, map, Just Climb with a skill assignment, results and the return to the map on the ordinary GL path, shown by logs and frames under build/.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/gl-default-001/cli-default-gl.log",
+                "detail": "The Release executable logged requested=auto and actual=gl with OpenGL 3.3 core on the Radeon RX 9070 XT. The invocation omitted --renderer."
+              },
+              {
+                "path": "build/gl-default-001/route-default-gl.log",
+                "detail": "The instrumented route used the ordinary hardware OpenGL scene for MM_CLIMB_002. It logged menu and map, Climber stock decreasing from 10 to 9, 10 saved with 1 required, and a return to the map with the completion flag set."
+              },
+              {
+                "path": "build/gl-default-001/final-route-frames/route-default-gl/menu.png",
+                "detail": "The presented GL menu shows Start New Game selected."
+              },
+              {
+                "path": "build/gl-default-001/final-route-frames/route-default-gl/map.png",
+                "detail": "The presented map shows the initial yellow nodes before the win."
+              },
+              {
+                "path": "build/gl-default-001/final-route-frames/route-default-gl/level-climber-assigned.png",
+                "detail": "The Just Climb frame shows the selected Climber and 09 remaining."
+              },
+              {
+                "path": "build/gl-default-001/final-route-frames/route-default-gl/win.png",
+                "detail": "The results frame shows 10 saved, 1 needed, and Continue."
+              },
+              {
+                "path": "build/gl-default-001/final-route-frames/route-default-gl/return-to-map.png",
+                "detail": "The first node is green after Continue, confirming the cleared map state."
+              }
+            ]
+          },
+          {
+            "criterion": "When GL context creation fails or the context is lost, the same route continues through software presentation with the session, save lock, selected level and pause state intact, and the explicit --renderer software and --renderer gl choices behave as before, shown by logs under build/.",
+            "passed": false,
+            "evidence": [
+              {
+                "path": "build/gl-default-001/route-startup-fallback.log",
+                "detail": "SDL's dummy driver rejected OpenGL startup. Auto selected software, completed Just Climb, and reloaded the private save."
+              },
+              {
+                "path": "build/gl-default-001/route-lost-during-win.log",
+                "detail": "After context withdrawal during play, the same window switched to software, reached results, returned to the map, and reloaded the private save."
+              },
+              {
+                "path": "build/gl-default-001/route-lost-while-paused.log",
+                "detail": "Context withdrawal preserved window 1, MM_CLIMB_002, the open pause menu, the 300000 ms level clock and the 7-second completion timer. SDL input focus was already absent when the probe withdrew the context."
+              },
+              {
+                "path": "build/gl-default-001/route-witness.h",
+                "detail": "The probe calls SDL_GL_MakeCurrent(window, nullptr), which exercises the missing-current-context branch. It does not exercise a driver reset while SDL still reports the context current."
+              },
+              {
+                "path": "src/app/NativeGlPresenter.cpp",
+                "detail": "The presenter disables reset polling when the driver returns the no-notification strategy. After SDL_GL_SwapWindow, showGl checks current-context identity and the optional reset status, leaving a failed swap with an apparently current context undetected."
+              },
+              {
+                "path": "src/save/SaveStore.cpp",
+                "detail": "Native save reads and writes use a file sink and atomic replacement. There is no session-long native save lock for the route to retain."
+              },
+              {
+                "path": "src/web/webolution.html",
+                "detail": "The existing webolution-save lock is acquired through navigator.locks and held until browser main returns."
+              },
+              {
+                "path": "build/gl-default-001/native-checks-final.log",
+                "detail": "Explicit software and strict GL startup succeeded. Strict GL exited with code 1 when GL was unavailable and after the injected context withdrawal."
+              }
+            ]
+          },
+          {
+            "criterion": "Tests, tools and scripts that need software output request it explicitly, the Release and Emscripten builds compile, the smoke profile passes, and the report ends with a what-to-check note.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/__test__/frontend_menu.cmake",
+                "detail": "Both frontend pixel comparisons explicitly pass --renderer software."
+              },
+              {
+                "path": "src/__test__/runtime_window.cmake",
+                "detail": "The runtime-window image fixture commands explicitly pass --renderer software."
+              },
+              {
+                "path": "src/app/main.cpp",
+                "detail": "The parser preserves software defaults for CPU shots and replays. In-process source tests retain their software build, and replay execution returns before window creation."
+              },
+              {
+                "path": "build/gl-default-001/native-checks-final.log",
+                "detail": "The default headless CPU shot matched FrontendRenderDump byte for byte."
+              },
+              {
+                "path": "build/gl-default-001/replay-run-final.log",
+                "detail": "All 32 promoted recordings reproduced their recorded outcomes."
+              },
+              {
+                "path": "build/gl-default-001/native-smoke-build-final.log",
+                "detail": "The registered native Release build linked the clone and smoke test binaries."
+              },
+              {
+                "path": "build/gl-default-001/emscripten-build.log",
+                "detail": "The Emscripten build compiled the application and linked webolution.js."
+              },
+              {
+                "path": "build/agent-runs/20261128T060053-61928-9dd506dd/verification.log",
+                "detail": "The supervisor recorded 95 passing smoke tests, including the 102-level sweep, and 84 passing recovery tests."
+              },
+              {
+                "path": "docs/scratch/gl-default-001.md",
+                "detail": "The report ends with a Just Climb what-to-check note covering Climber assignment, pause and resume, and the cleared map node. It also records that local PowerShell policy prevented verification through the launcher wrapper."
+              }
+            ]
+          }
+        ]
+      },
+      "last_failure": "Default native OpenGL and the build and smoke checks are supported. The fallback evidence covers unavailable GL at startup and a deliberately unbound context in play. The tested Windows driver reported reset notification unavailable, and the presenter has no recovery signal for a failed swap that leaves the context marked current. The paused probe also started without SDL input focus. Resolve those gaps and clarify the save-lock requirement, since the existing lock belongs to the browser and the native route verifies only save persistence.",
+      "blocker": null,
+      "review": {
+        "decision": "blocked",
+        "reason": "The native GL default, reported swap-failure recovery, builds, and smoke gate are supported. The fallback criterion still requires a lead decision on save locking. The native clone has no session-long save lock to preserve, and the existing lock belongs to the browser Start flow. Foreground focus also needs an interactive Windows check because the isolated runner lacked SDL input focus before the fault.",
+        "checks": [
+          {
+            "criterion": "With no --renderer option the native clone logs a GL request and an actual GL backend and runs the menu, map, Just Climb with a skill assignment, results and the return to the map on the ordinary GL path, shown by logs and frames under build/.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/gl-default-001/review-revision/cli-default-gl.log",
+                "detail": "The Release executable started with the renderer option omitted and logged requested=auto actual=gl with an OpenGL 3.3 core context on the Radeon RX 9070 XT."
+              },
+              {
+                "path": "build/gl-default-001/review-revision/route-default-gl.log",
+                "detail": "The instrumented route used the hardware OpenGL scene for MM_CLIMB_002. Climber stock fell from 10 to 9, the results recorded 10 saved with 1 required, and Continue returned to the map with the completion flag set."
+              },
+              {
+                "path": "build/gl-default-001/review-revision/frames/route-default-gl/menu.png",
+                "detail": "The retained menu frame shows Start New Game highlighted."
+              },
+              {
+                "path": "build/gl-default-001/review-revision/frames/route-default-gl/map.png",
+                "detail": "The initial map frame shows the first node yellow before the level is cleared."
+              },
+              {
+                "path": "build/gl-default-001/review-revision/frames/route-default-gl/level-climber-assigned.png",
+                "detail": "The Just Climb frame shows Climber selected with 09 in stock."
+              },
+              {
+                "path": "build/gl-default-001/review-revision/frames/route-default-gl/win.png",
+                "detail": "The results frame shows 10 saved, 1 needed, and the Continue button."
+              },
+              {
+                "path": "build/gl-default-001/review-revision/frames/route-default-gl/return-to-map.png",
+                "detail": "The first map node is green after Continue."
+              }
+            ]
+          },
+          {
+            "criterion": "When GL context creation fails or the context is lost, the same route continues through software presentation with the session, save lock, selected level and pause state intact, and the explicit --renderer software and --renderer gl choices behave as before, shown by logs under build/.",
+            "passed": false,
+            "evidence": [
+              {
+                "path": "build/gl-default-001/review-revision/route-startup-fallback.log",
+                "detail": "SDL dummy video rejected OpenGL window creation. Auto selected software, completed Just Climb, returned to the map, and reloaded the private save."
+              },
+              {
+                "path": "build/gl-default-001/review-revision/route-unbound-context.log",
+                "detail": "The probe withdrew the current GL context during Just Climb. The same window switched to software, showed the results, returned to the map, and reloaded the private save."
+              },
+              {
+                "path": "build/gl-default-001/review-revision/route-swap-during-win.log",
+                "detail": "An injected SDL swap error left the GL context marked current. Auto logged one fallback, continued MM_CLIMB_002 in software on window 1, saved 10 lemmings, and reloaded the completed private save. The driver reported reset notification unavailable, so a physical GPU reset remains unverified."
+              },
+              {
+                "path": "build/gl-default-001/review-revision/route-swap-while-paused.log",
+                "detail": "The before and after records show the same SDL window ID and Win32 handle, MM_CLIMB_002, an open pause menu, a 300000 ms level clock, and a 7-second completion timer. The route resumed after fallback."
+              },
+              {
+                "path": "build/gl-default-001/review-revision/route-swap-while-focused-and-paused.log",
+                "detail": "The foreground assertion failed both before and after fallback. SDL input focus and Win32 foreground ownership were absent before the swap, leaving preservation of active focus unverified."
+              },
+              {
+                "path": "src/save/SaveStore.cpp",
+                "detail": "Native saves use a temporary file and atomic replacement. The native save store has no session-long lock to retain."
+              },
+              {
+                "path": "src/web/webolution.html",
+                "detail": "The browser Start flow holds the existing webolution-save lock through navigator.locks until browser main returns."
+              },
+              {
+                "path": "build/gl-default-001/review-revision/route-explicit-software.log",
+                "detail": "Explicit software selected software and completed the route with the private save reloaded."
+              },
+              {
+                "path": "build/gl-default-001/review-revision/cli-strict-gl.log",
+                "detail": "Explicit GL started with an actual OpenGL 3.3 core backend."
+              },
+              {
+                "path": "build/gl-default-001/review-revision/cli-strict-unavailable.log",
+                "detail": "Explicit GL reported actual=none and returned a startup error when SDL dummy video rejected OpenGL."
+              },
+              {
+                "path": "build/gl-default-001/review-revision/route-strict-swap-failure.log",
+                "detail": "Explicit GL propagated the injected swap failure and ended the application route without switching to software."
+              }
+            ]
+          },
+          {
+            "criterion": "Tests, tools and scripts that need software output request it explicitly, the Release and Emscripten builds compile, the smoke profile passes, and the report ends with a what-to-check note.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/__test__/frontend_menu.cmake",
+                "detail": "Both application invocations used for frontend image comparisons explicitly select software."
+              },
+              {
+                "path": "src/__test__/runtime_window.cmake",
+                "detail": "The runtime window image fixtures explicitly select software."
+              },
+              {
+                "path": "src/app/main.cpp",
+                "detail": "CPU shot and C3 diagnostics retain their software default, replays exit before window creation, and the source-test application retains its software default."
+              },
+              {
+                "path": "build/gl-default-001/native-checks-final.log",
+                "detail": "The CPU menu shot matched FrontendRenderDump byte for byte."
+              },
+              {
+                "path": "build/gl-default-001/review-revision/replay-run.log",
+                "detail": "All 32 promoted recordings reproduced their recorded outcomes."
+              },
+              {
+                "path": "build/gl-default-001/review-revision/native-smoke-build.log",
+                "detail": "The Release build compiled the revised native GL presenter and linked webolution.exe."
+              },
+              {
+                "path": "build/gl-default-001/emscripten-build.log",
+                "detail": "Emscripten compiled the changed application sources and linked webolution.js. The native-only revision's Emscripten recheck reported the target was current."
+              },
+              {
+                "path": "build/agent-runs/20261128T062544-61928-994f703d/verification.log",
+                "detail": "The current supervisor run passed all 95 smoke tests, including the level sweep and its report, and all 84 recovery tests."
+              },
+              {
+                "path": "docs/scratch/gl-default-001.md",
+                "detail": "The report ends with a Just Climb what-to-check note covering Climber assignment, paused foreground recovery, Resume, and the green map node after Continue. It records that local PowerShell policy prevented direct launcher verification."
+              }
+            ]
+          }
+        ]
+      },
+      "prior_reviews": [
+        {
+          "run": "build/agent-runs/20261128T062544-61928-994f703d",
+          "feedback": {
+            "decision": "revise",
+            "reason": "Default native OpenGL and the build and smoke checks are supported. The fallback evidence covers unavailable GL at startup and a deliberately unbound context in play. The tested Windows driver reported reset notification unavailable, and the presenter has no recovery signal for a failed swap that leaves the context marked current. The paused probe also started without SDL input focus. Resolve those gaps and clarify the save-lock requirement, since the existing lock belongs to the browser and the native route verifies only save persistence.",
+            "checks": [
+              {
+                "criterion": "With no --renderer option the native clone logs a GL request and an actual GL backend and runs the menu, map, Just Climb with a skill assignment, results and the return to the map on the ordinary GL path, shown by logs and frames under build/.",
+                "passed": true,
+                "evidence": [
+                  {
+                    "path": "build/gl-default-001/cli-default-gl.log",
+                    "detail": "The Release executable logged requested=auto and actual=gl with OpenGL 3.3 core on the Radeon RX 9070 XT. The invocation omitted --renderer."
+                  },
+                  {
+                    "path": "build/gl-default-001/route-default-gl.log",
+                    "detail": "The instrumented route used the ordinary hardware OpenGL scene for MM_CLIMB_002. It logged menu and map, Climber stock decreasing from 10 to 9, 10 saved with 1 required, and a return to the map with the completion flag set."
+                  },
+                  {
+                    "path": "build/gl-default-001/final-route-frames/route-default-gl/menu.png",
+                    "detail": "The presented GL menu shows Start New Game selected."
+                  },
+                  {
+                    "path": "build/gl-default-001/final-route-frames/route-default-gl/map.png",
+                    "detail": "The presented map shows the initial yellow nodes before the win."
+                  },
+                  {
+                    "path": "build/gl-default-001/final-route-frames/route-default-gl/level-climber-assigned.png",
+                    "detail": "The Just Climb frame shows the selected Climber and 09 remaining."
+                  },
+                  {
+                    "path": "build/gl-default-001/final-route-frames/route-default-gl/win.png",
+                    "detail": "The results frame shows 10 saved, 1 needed, and Continue."
+                  },
+                  {
+                    "path": "build/gl-default-001/final-route-frames/route-default-gl/return-to-map.png",
+                    "detail": "The first node is green after Continue, confirming the cleared map state."
+                  }
+                ]
+              },
+              {
+                "criterion": "When GL context creation fails or the context is lost, the same route continues through software presentation with the session, save lock, selected level and pause state intact, and the explicit --renderer software and --renderer gl choices behave as before, shown by logs under build/.",
+                "passed": false,
+                "evidence": [
+                  {
+                    "path": "build/gl-default-001/route-startup-fallback.log",
+                    "detail": "SDL's dummy driver rejected OpenGL startup. Auto selected software, completed Just Climb, and reloaded the private save."
+                  },
+                  {
+                    "path": "build/gl-default-001/route-lost-during-win.log",
+                    "detail": "After context withdrawal during play, the same window switched to software, reached results, returned to the map, and reloaded the private save."
+                  },
+                  {
+                    "path": "build/gl-default-001/route-lost-while-paused.log",
+                    "detail": "Context withdrawal preserved window 1, MM_CLIMB_002, the open pause menu, the 300000 ms level clock and the 7-second completion timer. SDL input focus was already absent when the probe withdrew the context."
+                  },
+                  {
+                    "path": "build/gl-default-001/route-witness.h",
+                    "detail": "The probe calls SDL_GL_MakeCurrent(window, nullptr), which exercises the missing-current-context branch. It does not exercise a driver reset while SDL still reports the context current."
+                  },
+                  {
+                    "path": "src/app/NativeGlPresenter.cpp",
+                    "detail": "The presenter disables reset polling when the driver returns the no-notification strategy. After SDL_GL_SwapWindow, showGl checks current-context identity and the optional reset status, leaving a failed swap with an apparently current context undetected."
+                  },
+                  {
+                    "path": "src/save/SaveStore.cpp",
+                    "detail": "Native save reads and writes use a file sink and atomic replacement. There is no session-long native save lock for the route to retain."
+                  },
+                  {
+                    "path": "src/web/webolution.html",
+                    "detail": "The existing webolution-save lock is acquired through navigator.locks and held until browser main returns."
+                  },
+                  {
+                    "path": "build/gl-default-001/native-checks-final.log",
+                    "detail": "Explicit software and strict GL startup succeeded. Strict GL exited with code 1 when GL was unavailable and after the injected context withdrawal."
+                  }
+                ]
+              },
+              {
+                "criterion": "Tests, tools and scripts that need software output request it explicitly, the Release and Emscripten builds compile, the smoke profile passes, and the report ends with a what-to-check note.",
+                "passed": true,
+                "evidence": [
+                  {
+                    "path": "src/__test__/frontend_menu.cmake",
+                    "detail": "Both frontend pixel comparisons explicitly pass --renderer software."
+                  },
+                  {
+                    "path": "src/__test__/runtime_window.cmake",
+                    "detail": "The runtime-window image fixture commands explicitly pass --renderer software."
+                  },
+                  {
+                    "path": "src/app/main.cpp",
+                    "detail": "The parser preserves software defaults for CPU shots and replays. In-process source tests retain their software build, and replay execution returns before window creation."
+                  },
+                  {
+                    "path": "build/gl-default-001/native-checks-final.log",
+                    "detail": "The default headless CPU shot matched FrontendRenderDump byte for byte."
+                  },
+                  {
+                    "path": "build/gl-default-001/replay-run-final.log",
+                    "detail": "All 32 promoted recordings reproduced their recorded outcomes."
+                  },
+                  {
+                    "path": "build/gl-default-001/native-smoke-build-final.log",
+                    "detail": "The registered native Release build linked the clone and smoke test binaries."
+                  },
+                  {
+                    "path": "build/gl-default-001/emscripten-build.log",
+                    "detail": "The Emscripten build compiled the application and linked webolution.js."
+                  },
+                  {
+                    "path": "build/agent-runs/20261128T060053-61928-9dd506dd/verification.log",
+                    "detail": "The supervisor recorded 95 passing smoke tests, including the 102-level sweep, and 84 passing recovery tests."
+                  },
+                  {
+                    "path": "docs/scratch/gl-default-001.md",
+                    "detail": "The report ends with a Just Climb what-to-check note covering Climber assignment, pause and resume, and the cleared map node. It also records that local PowerShell policy prevented verification through the launcher wrapper."
+                  }
+                ]
+              }
+            ]
+          },
+          "failure": "Default native OpenGL and the build and smoke checks are supported. The fallback evidence covers unavailable GL at startup and a deliberately unbound context in play. The tested Windows driver reported reset notification unavailable, and the presenter has no recovery signal for a failed swap that leaves the context marked current. The paused probe also started without SDL input focus. Resolve those gaps and clarify the save-lock requirement, since the existing lock belongs to the browser and the native route verifies only save persistence.",
+          "blocker": "The native GL default, reported swap-failure recovery, builds, and smoke gate are supported. The fallback criterion still requires a lead decision on save locking. The native clone has no session-long save lock to preserve, and the existing lock belongs to the browser Start flow. Foreground focus also needs an interactive Windows check because the isolated runner lacked SDL input focus before the fault."
+        }
+      ]
     },
     {
       "id": "gl-perf-002",

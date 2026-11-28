@@ -1,6 +1,4 @@
 #pragma once
-#include <source_location>
-#include <cstdio>
 
 #include "app/BackdropScene.h"
 #include "app/FrameProfile.h"
@@ -233,10 +231,8 @@ class NativeLevelQueries {
                                      software_.drowningDepth(), software_.pipeDepth());
   }
 
-  const Raster& full(const PreparedLevelScene& frame, std::source_location where = std::source_location::current()) {
+  const Raster& full(const PreparedLevelScene& frame) {
     if (!fullReady_) {
-      std::fprintf(stderr, "TRACEFULL %u
-", where.line());
       if (!full_) full_.emplace(frame.camera.width, frame.camera.height);
       detail::ScopedSerialRaster serial(true);
       BackdropStats stats;

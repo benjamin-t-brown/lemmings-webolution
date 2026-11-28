@@ -1,0 +1,14 @@
+# rate-button-fixture-001
+
+The 1.0.1 merge (`49cec74`, `7a83442`) added `-` and `+` beside each visible hatch. The task records a 118-pixel mismatch in `frontendentry` on the Menu → Confirm → Map → Just Climb (`MM_CLIMB_002`, node 0) route. The reference omitted the glyphs around the hatch at x 292–351, y 111–125. Playtest 7 W3 provides the context for per-spawner release-rate controls. [Playtest 7](../playtest/2026-11-15-playtest-7.md) · [Merge diff](../../build/rate-button-fixture-001/git-show-49cec74.patch) · [Follow-up merge](../../build/rate-button-fixture-001/git-show-7a83442.txt)
+
+The live level loop in `main.cpp` queues `layoutHatchRateButtons` with the displayed hatch targets and the in-window pointer before it queues `layoutHatchHover`. `HatchEntryFixture.h` now passes its full raster-derived hatch list and centered pointer to `drawHatchRateButtons`, which uses that same layout for placement, orange and red colours, and hit testing. It draws the buttons before the existing hatch hover count. In `PreparedLevelFrame.h`, `NativeLevelQueries::full` drops the malformed `TRACEFULL` call and the source-location argument and headers it introduced. [Live level loop](../../src/app/main.cpp#L2773) · [Fixture](../../src/__test__/HatchEntryFixture.h#L80) · [Trace origin](../../build/rate-button-fixture-001/git-show-6518421.patch)
+
+The registered UCRT64 toolchain built `smoke_tests`. The initial build log was saved before the console logger hit an encoding error. A follow-up invocation exited successfully with no work pending. CTest passed all 95 smoke-labelled tests in 39.67 seconds, including the 102-level sweep and `frontendentry`, under dummy SDL drivers with `build/rate-button-fixture-001/test-localappdata` as the private save root. [Build log](../../build/rate-button-fixture-001/smoke-build.log) · [Build confirmation](../../build/rate-button-fixture-001/smoke-build-confirm.log) · [CTest summary](../../build/rate-button-fixture-001/smoke-ctest.log) · [Test output](../../build/rate-button-fixture-001/native/Testing/Temporary/LastTest.log#L1482)
+
+`entry.png` and `entry-reset.png` each matched `expected.png` byte for byte (922,218 bytes apiece). `expected-zero.png` differed, as required by the existing positive control. The frame evidence covers the clone's software entry path. Interactive hover on a real window remains for playtest. [Byte comparison](../../build/rate-button-fixture-001/frontendentry-frames.txt) · [Retained frames](../../build/rate-button-fixture-001/native/frontend-entry-test/run-1795845293076042200/)
+
+**Handoff** — `rate-button-fixture-001` is `needs_review`.\
+**Next action** — The supervisor's smoke profile, which includes the recovery suite, is pending.
+
+**What to check** — Enter Just Climb from the map and move the pointer over each hatch rate button. Expect `-` and `+` to flank the hatch in orange, with the hovered button turning red.

@@ -24,8 +24,10 @@ std::unexpected<std::string> sdlError(const char* action) {
 class NativeGlPresenter final : public GlPresenter {
  public:
   ~NativeGlPresenter() override {
+    if (softwareTexture_) SDL_DestroyTexture(softwareTexture_);
+    if (softwareRenderer_) SDL_DestroyRenderer(softwareRenderer_);
     if (context_) {
-      if (SDL_GL_GetCurrentContext() == context_) {
+      if (current()) {
         releaseLevelGpuProfile();
         compositor_.reset();
         programs_.reset();
@@ -58,6 +60,7 @@ class NativeGlPresenter final : public GlPresenter {
         {SDL_GL_RED_SIZE, 8}, {SDL_GL_GREEN_SIZE, 8}, {SDL_GL_BLUE_SIZE, 8},
         {SDL_GL_DOUBLEBUFFER, 1}, {SDL_GL_DEPTH_SIZE, 0},
         {SDL_GL_MULTISAMPLEBUFFERS, 0}, {SDL_GL_MULTISAMPLESAMPLES, 0},
+        {SDL_GL_CONTEXT_RESET_NOTIFICATION, SDL_GL_CONTEXT_RESET_LOSE_CONTEXT},
     };
     for (const auto& [attribute, value] : attributes)
       if (SDL_GL_SetAttribute(attribute, value) != 0) return sdlError("SDL_GL_SetAttribute");
@@ -68,6 +71,11 @@ class NativeGlPresenter final : public GlPresenter {
     if (!window_) return sdlError("SDL_CreateWindow (OpenGL)");
     logStartup("SDL window");
     context_ = SDL_GL_CreateContext(window_);
+    if (!context_) {
+      // Some drivers can supply GL 3.3 without accepting reset notification.
+      SDL_GL_SetAttribute(SDL_GL_CONTEXT_RESET_NOTIFICATION, SDL_GL_CONTEXT_RESET_NO_NOTIFICATION);
+      context_ = SDL_GL_CreateContext(window_);
+    }
     if (!context_) return sdlError("SDL_GL_CreateContext");
     if (!current()) return std::unexpected("SDL did not make the OpenGL context current");
     SDL_GL_SetSwapInterval(0);
@@ -81,6 +89,16 @@ class NativeGlPresenter final : public GlPresenter {
     if (major < 3 || (major == 3 && minor < 3) || !(profile & GL_CONTEXT_CORE_PROFILE_BIT))
       return std::unexpected(std::format("OpenGL 3.3 core required (got {}.{}, profile 0x{:x})",
                                          major, minor, profile));
+
+    if (major > 4 || (major == 4 && minor >= 5) || SDL_GL_ExtensionSupported("GL_KHR_robustness"))
+      resetStatus_ = WEBO_GL_ENTRY(GetGraphicsResetStatus, PFNGLGETGRAPHICSRESETSTATUSPROC);
+    if (!resetStatus_ && SDL_GL_ExtensionSupported("GL_ARB_robustness"))
+      resetStatus_ = WEBO_GL_ENTRY(GetGraphicsResetStatusARB, PFNGLGETGRAPHICSRESETSTATUSPROC);
+    if (resetStatus_) {
+      GLint strategy = GL_NO_RESET_NOTIFICATION;
+      gl_.GetIntegerv(GL_RESET_NOTIFICATION_STRATEGY, &strategy);
+      if (strategy != GL_LOSE_CONTEXT_ON_RESET) resetStatus_ = nullptr;
+    }
 
     int drawableWidth = 0, drawableHeight = 0;
     SDL_GL_GetDrawableSize(window_, &drawableWidth, &drawableHeight);
@@ -114,20 +132,42 @@ class NativeGlPresenter final : public GlPresenter {
     logStartup("compositor ready");
     description_ = std::format(
         "OpenGL {}.{} core [{}; {}]; window framebuffer complete (RGB {}/{}/{}, double-buffered); "
-        "swap interval={}",
+        "swap interval={}; reset notification {}",
         major, minor, glString(GL_VERSION), glString(GL_RENDERER),
-        red, green, blue, SDL_GL_GetSwapInterval());
+        red, green, blue, SDL_GL_GetSwapInterval(), resetStatus_ ? "enabled" : "unavailable");
     return {};
   }
 
   SDL_Window* window() const override { return window_; }
   const std::string& description() const override { return description_; }
-  bool gpuComposition() const override { return true; }
+  bool gpuActive() const override { return context_ != nullptr; }
+  bool contextLost() const override { return gpuActive() && !current(); }
+  bool gpuComposition() const override { return gpuActive(); }
   void setExactPageComposition(bool exact) override { exactPages_ = exact; }
   GlProgramCache* programCache() override { return &*programs_; }
 
+  std::expected<bool, std::string> fallbackToSoftware(std::string_view reason) override {
+    if (!gpuActive() || (reason != kNativeGlContextLost && !contextLost() && !checkReset())) return false;
+
+    // SDL can present in software on the same window once the lost context
+    // is gone. The window ID and input ownership stay with the session.
+    SDL_GL_DeleteContext(context_);
+    context_ = nullptr;
+    compositor_.reset();
+    SDL_SetHintWithPriority(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0", SDL_HINT_OVERRIDE);
+    softwareRenderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_SOFTWARE);
+    if (!softwareRenderer_) return sdlError("SDL_CreateRenderer (OpenGL fallback)");
+    softwareTexture_ = SDL_CreateTexture(softwareRenderer_, SDL_PIXELFORMAT_RGBX32,
+                                         SDL_TEXTUREACCESS_STREAMING, kGameWidth, kGameHeight);
+    if (!softwareTexture_) return sdlError("SDL_CreateTexture (OpenGL fallback)");
+    if (SDL_SetTextureScaleMode(softwareTexture_, SDL_ScaleModeNearest) != 0)
+      return sdlError("SDL_SetTextureScaleMode (OpenGL fallback)");
+    std::fprintf(stderr, "renderer fallback: gl -> software; %s\n", contextLossReason());
+    return true;
+  }
+
   void beginLevelGpuProfile(int frame) override {
-    if (!profile::active || timerActive_) return;
+    if (!profile::active || timerActive_ || !current()) return;
     profile::Scope scope(profile::GlQuery);
     if (!timerInitialized_) {
       timerInitialized_ = true;
@@ -162,7 +202,7 @@ class NativeGlPresenter final : public GlPresenter {
   }
 
   void endLevelGpuProfile() override {
-    if (!timerActive_) return;
+    if (!timerActive_ || !current()) return;
     profile::Scope scope(profile::GlQuery);
     endQuery_(GL_TIME_ELAPSED);
     timerActive_ = false;
@@ -170,19 +210,19 @@ class NativeGlPresenter final : public GlPresenter {
 
   std::expected<void, std::string> composeGl(const GlSceneImage& scene, const PreparedPage& page,
                                                 const PreparedLevelLayers& layers) override {
-    if (!current()) return std::unexpected("OpenGL composition requires its current SDL context");
+    if (!current()) return std::unexpected(contextLossReason());
     profile::Scope scope(profile::GlCompose);
     return compositor_->compose(scene, page, layers, scene.depthScale != 0 || (!scene.colour && !exactPages_));
   }
 
   std::expected<void, std::string> readGl(Image& image) override {
-    if (!current()) return std::unexpected("OpenGL readback requires its current SDL context");
+    if (!current()) return std::unexpected(contextLossReason());
     profile::Scope scope(profile::GlReadback);
     return compositor_->read(image);
   }
 
   std::expected<void, std::string> showGl() override {
-    if (!current()) return std::unexpected("OpenGL presentation requires its current SDL context");
+    if (!current()) return std::unexpected(contextLossReason());
     int width = 0, height = 0;
     SDL_GL_GetDrawableSize(window_, &width, &height);
     if (width > 0 && height > 0) {
@@ -190,8 +230,9 @@ class NativeGlPresenter final : public GlPresenter {
         if (auto copied = compositor_->copyToWindow(width, height); !copied) return copied;
       }
       endLevelGpuProfile();
-      { profile::Scope scope(profile::GlSwap); SDL_GL_SwapWindow(window_); }
+      if (auto swapped = swapWindow(); !swapped) return swapped;
     }
+    if (contextLost() || checkReset()) return std::unexpected(contextLossReason());
     return {};
   }
 
@@ -202,10 +243,20 @@ class NativeGlPresenter final : public GlPresenter {
   }
 
   std::expected<void, std::string> present(const Image& image, Image* readback) override {
-    if (!current()) return std::unexpected("OpenGL presentation requires its current SDL context");
     if (image.width != kGameWidth || image.height != kGameHeight ||
         image.rgba.size() != std::size_t(kGameWidth) * kGameHeight * 4)
-      return std::unexpected("OpenGL presentation requires a tightly packed 640x480 RGBA image");
+      return std::unexpected("presentation requires a tightly packed 640x480 RGBA image");
+
+    if (softwareTexture_) {
+      if (SDL_UpdateTexture(softwareTexture_, nullptr, image.rgba.data(), kGameWidth * 4) != 0 ||
+          SDL_RenderClear(softwareRenderer_) != 0 ||
+          SDL_RenderCopy(softwareRenderer_, softwareTexture_, nullptr, nullptr) != 0)
+        return sdlError("SDL rendering (OpenGL fallback)");
+      SDL_RenderPresent(softwareRenderer_);
+      if (readback) *readback = image;
+      return {};
+    }
+    if (!current()) return std::unexpected(contextLossReason());
 
     if (!program_) {
       const auto linked = linkGlProgram(gl_,
@@ -248,8 +299,9 @@ class NativeGlPresenter final : public GlPresenter {
     SDL_GL_GetDrawableSize(window_, &width, &height);
     if (width > 0 && height > 0) {
       { profile::Scope scope(profile::GlWindowCopy); draw(width, height); }
-      { profile::Scope scope(profile::GlSwap); SDL_GL_SwapWindow(window_); }
+      if (auto swapped = swapWindow(); !swapped) return swapped;
     }
+    if (contextLost() || checkReset()) return std::unexpected(contextLossReason());
     return glStatus("OpenGL presentation");
   }
 
@@ -277,7 +329,33 @@ class NativeGlPresenter final : public GlPresenter {
   }
 
   bool current() const {
-    return SDL_GL_GetCurrentContext() == context_ && SDL_GL_GetCurrentWindow() == window_;
+    return context_ && contextFailure_.empty() &&
+        SDL_GL_GetCurrentContext() == context_ && SDL_GL_GetCurrentWindow() == window_;
+  }
+
+  const char* contextLossReason() const {
+    return contextFailure_.empty() ? kNativeGlContextLost : contextFailure_.c_str();
+  }
+
+  bool checkReset() {
+    if (!resetStatus_ || !current()) return false;
+    const auto status = resetStatus_();
+    if (status == GL_NO_ERROR) return false;
+    contextFailure_ = std::format("{} (graphics reset 0x{:x})", kNativeGlContextLost, status);
+    return true;
+  }
+
+  std::expected<void, std::string> swapWindow() {
+    profile::Scope scope(profile::GlSwap);
+    // SDL2's void swap API reports backend failure through SDL_GetError.
+    // Clear any earlier SDL error so a successful swap cannot trigger fallback.
+    SDL_ClearError();
+    SDL_GL_SwapWindow(window_);
+    if (const char* error = SDL_GetError(); *error) {
+      contextFailure_ = std::format("{} (SDL_GL_SwapWindow: {})", kNativeGlContextLost, error);
+      return std::unexpected(contextLossReason());
+    }
+    return {};
   }
 
   const char* glString(GLenum key) const {
@@ -287,6 +365,7 @@ class NativeGlPresenter final : public GlPresenter {
 
   std::expected<void, std::string> glStatus(const char* operation) const {
     const GLenum error = gl_.GetError();
+    if (error == GL_CONTEXT_LOST) return std::unexpected(kNativeGlContextLost);
     if (error != GL_NO_ERROR)
       return std::unexpected(std::format("{} failed (GL error 0x{:x})", operation, error));
     return {};
@@ -351,6 +430,10 @@ class NativeGlPresenter final : public GlPresenter {
 
   SDL_Window* window_ = nullptr;
   SDL_GLContext context_ = nullptr;
+  SDL_Renderer* softwareRenderer_ = nullptr;
+  SDL_Texture* softwareTexture_ = nullptr;
+  PFNGLGETGRAPHICSRESETSTATUSPROC resetStatus_ = nullptr;
+  std::string contextFailure_;
   GlFunctions gl_;
   std::optional<GlProgramCache> programs_;
   std::optional<GlCompositor> compositor_;

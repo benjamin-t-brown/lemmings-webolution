@@ -16,6 +16,10 @@
 
 namespace webo::app {
 
+#ifndef __EMSCRIPTEN__
+inline constexpr char kNativeGlContextLost[] = "OpenGL context lost";
+#endif
+
 // Share the context-owned renderer. Emscripten supplies the ES entry points
 // directly, while desktop entry points come from the current SDL context.
 #ifdef __EMSCRIPTEN__

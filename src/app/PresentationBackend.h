@@ -46,7 +46,7 @@ class GlPresenter {
   virtual bool gpuActive() const { return true; }
   virtual bool contextLost() const { return false; }
   // An empty reason polls for context loss. A renderer error may also request
-  // a fallback. The browser keeps its SDL input window when it switches.
+  // a fallback. The presenter keeps its SDL input window when it switches.
   virtual std::expected<bool, std::string> fallbackToSoftware(std::string_view) { return false; }
   virtual std::expected<void, std::string> present(const Image& image, Image* readback) = 0;
   virtual bool gpuComposition() const { return false; }

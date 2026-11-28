@@ -253,6 +253,9 @@ class GlCompositor {
 
   std::expected<void, std::string> status(const char* operation) const {
     const auto error = gl_.GetError();
+#ifndef __EMSCRIPTEN__
+    if (error == GL_CONTEXT_LOST) return std::unexpected(kNativeGlContextLost);
+#endif
     if (error != GL_NO_ERROR) return std::unexpected(std::format("{}: GL error 0x{:x}", operation, error));
     return {};
   }

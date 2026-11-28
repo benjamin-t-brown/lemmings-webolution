@@ -152,13 +152,16 @@ class SdlWindow {
       if (!window_) return error("SDL_CreateWindow");
       configureWindow();
     }
-    // Scale the final texture on the GPU when available. Headless
-    // drivers use the software fallback. The renderer choice is scale-independent.
-#ifdef __EMSCRIPTEN__
-    // A failed WebGL2 attempt must work even if every WebGL context is disabled.
-    if (glFailure.empty())
-#endif
+    // Explicit software can use SDL's accelerated scaler. After a failed
+    // GL attempt, SDL must also create the window surface without a GPU.
+    if (glFailure.empty()) {
       renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_ACCELERATED);
+    }
+#ifndef __EMSCRIPTEN__
+    else {
+      SDL_SetHintWithPriority(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0", SDL_HINT_OVERRIDE);
+    }
+#endif
     if (!renderer_) renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_SOFTWARE);
     if (!renderer_) return error("SDL_CreateRenderer");
     logBackend("software", glFailure);
@@ -166,11 +169,14 @@ class SdlWindow {
   }
   SDL_Window* window() const { return window_; }
   SDL_Renderer* renderer() const { return renderer_; }
-  // The browser presenter retains ownership across a switch to software.
+  // The presenter retains window ownership across a switch to software.
   bool usesGl() const { return bool(gl_); }
   bool gpuActive() const { return gl_ && gl_->gpuActive(); }
   bool glContextLost() const { return gl_ && gl_->contextLost(); }
   std::expected<bool, std::string> fallbackToSoftware(std::string_view reason = {}) {
+#ifndef __EMSCRIPTEN__
+    if (requested_ != RendererChoice::Auto) return false;
+#endif
     if (gl_) return gl_->fallbackToSoftware(reason);
     return false;
   }

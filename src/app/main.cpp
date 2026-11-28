@@ -188,6 +188,7 @@ struct Args {
 
 Args parseArgs(int argc, char** argv) {
   Args a;
+  bool rendererSpecified = false;
   // Startup options keep the frontend route. Diagnostics select their own route
   // unless --frontend is explicit.
   bool defaultFrontend = true;
@@ -236,6 +237,7 @@ Args parseArgs(int argc, char** argv) {
       else a.invalidWindowScale = true;
     }
     else if (arg == "--renderer") {
+      rendererSpecified = true;
       const auto value = next();
       if (value == "software") a.renderer = app::RendererChoice::Software;
       else if (value == "gl") a.renderer = app::RendererChoice::Gl;
@@ -295,6 +297,16 @@ Args parseArgs(int argc, char** argv) {
     else if (arg == "--c3-write-mask") a.c3WriteMask = next();
     else if (arg == "--c3-write-events") a.c3WriteEvents = next();
   }
+  // The source-test application and the browser keep their software default.
+#ifdef WEBOLUTION_NATIVE_GL
+  constexpr auto windowDefault = app::RendererChoice::Auto;
+#else
+  constexpr auto windowDefault = app::RendererChoice::Software;
+#endif
+  if (!rendererSpecified && a.shot.empty() && a.replayFile.empty() &&
+      a.c3WriteMask.empty() && a.c3WriteEvents.empty() &&
+      a.geom == "route" && !a.noDepth && !a.flat)
+    a.renderer = windowDefault;
   a.frontend = a.frontend || defaultFrontend;
   return a;
 }
@@ -308,9 +320,12 @@ void printHelp() {
             "--direct-level opens the previous MM_CLIMB_002 injected-walker diagnostic.\n"
             "--level ID --sim starts direct play. Escape opens the level menu.\n"
             "--window-scale 1|2|3 overrides the saved Window size for this run.\n"
-            "--renderer software|gl|auto selects window presentation (default software).\n"
+            "--renderer software|gl|auto selects window presentation.\n"
+#ifdef WEBOLUTION_NATIVE_GL
+            "Native play defaults to auto. Headless and software raster diagnostics default to software.\n"
+#endif
             "--gl-exact opts into the native OpenGL software-matching renderer.\n"
-            "gl requires native OpenGL 3.3 core. auto tries GL and falls back to software.\n"
+            "gl requires native OpenGL 3.3 core. auto tries GL and uses software if GL cannot start or is lost.\n"
             "--compare-opaque DIR saves native GL and software scene, actor and effect comparisons at level frame 0,\n"
             "the first terrain edit, F10, and any repeatable --compare-frame N checkpoints.\n"
             "The window presents the complete software frame.\n"
@@ -1107,7 +1122,6 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     if (!ensureLevelPresentation()) return 1;
     profileStartup("GL window ready");
   }
-  const bool useGl = presentation.usesGl();
   auto* glCompositor = describeComparison ? nullptr : presentation.glCompositor();
   if (glCompositor && c3Diagnostic) {
     std::fprintf(stderr, "C3 write-event diagnostics require --renderer software\n");
@@ -1364,15 +1378,9 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
   if (!glCompositor) windowRaster.emplace(app::kGameWidth, app::kGameHeight);
   bool running = true, leftDown = false, focused = true;
   bool presentationFailed = false;
-#ifdef __EMSCRIPTEN__
   std::string presentationError;
-#endif
   [[maybe_unused]] const auto failPresentation = [&](const std::string& error) {
-#ifdef __EMSCRIPTEN__
     if (!presentationFailed) presentationError = error;
-#else
-    if (!presentationFailed) std::fprintf(stderr, "level presenter: %s\n", error.c_str());
-#endif
     presentationFailed = true;
   };
   Uint8 dragButton = 0;
@@ -1586,22 +1594,28 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
   };
   // After a discarded loop frame, a click refreshes invalid scene depth.
   bool windowSceneCurrent = true;
-#ifdef __EMSCRIPTEN__
+  bool rendererChanged = false;
+#ifdef WEBOLUTION_GL_SCENE
   const auto recoverLevelRenderer = [&](std::string_view reason = {}) {
-    if (!glScene || (reason.empty() && !presentation.glContextLost())) return false;
-    glScene.reset();
-    glCompositor = nullptr;
-    windowRaster.emplace(displayedCamera.width, displayedCamera.height);
+    if (!glCompositor || (reason.empty() && !presentation.glContextLost())) return false;
     const auto fallback = presentation.fallbackToSoftware(reason);
     if (!fallback) {
-      failPresentation(fallback.error());
+      presentationError = fallback.error();
+      presentationFailed = true;
       return false;
     }
     if (!*fallback) return false;
+    glScene.reset();
+    hardwareScene.reset();
+    glCompositor = nullptr;
     prepareGpuScene = false;
-    // Input during the next browser turn still refers to the displayed pose.
+    recordComparisonRanges = false;
+    finalWindowFrame.reset();
+    windowRaster.emplace(displayedCamera.width, displayedCamera.height);
+    // Input still refers to the last displayed pose.
     if (displayedFrame && windowSceneCurrent) renderLevelScene(displayedFrame->scene, *windowRaster);
     if (displayedQueries) displayedQueries->useSoftwareRaster(*windowRaster);
+    rendererChanged = true;
     presentationFailed = false;
     return true;
   };
@@ -1687,9 +1701,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
         app::profile::Scope profileScene(app::profile::GlScene);
         if (auto drawn = drawGlScene(displayedFrame->scene, rendered,
             world ? world->levelClockMs() : 0, !nativeQueries); !drawn) {
-#ifdef __EMSCRIPTEN__
           if (!recoverLevelRenderer(drawn.error()))
-#endif
             failPresentation(drawn.error());
         }
 #ifdef __EMSCRIPTEN__
@@ -2029,7 +2041,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
         rendererInfo.name, rendererInfo.flags, bool(rendererInfo.flags & SDL_RENDERER_SOFTWARE),
         bool(rendererInfo.flags & SDL_RENDERER_PRESENTVSYNC));
   const auto processLevelEvents = [&] {
-#ifdef __EMSCRIPTEN__
+#ifdef WEBOLUTION_GL_SCENE
     recoverLevelRenderer();
     if (presentationFailed) return;
 #endif
@@ -2518,7 +2530,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     } sealGpuProfile{glCompositor};
     processLevelEvents();
     if (!running) break; // Do not compose or observe another frame after close.
-#ifdef __EMSCRIPTEN__
+#ifdef WEBOLUTION_GL_SCENE
     if (presentationFailed) {
       if (recoverLevelRenderer(presentationError)) continue;
       break;
@@ -2639,7 +2651,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     // Scenery clock: frame ms from the existing frame clock (0x0045CFF9 -> 0x004423D2);
     // advances only in the in-level (--sim) state and never while paused.
     if (runtimeSim.paused()) sceneryRandom().pausedMs += elapsed * 1000.0;
-    if (updated || simTicked || (args.sim && world)) {
+    if (rendererChanged || updated || simTicked || (args.sim && world)) {
       if (backdrop) {
         backdrop->advanceScenery(elapsed * 1000.0, args.sim && static_cast<bool>(world), runtimeSim.paused());
         if (gravityPresentation) backdrop->animateGravity(*gravityPresentation);
@@ -3025,7 +3037,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
         levelObserver(*pendingView);
       }
       if (presentationFailed) {
-#ifdef __EMSCRIPTEN__
+#ifdef WEBOLUTION_GL_SCENE
         if (recoverLevelRenderer(presentationError)) continue;
 #endif
         break;
@@ -3054,7 +3066,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
           if (!displayedQueries->imageStorage().empty()) shot = displayedQueries->imageStorage();
           else if (auto sampled = glCompositor->readGl(shot); !sampled) {
             failPresentation(sampled.error());
-#ifdef __EMSCRIPTEN__
+#ifdef WEBOLUTION_GL_SCENE
             if (recoverLevelRenderer(presentationError)) continue;
 #endif
             break;
@@ -3075,19 +3087,18 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
         }
         if (auto shown = glCompositor->showGl(); !shown) {
           failPresentation(shown.error());
-#ifdef __EMSCRIPTEN__
+#ifdef WEBOLUTION_GL_SCENE
           if (recoverLevelRenderer(presentationError)) continue;
 #endif
           break;
         }
-      } else if (windowSceneCurrent && useGl) {
+      } else if (windowSceneCurrent && presentation.usesGl()) {
         Image scene;
         if (!pendingView) scene = app::sceneImage(windowRaster->framebuffer());
         const auto& composed = pendingView ? displayedQueries->composedImage() : scene;
         Image* shot = finalShot ? &finalWindowFrame.emplace() : nullptr;
         if (auto shown = presentation.presentGl(composed, shell::Screen::Level, rendered, shot); !shown) {
-          std::fprintf(stderr, "level presenter: %s\n", shown.error().c_str());
-          presentationFailed = true;
+          failPresentation(shown.error());
           break;
         }
       } else if (windowSceneCurrent) {
@@ -3111,6 +3122,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
         { app::profile::Scope scope(app::profile::Present); SDL_RenderPresent(presenter); }
       }
       if (windowSceneCurrent) {
+        rendererChanged = false;
         if (rendered == 0) profileStartup("level first present");
         layoutAwaitingFrame = false;
         touchMenuPresented = touchMenuDrawn;
@@ -3147,9 +3159,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     else if (logLevelDetails) std::fprintf(stderr, "record: saved %s\n", written->string().c_str());
   }
   if (presentationFailed) {
-#ifdef __EMSCRIPTEN__
-    std::fprintf(stderr, "level presenter: %s\n", presentationError.c_str());
-#endif
+    if (!presentationError.empty()) std::fprintf(stderr, "level presenter: %s\n", presentationError.c_str());
     return 1;
   }
   if (!args.windowShot.empty() && disposition == LegDisposition::Exit) {

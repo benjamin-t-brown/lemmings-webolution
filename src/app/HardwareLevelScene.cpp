@@ -249,6 +249,7 @@ class HardwareScene final : public HardwareLevelScene {
     if (checked_ >= kCheckedFrames) return {};
     ++checked_;
     const GLenum error = gl_.GetError();
+    if (error == GL_CONTEXT_LOST) return std::unexpected(kNativeGlContextLost);
     if (error != GL_NO_ERROR) return std::unexpected(std::format("{} (GL 0x{:x})", message, error));
     return {};
   }

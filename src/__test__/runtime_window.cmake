@@ -2,7 +2,7 @@
 file(MAKE_DIRECTORY "${OUTPUT_DIR}")
 function(run_app)
   execute_process(COMMAND "${CMAKE_COMMAND}" -E env SDL_VIDEODRIVER=dummy
-    "${APP}" --game-dir "${GAME_DIR}" ${ARGN}
+    "${APP}" --game-dir "${GAME_DIR}" --renderer software ${ARGN}
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
   if(NOT result EQUAL 0)
     message(FATAL_ERROR "webolution failed (${result}): ${output}\n${error}")

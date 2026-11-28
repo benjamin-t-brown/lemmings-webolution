@@ -12,7 +12,9 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 - rat-hit-sound-002: **blocked** — A lemming punched off by a rat plays the original's sound, not Ohno
 - gl-presenter-web-001: **blocked** — OpenGL phase 2b: WebGL2 presenter, Start-page renderer choice and software fallback
 - gl-perf-001: **blocked** — OpenGL performance: native GL frame cost far below software, no per-frame GPU stalls
-- gl-perf-003: **ready** — OpenGL performance: resident GPU level geometry, camera by uniforms, uploads only on change
+- gl-perf-003: **ready** — OpenGL performance: resident scene pass 1, Primary stage and tube on the GPU
+- gl-perf-004: **ready** — OpenGL performance: resident scene pass 2, remaining stages and animated scenery on the GPU
+- gl-perf-005: **ready** — OpenGL performance: resident scene pass 3, layout sizing, queries, HUD and final limits
 - gl-web-001: **ready** — OpenGL web: the finished GL renderer on WebGL2, with the parked presenter of gl-presenter-web-001
 
 ## Recently completed queue entries
@@ -40,11 +42,11 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 
 ## Latest loop
 
-- Result: `build/agent-runs/loop-65d99d004de04b30b8dc2040acc28937/result.json`
-- Status: **blocked**
-- Duration: 0h 20m 12s
-- Completed in this invocation: gl-perf-002
-- Reason: No authorized, unparked, unblocked work remains that I can propose without duplicating or replacing a queued task. Every playtest ledger item through playtest 30 and the mobile request is either queued or done. docs/playtest/2026-11-23-playtest-30.md maps each item to a done task. Native GL is now the default and has passed its performance gates (gl-default-001 and gl-perf-002, both accepted 2026-11-28). The one remaining dependency is the browser half, gl-web-001. It is the user-approved next s
+- Result: `build/agent-runs/loop-3a2d83363c6f4e0c8fe38fb57780150c/result.json`
+- Status: **cancelled**
+- Duration: 0h 07m 40s
+- Completed in this invocation: none
+- Reason: Worker cancelled
 
 ## Documentation handoff
 

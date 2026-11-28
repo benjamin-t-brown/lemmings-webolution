@@ -39801,7 +39801,7 @@
     {
       "id": "gl-perf-002",
       "title": "OpenGL performance: ordinary GL play on normal GPU drawing, exact path as comparison mode",
-      "status": "ready",
+      "status": "done",
       "depends_on": [
         "gl-default-001"
       ],
@@ -39818,12 +39818,12 @@
         "Pick, hover and highlight targets match software for the displayed frame, the exact comparison mode still meets the phase 1 to 7 parity rules on its retained checks, the software renderer still works unchanged as the fallback, the Emscripten software build compiles, the smoke profile passes, and the report ends with a what-to-check note."
       ],
       "lead_note": "gl-perf-001 stays blocked and was never accepted; its retained changes in 636a045 are part of the code this task is reviewed on. 2026-11-25 lead: attempt 1 (Codex) was cancelled by the user when Codex usage ran out, before any report or review. It left uncommitted partial work in the tree: new src/app/HardwareLevelScene.cpp, HardwareLevelScene.h and HardwareSceneShaders.h (about 1,000 lines) plus edits to main.cpp, NativeGlPresenter.cpp, NativeCompositor.h, CompositorShaders.h, PreparedLevelFrame.h, PresentationBackend.h, SdlWindow.hpp and CMakeLists.txt, and probes and a baseline under build/gl-perf-002/. The release target builds with it. Inspect it, keep what serves the task and finish or replace the rest; nothing in it is reviewed. The worker now runs on the Claude backend. 2026-11-25 lead: attempt count reset. Attempt 1 (Codex) was cancelled when usage ran out; attempt 2 (Claude) had no shell, so it only edited glGetError handling in HardwareLevelScene.cpp and NativeCompositor.h without compiling them, and its review asked for the full build, matrix, images, replays and Emscripten check; attempt 3 was cancelled at start. Claude workers now have a Bash shell for building, running the clone and running scripts (git writes, network installs and the original game are denied). Also delete the probe .exe and .obj files under build/gl-perf-002/ once they are no longer needed. 2026-11-27 lead: the attempt of run 20261125T194510 was cancelled by keyboard interrupt; returned to ready behind gl-default-001 after the user made GL the default on this branch. The tree now includes commit 6518421 (saving work), unreviewed. 2026-11-28 lead: the Codex worker of this attempt hit its usage limit after 25 minutes, before a report or review, so the attempt is not counted. It left unreviewed edits in src/app (Raster, SceneRaster, TubeScene, BackdropScene, ActorSprite, FrameProfile, HardwareLevelScene, NativeCompositor, PreparedLevelFrame, main.cpp) and a 144 Hz matrix in build/gl-perf-002/native-144hz-final/runs.tsv: GL mean about 0.63 ms median against software 4.6 ms, GL p95 at most 1.79 ms, but E19_KF_2 rotate has a max near 66 ms in every GL scale and pointer case, and p95 is above 1.5 ms somewhere. Continue from that work; it is committed as unreviewed. 2026-11-28 lead: a Claude attempt was stopped because the clone windows it opened took focus on the user desktop; it is not counted. Claude workers now run on a hidden desktop where windows draw and time normally but never get input focus. Its unreviewed edits to HardwareLevelScene.cpp and SdlWindow.hpp are committed. 2026-11-28 lead decision: GL first present may be up to 150 ms slower than software, since that is the one-time driver load and context creation and not the frame-rate problem the user reported; the fluid pass whole-buffer depth blit is allowed when named. Attempt 3 was stopped by the lead to make this change and is not counted. From the attempt 2 review: bring the 4 rotate workloads to p95 at most 1.5 ms, add heatmaps and the hovered-actor and hatch diffs, compare pick and hover on the hovered-actor frames, and re-run the whole matrix, software included, on the final binary.",
-      "loop_attempts": 2,
-      "run_id": "20261128T074626-64464-28371ae3",
-      "started": "2026-11-28T07:46:27.039823+00:00",
+      "loop_attempts": 3,
+      "run_id": "20261128T074803-58536-fbe24e49",
+      "started": "2026-11-28T07:48:04.102528+00:00",
       "blocker": null,
-      "finished": "2026-11-28T07:47:02.689593+00:00",
-      "last_run": "build/agent-runs/20261128T074626-64464-28371ae3",
+      "finished": "2026-11-28T08:06:19.065675+00:00",
+      "last_run": "build/agent-runs/20261128T074803-58536-fbe24e49",
       "review_feedback": {
         "decision": "revise",
         "reason": "gl-perf-002 is not accepted. Attempt 4 did real work: it fixed a tree that did not compile, fixed the Emscripten web build, removed the E19_KF_2 hitch with a one-time warm-up, and ran the 108-workload matrix, the image comparisons and the replays. But the report itself says two matrix limits fail, and those limits are part of acceptance criterion 2. (1) GL first present is slower than software in all 108 workloads, about 340 to 395 ms against about 250 to 300 ms. The summary.tsv rows have `fails=first`. (2) GL p95 is above 1.5 ms in 4 rotate workloads. Criterion 2 requires every workload to meet every limit, so it fails.\\n\\nCriterion 3 asks for images, heatmaps and difference counts. The framediff table covers 10 scenes, and its counts pass the 99.5 percent threshold (99.99 percent or better). But no heatmaps were produced for the ordinary-GL frames, and the hovered-actor and hatch frames were not diffed. Criterion 3 is therefore incomplete.\\n\\nCriterion 1 is supported. The hardware path is selected in main.cpp:1153 only when `--gl-exact` is absent and there is no GL comparison. HardwareLevelScene.cpp has no glReadPixels, texture barrier, CopyImageSubData, glFinish, or blocking-query calls. Profile CSVs show a readback of 0. Its only GPU-side copy is a full-frame depth BlitFramebuffer, used for the fluid effect. That is not a readback, but it is borderline against 'destination region copies' and should be named explicitly in the next report.\\n\\nCriterion 4 is not fully covered. The smoke profile passed (95 of 95), the recovery suite passed (84 of 84), the Emscripten web build links, and 32 of 32 headless replays pass. The report ends with a what-to-check note. But pick and hover were not compared pixel by pixel on the hovered-actor frames, and the matrix rows were measured with a probe binary that differs from the final binary. The final binary was never re-measured. The report also says the software baselines for five levels were reused from an earlier run, not remeasured on this build.\\n\\nNext step: find where the roughly 160 ms of SDL_CreateWindow and driver load and the roughly 50 ms before 'GL window ready' go, and bring GL first present to at most the software value. Cut the per-frame rotate preparation (tube geometry) so p95 is at most 1.5 ms. Add heatmaps and a hovered-actor diff. Re-run the matrix on the final binary, with software run on the same build.",
@@ -39954,7 +39954,110 @@
           },
           "failure": "gl-perf-002 is not accepted. Its own report says it is incomplete, and the files under build/ agree. Attempt 2 had no permission to run Bash apart from verify.py. It could not build the Release webolution target, run any native GL launch, run matrix.py, run the replays or compare images. It made only two small edits, which skip glGetError after 16 frames, in HardwareLevelScene.cpp and NativeCompositor.h. Those edits were never compiled, because the smoke gate builds only smoke_tests and not the native GL target. The 108-workload matrix has no summary table or per-workload CSVs (build/gl-perf-002 has no summary.tsv). Criterion 2 therefore has no evidence for its p95, max, mean, GPU, swap and first-present limits. Criterion 3 has no final-tree images, heatmaps or difference counts, and the probes from attempt 1 were never run on the final tree. Criterion 1 and the second half of criterion 4 are only read from source. No replays were run and the Emscripten build was not checked. The probe .exe and .obj files under build/gl-perf-002/ were also not deleted, which the task required. The smoke and recovery profiles pass (95 and 84 tests), but that only shows the software gate still works. Next step: a worker session that can build and run the native GL target should build Release, run matrix.py, find what still makes the swap wait and delays first present, run the image comparisons and replays, check the Emscripten software build, delete the probe executables and objects, and finish the report."
         }
-      ]
+      ],
+      "review": {
+        "decision": "accept",
+        "reason": "The attempt-5 re-run closes every gap in the previous revise. The 108-workload matrix ran on one Release binary with 3 GL and 3 software runs per workload. The worst GL p95 is 1.452 ms, which is inside the 1.5 ms limit but leaves little margin. GL first present is 30 to 112 ms slower than software, inside the 150 ms allowance the lead set. Heatmaps now cover the hovered-actor and hatch frames. Pick and hover logs are identical between software and GL. The supervisor's smoke run passed 95 of 95 and the recovery suite 84 of 84. Caveats: the two hardest limits (p95 and first present) were checked from summaries, not rechecked per run. I could not check the binary's build time against the source. The report says no source changed after the binary was built, and git status shows none. `resummary.tsv` still prints `fails=first` because it uses the old strict rule; the report and `rematrix-limits.txt` explain this. The bomb frames have counts but no heatmaps. Replays are headless and do not exercise GL drawing.",
+        "checks": [
+          {
+            "criterion": "Ordinary GL level play draws the scene with hardware rasterization, the hardware depth test and fixed-function or simple shader blending, with no per-fragment software-rasterizer emulation, texture barriers, destination region copies, GPU readbacks or blocking queries (a whole-buffer GPU-side depth blit for the fluid pass is allowed when the report names it), while the exact path of phases 3 to 7 runs only under the comparison options and an explicit opt-in option, shown by the changed call paths and profile CSVs under build/.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/app/HardwareLevelScene.cpp",
+                "detail": "A grep for glReadPixels, texture barrier, CopyImageSubData, glFinish, query-result reads, fence waits and glGetTexImage finds no matches. The only GPU-side copy is the whole-buffer depth blit in snapshotDepth, used for the fluid pass."
+              },
+              {
+                "path": "docs/scratch/gl-perf-002.md",
+                "detail": "Traces the production call path. main.cpp creates the hardware scene only when the native GL presenter is active, --gl-exact is absent and no GL comparison option is set. Otherwise createOpaqueGpu builds the exact path. The report names the whole-buffer depth glBlitFramebuffer for the fluid pass."
+              },
+              {
+                "path": "build/gl-perf-002/rematrix/runs.tsv",
+                "detail": "Per-run profile rows show gl_readback_ms = 0 and gl_query_ms of about 0.001 ms for GL runs (asynchronous timer queries). Mean swap time is 0.04 to 0.10 ms in the rows read, and the summary maximum is 0.058 ms."
+              },
+              {
+                "path": "build/gl-perf-002/frames-final/checks.tsv",
+                "detail": "Lists the exact-opt-in, exact-menu-map, exact-MM_CLIMB_002, exact-E19_KF_2, exact-dig, exact-drowning and compare-* runs, all exit 0. This shows the exact path stays reachable only through the comparison and opt-in options."
+              }
+            ]
+          },
+          {
+            "criterion": "On the gl-perf-001 matrix of 108 workloads, every workload has GL p95 active frame cost at most 1.5 ms, GL max active frame cost at most 6.9 ms, GL mean at most half the software mean, GPU p95 at most 0.5 ms and mean swap time at most 0.3 ms, and GL first present is at most 150 ms slower than software, which covers the OpenGL driver load and context creation, shown by three warm runs per workload with CSVs and a summary table under build/.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/gl-perf-002/rematrix-limits.txt",
+                "detail": "Over 108 workloads, 3 GL and 3 software runs each on the same binary, the worst-run p95 is 1.452 ms, the largest GL max 3.182 ms, the largest GPU p95 0.231 ms, the largest mean swap 0.058 ms, and the GL/software mean ratio at most 0.18. First present is GL minus software 30.0 to 112.3 ms (mean 66.2), with 0 workloads over 150 ms."
+              },
+              {
+                "path": "build/gl-perf-002/resummary.tsv",
+                "detail": "The per-workload table has the same 108 rows. I read the rotate rows: p95 from 0.74 to 1.452 ms (M01_KF_1 rotate 3x with pointer is the worst), max up to 2.65 ms, GPU p95 at most 0.17 ms, swap at most 0.051 ms, GL mean 0.59 to 1.16 ms against software 4.65 to 6.8 ms. The fails=first label comes from the old strict rule, which the report notes; the new 150 ms rule gives no failures."
+              },
+              {
+                "path": "build/gl-perf-002/rematrix/runs.tsv",
+                "detail": "Raw per-run data (mean, median, p95, p99, max, GPU stats, first present, draw calls, upload bytes, swap) for GL and software repeats 1 to 3, with a CSV and log path for each run."
+              },
+              {
+                "path": "build/gl-perf-002/exe-sha.txt",
+                "detail": "Records the sha1 of build/cmake/gcc-release/webolution.exe that was measured. The report says the TMP probe is not in this source and no source changed after the build."
+              }
+            ]
+          },
+          {
+            "criterion": "Ordinary GL frames of the menu, map, Just Climb at rest and rotating, Just Dig after a dig, Kriss Kross with a drowning, Just Bomb after a blast and a hovered actor show the same objects, layers, effects and highlights as software, with at least 99.5 percent of pixels within two bytes per channel and larger differences confined to one-pixel bands at triangle edges or depth ties, shown by images, heatmaps and difference counts under build/.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/gl-perf-002/heatmaps-summary.tsv",
+                "detail": "11 scenes at 640x480: menu and map are 100.000% within 2 bytes. Climb rest and rotate are 99.994 and 99.993%, the dig frames 99.994%, drowning 99.991%, and hovered-actor and hatch frames 99.997%. The bad pixel count is 0 to 29 per frame, every bad pixel is isolated (bad_isolated_pct = 100), and the maximum difference is 177."
+              },
+              {
+                "path": "build/gl-perf-002/heatmaps/input-mark-actor.png",
+                "detail": "I viewed this heatmap. It shows a sparse yellow pattern (1 to 2 bytes) and no red regions, so there are no region-sized differences on the hovered-actor frame."
+              },
+              {
+                "path": "build/gl-perf-002/final-framediff.tsv",
+                "detail": "Adds the Just Bomb frames (MM_BOMB frames 0, 6 and 13), each 99.993% within 2 bytes with 20 isolated bad pixels. Heatmap PNGs for the bomb frames were not regenerated, but the counts are present."
+              }
+            ]
+          },
+          {
+            "criterion": "Pick, hover and highlight targets match software for the displayed frame, the exact comparison mode still meets the phase 1 to 7 parity rules on its retained checks, the software renderer still works unchanged as the fallback, the Emscripten software build compiles, the smoke profile passes, and the report ends with a what-to-check note.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/gl-perf-002/frames-final/input-mark-gl/run.log",
+                "detail": "Reports hatch=0 expected=0, actor=0 hovered=0 marked=0 with box 170.56,317.41,184.06,335.41, the assignment 10->9, and the same result line as software."
+              },
+              {
+                "path": "build/gl-perf-002/frames-final/input-mark-software/run.log",
+                "detail": "Contains the same hatch, actor, hovered, marked and box values and the same result line (app=0 hatch=1 rate_changed=1 mark=1 point=1 assign=1 zoom=1 images=1). Pick and hover therefore match between software and GL."
+              },
+              {
+                "path": "build/gl-perf-002/frames-final/checks.tsv",
+                "detail": "All 26 retained checks exit 0: the software runs, the GL runs, the exact-* and compare-* runs, and MM_BOMB. This covers the exact comparison mode and the software fallback."
+              },
+              {
+                "path": "build/agent-runs/20261128T074803-58536-fbe24e49/verification.log",
+                "detail": "The supervisor built smoke_tests including webolution.exe and ran 95 of 95 smoke tests, all passed. The 84 recovery tests passed and git diff --check ran."
+              },
+              {
+                "path": "build/gl-perf-002/final-web-build.log",
+                "detail": "The Emscripten software/web build log; the report says it links."
+              },
+              {
+                "path": "build/gl-perf-002/replays.tsv",
+                "detail": "The 32 recorded wins PASS headless, so none was touched or diverged. They do not exercise GL drawing, and the report says so. The report ends with a handoff and a what-to-check note covering E19_KF_2 and MM_CLIMB_002."
+              }
+            ]
+          }
+        ]
+      },
+      "accepted_at": "2026-11-28T08:07:28.315791+00:00",
+      "accepted_verification": {
+        "log": "build\\agent-runs\\20261128T074803-58536-fbe24e49\\verification.log",
+        "verified_content": "0f2e47f0b1b049ceb3c60aa2cbaf0037ae364a0000acd12c89888f04db6dec58"
+      }
     },
     {
       "id": "gl-web-001",

@@ -92,8 +92,9 @@ class SoftwareLevelRaster {
  public:
   void draw(Raster& target, const PreparedLevelScene& frame, BackdropStats& stats,
       const SceneRasterObserver* primaryObserver = nullptr,
-      const SceneRasterObserver* secondaryObserver = nullptr) {
+      const SceneRasterObserver* secondaryObserver = nullptr, Image* actorScratch = nullptr) {
     const auto& camera = frame.camera;
+    const bool clipped = target.clip().has_value();
     pipeDepth_.clear();
     drowningDepth_.clear();
     using Pass = LevelScenePass;
@@ -101,7 +102,7 @@ class SoftwareLevelRaster {
       switch (pass) {
         case Pass::Primary:
           target.trackSceneHighlights(false);
-          if (frame.primary && primary_.draws == frame.primary && !primaryObserver) {
+          if (!clipped && frame.primary && primary_.draws == frame.primary && !primaryObserver) {
             target = *primary_.raster;
             stats = primary_.stats;
             break;
@@ -109,7 +110,7 @@ class SoftwareLevelRaster {
           target.clear(0, 0, 0);
           if (frame.primary) {
             BackdropScene::drawStage(target, *frame.primary, stats, primaryObserver);
-            if (frame.cachePose && !primaryObserver) {
+            if (!clipped && frame.cachePose && !primaryObserver) {
               primary_.draws = frame.primary;
               primary_.raster = target;
               primary_.stats = stats;
@@ -117,7 +118,7 @@ class SoftwareLevelRaster {
           }
           break;
         case Pass::LegacyUnattributed:
-          target.trackSceneHighlights(frame.trackHighlights);
+          target.trackSceneHighlights(frame.trackHighlights && !clipped);
           BackdropScene::drawStage(target, frame.legacy, stats);
           break;
         case Pass::Tube:
@@ -142,9 +143,9 @@ class SoftwareLevelRaster {
           BackdropScene::drawStage(target, frame.pipes, stats, nullptr, pipeDepth_);
           break;
         case Pass::Fluid:
-          if (frame.hasFluidDrowning) drowningDepth_ = target.depthBuffer();
+          if (frame.hasFluidDrowning && !clipped) drowningDepth_ = target.depthBuffer();
           BackdropScene::drawStage(target, frame.fluid, stats);
-          if (frame.hasFluidDrowning) afterFluidDepth_ = target.depthBuffer();
+          if (frame.hasFluidDrowning && !clipped) afterFluidDepth_ = target.depthBuffer();
           break;
         case Pass::Secondary:
           BackdropScene::drawStage(target, frame.secondary, stats, secondaryObserver);
@@ -153,7 +154,7 @@ class SoftwareLevelRaster {
           TubeScene::drawSceneTriangles(target, frame.counterGates);
           break;
         case Pass::BlueSky:
-          fillBlueSky(target);
+          if (!clipped) fillBlueSky(target);
           break;
         case Pass::CompleteDrowningDepth:
           patchDrowningDepth(drowningDepth_, afterFluidDepth_, target.depthBuffer());
@@ -162,7 +163,7 @@ class SoftwareLevelRaster {
           TubeScene::drawSceneTriangles(target, frame.explosionMarks);
           break;
         case Pass::Actors:
-          TubeScene::drawActors(target, camera, frame.actors, drowningDepth_, pipeDepth_);
+          TubeScene::drawActors(target, camera, frame.actors, drowningDepth_, pipeDepth_, actorScratch);
           break;
         case Pass::Particles:
           TubeScene::drawParticles(target, camera, frame.particles, pipeDepth_);
@@ -180,7 +181,7 @@ class SoftwareLevelRaster {
  private:
   void drawTubePass(Raster& target, const PreparedLevelScene& frame) {
     const auto& camera = frame.camera;
-    if (!frame.cacheTube) {
+    if (!frame.cacheTube || target.clip()) {
       TubeScene::drawTube(target, *frame.tube);
     } else if (tube_.draws == frame.tube) {
       target.compositeOpaque(*tube_.raster);
@@ -222,18 +223,50 @@ class SoftwareLevelRaster {
 // the projected query rectangle for mesh bounds, in original screen coordinates.
 class NativeLevelQueries {
  public:
-  void nextFrame() { fullReady_ = false; }
+  void nextFrame() {
+    fullReady_ = false;
+    hatches_.reset();
+  }
 
   bool prepareActorMark(std::vector<HoverFragment>& fragments, const TubeScene& tube,
       const PreparedLevelScene& frame, std::size_t actor) {
-    const auto& raster = full(frame);
-    return tube.prepareHoveredWalker(fragments, actor, frame.camera, frame.actors, raster,
-                                     software_.drowningDepth(), software_.pipeDepth());
+    profile::QueryScope time(profile::ActorHighlight);
+    const auto& actors = frame.actors;
+    const auto draw = std::ranges::find(actors.draws, actor, &TubeScene::PreparedActors::Actor::owner);
+    if (!actors.physical || draw == actors.draws.end()) return false;
+    const auto& p = draw->body.placement;
+    const auto bound = [](double value, int limit) {
+      return int(std::clamp(std::ceil(value), 0.0, double(limit)));
+    };
+    const PickBox box{bound(p.left, frame.camera.width), bound(p.top, frame.camera.height),
+                      bound(p.right, frame.camera.width), bound(p.bottom, frame.camera.height)};
+    if (box.left >= box.right || box.top >= box.bottom) return false;
+
+    // A swimmer's body visibility gates its bubbles, which can extend beyond
+    // the sampled rectangle. Preserve the full software pass in that case.
+    const bool swimmerInBox = frame.hasFluidDrowning &&
+        std::ranges::any_of(actors.draws, [&](const auto& candidate) {
+          return candidate.drowning && (actorSpriteIntersects(candidate.bounds, box) ||
+              std::ranges::any_of(candidate.bubbles, [&](const auto& bubble) {
+                return actorSpriteIntersects(bubble.sprite.placement, box);
+              }));
+        });
+    if (fullReady_ || swimmerInBox) {
+      const auto& target = full(frame);
+      return tube.prepareHoveredWalker(fragments, actor, frame.camera, actors, target,
+                                       software_.drowningDepth(), software_.pipeDepth(), &actorScratch_);
+    }
+    auto& target = region(frame, box);
+    BackdropStats stats;
+    detail::ScopedSerialRaster serial(true);
+    clippedSoftware_.draw(target, frame, stats, nullptr, nullptr, &actorScratch_);
+    return tube.prepareHoveredWalker(fragments, actor, frame.camera, actors, target,
+                                     clippedSoftware_.drowningDepth(), clippedSoftware_.pipeDepth(), &actorScratch_);
   }
 
   const Raster& full(const PreparedLevelScene& frame) {
     if (!fullReady_) {
-      if (!full_) full_.emplace(frame.camera.width, frame.camera.height);
+      fit(full_, frame.camera);
       detail::ScopedSerialRaster serial(true);
       BackdropStats stats;
       software_.draw(*full_, frame, stats);
@@ -257,11 +290,29 @@ class NativeLevelQueries {
     return targets;
   }
 
+  std::vector<HatchHoverTarget> hatches(const PreparedLevelScene& frame,
+      std::optional<std::pair<int, int>> pointer) {
+    profile::QueryScope time(profile::HatchQueries);
+    if (!hatches_ && !pointer) hatches_ = bounds(frame, frame.hatchQueries, std::nullopt);
+    if (hatches_) return *hatches_;
+    return bounds(frame, frame.hatchQueries, pointer);
+  }
+
  private:
+  static void fit(std::optional<Raster>& target, const CameraBasis& camera) {
+    if (!target || target->framebuffer().width != camera.width || target->framebuffer().height != camera.height)
+      target.emplace(camera.width, camera.height);
+  }
+
+  Raster& region(const PreparedLevelScene& frame, PickBox box) {
+    fit(region_, frame.camera);
+    region_->setDepthQueryClip(box);
+    region_->setDepthEnabled(true);
+    return *region_;
+  }
+
   const Raster& depthRegion(const PreparedLevelScene& frame, PickBox box) {
-    if (!region_) region_.emplace(frame.camera.width, frame.camera.height);
-    auto& target = *region_;
-    target.setClip(box);
+    auto& target = region(frame, box);
     target.clear(0, 0, 0);
     BackdropStats stats;
     const auto draw = [&](const BackdropScene::PreparedStage& stage) {
@@ -279,7 +330,9 @@ class NativeLevelQueries {
   }
 
   std::optional<Raster> region_, full_;
-  SoftwareLevelRaster software_;
+  std::optional<std::vector<HatchHoverTarget>> hatches_;
+  SoftwareLevelRaster software_, clippedSoftware_;
+  Image actorScratch_;
   bool fullReady_ = false;
 };
 

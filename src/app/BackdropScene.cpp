@@ -1784,7 +1784,7 @@ void BackdropScene::drawStage(Raster& target, const PreparedStage& prepared, Bac
   fb.width = target.framebuffer().width;
   fb.height = target.framebuffer().height;
   fb.highlights = target.highlightPixels();
-  fb.clip = target.clip();
+  fb.depthQueryClip = target.clip();
   const auto initialDepth = observer && !fluid ? depth : std::vector<double>{};
   const auto initialRgb = observer && fluid ? rgb : std::vector<std::uint8_t>{};
   if (observer) {
@@ -1797,7 +1797,7 @@ void BackdropScene::drawStage(Raster& target, const PreparedStage& prepared, Bac
     fb.rgb = rgb;
   }
 
-  detail::RasterCommandBatch batch(fb.height, !observer && !fb.clip);
+  detail::RasterCommandBatch batch(fb.height, !observer && !fb.depthQueryClip);
   auto candidate = prepared.candidates.begin();
   const auto reportCandidates = [&](std::size_t beforeDraw) {
     if (!observer || !observer->candidate) return;

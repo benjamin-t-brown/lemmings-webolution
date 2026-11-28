@@ -117,7 +117,7 @@ struct SceneRgbaFramebuffer {
   // diagnostic observers retain the RGBA path so their alpha events stay exact.
   std::span<std::uint8_t> rgb{};
   std::span<SceneHighlightPixel> highlights{};
-  std::optional<PickBox> clip{};
+  std::optional<PickBox> depthQueryClip{};
 };
 
 // A prepared draw holds material state. Output planes in SceneRasterOptions

@@ -888,7 +888,7 @@ TubeScene::PreparedActors TubeScene::prepareActors(
 }
 
 void TubeScene::drawActors(Raster& raster, const CameraBasis& camera, const PreparedActors& actors,
-    std::span<const double> drowningDepth, std::span<const double> pipeDepth) {
+    std::span<const double> drowningDepth, std::span<const double> pipeDepth, Image* scratch) {
   profile::Scope profileActors(profile::Actors);
   if (!actors.enabled) {
     raster.mutableActorDepth().clear();
@@ -897,7 +897,8 @@ void TubeScene::drawActors(Raster& raster, const CameraBasis& camera, const Prep
   raster.mutableActorDepth().reset(raster.framebuffer().rgb.size() / 3);
 
   const bool physicalActors = actors.physical;
-  Image sprite, overlay;
+  Image localSprite, overlay;
+  auto& sprite = scratch ? *scratch : localSprite;
   overlay.width = raster.framebuffer().width;
   overlay.height = raster.framebuffer().height;
   overlay.alpha = AlphaMode::Embedded;
@@ -906,6 +907,10 @@ void TubeScene::drawActors(Raster& raster, const CameraBasis& camera, const Prep
 
   std::vector<double> attachmentDepth;
   for (const auto& actor : actors.draws) {
+    if (raster.clip() && !actorSpriteIntersects(actor.bounds, *raster.clip()) &&
+        std::ranges::none_of(actor.bubbles, [&](const auto& bubble) {
+          return actorSpriteIntersects(bubble.sprite.placement, *raster.clip());
+        })) continue;
     const auto owner = actor.owner;
     const auto* prepared = &actor.body;
     const bool clipped = physicalActors || actor.hasAttachment;
@@ -1130,7 +1135,7 @@ void TubeScene::drawSceneTriangles(Raster& raster, std::span<const PreparedScene
   fb.height = raster.framebuffer().height;
   fb.rgb = raster.mutableFramebuffer().rgb;
   fb.highlights = raster.highlightPixels();
-  fb.clip = raster.clip();
+  fb.depthQueryClip = raster.clip();
   for (const auto& draw : draws)
     (void)rasterizeSceneTriangle(fb, raster.mutableDepthBuffer(), *draw.texture,
                                 draw.vertices, draw.material);
@@ -1524,6 +1529,7 @@ void TubeScene::drawParticles(Raster& raster, const CameraBasis& camera, const P
     }
     const auto& particle = std::get<PreparedParticles::Sprite>(draw);
     const auto& sprite = particle.sprite;
+    if (raster.clip() && !actorSpriteIntersects(sprite.placement, *raster.clip())) continue;
     const ActorOcclusionPlane plane(camera, sprite.worldPosition);
     if (particle.depth == PreparedParticles::Sprite::Depth::FlightPlane) {
       std::vector<double> unusedAttachmentDepth;
@@ -1584,7 +1590,8 @@ bool TubeScene::drawHoveredWalker(Image& target, std::size_t walker, const Camer
       options, injected, lib, bounds, true);
   if (!prepared || options.composeSkipActorVisibility || options.composeSkipActorPose) return false;
   std::vector<HoverFragment> fragments;
-  const bool marked = prepareBodyHighlight(fragments, walker, camera, *prepared, sceneRaster,
+  Image sprite;
+  const bool marked = prepareBodyHighlight(fragments, walker, camera, sprite, *prepared, sceneRaster,
         injected.drownFluidKind >= 0 && !options.fluidDrownSceneDepth.empty() ?
             options.fluidDrownSceneDepth : std::span<const double>(sceneRaster.depthBuffer()),
         options.pipeSceneDepth, actorFootprint().get());
@@ -1594,21 +1601,21 @@ bool TubeScene::drawHoveredWalker(Image& target, std::size_t walker, const Camer
 
 bool TubeScene::prepareHoveredWalker(std::vector<HoverFragment>& fragments, std::size_t walker,
     const CameraBasis& camera, const PreparedActors& actors, const Raster& raster,
-    std::span<const double> drowningDepth, std::span<const double> pipeDepth) const {
+    std::span<const double> drowningDepth, std::span<const double> pipeDepth, Image* scratch) const {
   if (!actors.physical) return false;
   const auto actor = std::ranges::find(actors.draws, walker, &PreparedActors::Actor::owner);
   if (actor == actors.draws.end()) return false;
-  return prepareBodyHighlight(fragments, walker, camera, actor->body, raster,
+  Image sprite;
+  return prepareBodyHighlight(fragments, walker, camera, scratch ? *scratch : sprite, actor->body, raster,
       actor->drowning && !drowningDepth.empty() ? drowningDepth : std::span<const double>(raster.depthBuffer()),
       pipeDepth, actors.footprint.get());
 }
 
 bool TubeScene::prepareBodyHighlight(std::vector<HoverFragment>& fragments, std::size_t walker,
-    const CameraBasis& camera, const PreparedActorSprite& prepared, const Raster& sceneRaster,
+    const CameraBasis& camera, Image& sprite, const PreparedActorSprite& prepared, const Raster& sceneRaster,
     std::span<const double> depth, std::span<const double> pipeDepth, const ActorFootprint* footprint) {
   // 454ACA..454B5C copies the body quad and uses ONE/ONE with neutral RGB 255.
   // Keep the physical depth and body mask for the late redraw.
-  Image sprite;
   std::vector<double> unusedAttachmentDepth;
   constexpr std::array<std::uint8_t, 3> white{255, 255, 255};
   if (!rasterizeActorBody(sprite, prepared, prepared.placement, camera,

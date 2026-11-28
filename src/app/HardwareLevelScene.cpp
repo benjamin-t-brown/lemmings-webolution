@@ -221,6 +221,8 @@ class HardwareScene final : public HardwareLevelScene {
           break;
       }
     }
+    if (drawValidated_) return {};
+    drawValidated_ = true;
     return status("draw hardware scene");
   }
 
@@ -243,11 +245,7 @@ class HardwareScene final : public HardwareLevelScene {
 
   GLint location(GLuint program, const char* name) const { return gl_.GetUniformLocation(program, name); }
 
-  // glGetError synchronizes with a threaded driver. Ordinary play checks it
-  // while resources are created and for a short warm-up, then stops.
   std::expected<void, std::string> status(const char* message) const {
-    if (checked_ >= kCheckedFrames) return {};
-    ++checked_;
     const GLenum error = gl_.GetError();
     if (error == GL_CONTEXT_LOST) return std::unexpected(kNativeGlContextLost);
     if (error != GL_NO_ERROR) return std::unexpected(std::format("{} (GL 0x{:x})", message, error));
@@ -814,8 +812,7 @@ class HardwareScene final : public HardwareLevelScene {
   float minimum_ = 0, scale_ = 0;
   bool fluidDepthReady_ = false, skyReady_ = false, brickReady_ = false, actorsReady_ = false, probeReady_ = false;
   bool actorDepthReady_ = false;
-  static constexpr unsigned kCheckedFrames = 16;
-  mutable unsigned checked_ = 0;
+  bool drawValidated_ = false;
   struct {
     GLint viewport, depth, occlusion, textureAlpha, alpha;
   } mesh_{};

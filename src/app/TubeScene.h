@@ -204,7 +204,8 @@ class TubeScene {
   PreparedActors prepareActors(const CameraBasis&, const SceneOptions&, const AssetLibrary&,
                                bool prepareBoxes = false) const;
   static void drawActors(Raster&, const CameraBasis&, const PreparedActors&,
-                         std::span<const double> drowningDepth = {}, std::span<const double> pipeDepth = {});
+                         std::span<const double> drowningDepth = {}, std::span<const double> pipeDepth = {},
+                         Image* scratch = nullptr);
 
   // Add the selected body sprite only where it owns the completed actor layer.
   bool drawHoveredWalker(Image& target, std::size_t walker, const CameraBasis& camera,
@@ -212,7 +213,7 @@ class TubeScene {
                          const Raster& sceneRaster) const;
   bool prepareHoveredWalker(std::vector<HoverFragment>&, std::size_t walker, const CameraBasis&,
       const PreparedActors&, const Raster&, std::span<const double> drowningDepth,
-      std::span<const double> pipeDepth) const;
+      std::span<const double> pipeDepth, Image* scratch = nullptr) const;
 
   void emitDeathParticles(const sim::Lemming&, bool explosion,
       std::span<const std::array<int, 2>> removedCells, std::uint64_t clockMs,
@@ -305,7 +306,7 @@ class TubeScene {
   const Tile* findTile(bool outer, int column, int row) const;
   const Texture* builderBrickTexture(const SceneOptions::InjectedNativeWalker&) const;
   static bool prepareBodyHighlight(std::vector<HoverFragment>&, std::size_t walker, const CameraBasis&,
-      const PreparedActorSprite&, const Raster&, std::span<const double> depth,
+      Image&, const PreparedActorSprite&, const Raster&, std::span<const double> depth,
       std::span<const double> pipeDepth, const ActorFootprint*);
   std::shared_ptr<const ActorFootprint> actorFootprint() const;
   std::uint32_t terrainDebrisMaterial(const std::array<int, 2>& cell,

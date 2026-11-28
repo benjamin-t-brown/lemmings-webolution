@@ -97,6 +97,17 @@ std::expected<void, std::string> rasterizeSceneTriangle(
     SceneRgbaFramebuffer& target, std::vector<double>& depth,
     const SceneRgbaImage& texture, const std::array<SceneRasterVertex, 3>& p,
     const SceneRasterOptions& o, const SceneRasterObserver* observer) {
+  const auto query = target.depthQueryClip;
+  if (query && !o.depthWrite) return {};
+  if (query) {
+    // Prepared draws are already validated while being projected. Cull a
+    // disjoint triangle before repeating the material and vertex checks.
+    const auto& [a, b, c] = p;
+    if (std::max({a.screenX, b.screenX, c.screenX}) < query->left + o.sampleOffsetX ||
+        std::min({a.screenX, b.screenX, c.screenX}) > query->right - 1 + o.sampleOffsetX ||
+        std::max({a.screenY, b.screenY, c.screenY}) < query->top + o.sampleOffsetY ||
+        std::min({a.screenY, b.screenY, c.screenY}) > query->bottom - 1 + o.sampleOffsetY) return {};
+  }
   profile::Scope profileRaster(profile::active ? profile::active->sceneRaster : profile::BackdropRaster);
   const bool rgb = !target.rgb.empty();
   if (!(rgb ? dimensionsValid(target.width, target.height, 3, target.rgb.size()) :
@@ -140,7 +151,7 @@ std::expected<void, std::string> rasterizeSceneTriangle(
   const double maxX = std::max({a.screenX, b.screenX, c.screenX});
   const double minY = std::min({a.screenY, b.screenY, c.screenY});
   const double maxY = std::max({a.screenY, b.screenY, c.screenY});
-  const auto clip = target.clip.value_or(PickBox{0, 0, target.width, target.height});
+  const auto clip = query.value_or(PickBox{0, 0, target.width, target.height});
   if (maxX < clip.left + o.sampleOffsetX || maxY < clip.top + o.sampleOffsetY ||
       minX > clip.right - 1 + o.sampleOffsetX || minY > clip.bottom - 1 + o.sampleOffsetY) return {};
   const int xmin = static_cast<int>(std::max(double(clip.left), std::ceil(minX - o.sampleOffsetX)));
@@ -161,6 +172,11 @@ std::expected<void, std::string> rasterizeSceneTriangle(
       const std::size_t pos = static_cast<std::size_t>(y) * target.width + x;
       if (!depthPass(o.depthFunction, z, depth[pos])) continue;
       if (o.actorDepth && !(z < o.actorDepth->depthAt(pos))) continue;
+      if (target.depthQueryClip && o.alphaFunction == SceneAlphaFunction::Disabled) {
+        depth[pos] = z;
+        if (!o.depthOutput.empty()) o.depthOutput[pos] = z;
+        continue;
+      }
       const double u = (w0*a.u*a.rhw + w1*b.u*b.rhw + w2*c.u*c.rhw) / q;
       const double v = (w0*a.v*a.rhw + w1*b.v*b.rhw + w2*c.v*c.rhw) / q;
       if (!std::isfinite(u) || !std::isfinite(v) || std::abs(u) > 1.0e6 || std::abs(v) > 1.0e6)
@@ -173,6 +189,11 @@ std::expected<void, std::string> rasterizeSceneTriangle(
       for (int k=0;k<3;++k) src[k] = texel[k] * diffuse[k] / 255.0;
       src[3] = o.alphaOperation == SceneAlphaOperation::SelectTexture ? texel[3] : texel[3] * diffuse[3] / 255.0;
       if (o.alphaFunction == SceneAlphaFunction::StrictGreater && !(src[3] > o.alphaReference)) continue;
+      if (target.depthQueryClip) {
+        depth[pos] = z;
+        if (!o.depthOutput.empty()) o.depthOutput[pos] = z;
+        continue;
+      }
       // Mask membership precedes all diagnostic event construction/storage.
       const bool observe = observer && (*observer->mask)[pos] != 0;
       SceneRasterWriteEvent event{};

@@ -321,6 +321,7 @@ void printHelp() {
             "--level ID --sim starts direct play. Escape opens the level menu.\n"
             "--window-scale 1|2|3 overrides the saved Window size for this run.\n"
             "--renderer software|gl|auto selects window presentation.\n"
+            "--gl-exact selects native OpenGL software-parity drawing.\n"
 #ifdef WEBOLUTION_NATIVE_GL
             "Native play defaults to auto. Headless and software raster diagnostics default to software.\n"
 #endif
@@ -1175,7 +1176,12 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
       if (sceneStartFailed(gpu.error())) return 1;
     }
     else if (describeComparison) opaqueComparison.emplace(std::move(*gpu), args.opaqueComparison);
-    else glScene.emplace(std::move(*gpu), fs::path{});
+    else {
+      glScene.emplace(std::move(*gpu), fs::path{});
+#ifdef WEBOLUTION_NATIVE_GL
+      if (logLevelDetails) std::printf("scene renderer: exact OpenGL level=%s\n", args.level.c_str());
+#endif
+    }
   }
   const auto drawGlScene = [&](const app::PreparedLevelScene& frame, int index, std::uint64_t clock,
                                 bool collectHatches = true) -> std::expected<void, std::string> {
@@ -1741,7 +1747,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     const auto& displayed = ensureDisplayedScene();
 #ifdef WEBOLUTION_GL_SCENE
     if (nativeQueries && glCompositor && displayedFrame) {
-      auto targets = nativeLevelQueries.bounds(displayedFrame->scene, displayedFrame->scene.hatchQueries,
+      auto targets = nativeLevelQueries.hatches(displayedFrame->scene,
           all ? std::nullopt : std::optional{std::pair{x, y}});
       if (world)
         for (auto& target : targets) target.remaining = world->remainingFromEntrance(target.index);

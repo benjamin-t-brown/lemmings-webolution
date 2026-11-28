@@ -14,8 +14,10 @@ enum Cost { Other, Simulation, Preparation, TextureDecode, BackdropRaster,
             TubeRaster, Actors, FluidRaster, Hud, Upload, Copy, Present, Idle,
             BodyFootprint, BuilderBrick, Particles,
             GlScene, GlCompose, GlWindowCopy, GlSwap, GlReadback, GlQuery, Count };
+enum QueryCost { HatchQueries, ActorHighlight, QueryCount };
 struct State {
   std::array<double, Count> ms{};
+  std::array<double, QueryCount> queryMs{};
   Cost cost = Other;
   Cost sceneRaster = BackdropRaster;
   std::size_t glDrawCalls = 0, glUploadBytes = 0;
@@ -30,6 +32,22 @@ struct State {
 inline thread_local State* active = nullptr;
 inline void glDraw() { if (active) ++active->glDrawCalls; }
 inline void glUpload(std::size_t bytes) { if (active) active->glUploadBytes += bytes; }
+// Inclusive diagnostics. The same time is already included in the frame's
+// exclusive CPU buckets.
+class QueryScope {
+ public:
+  explicit QueryScope(QueryCost cost) : cost_(cost), state_(active) {
+    if (state_) start_ = Clock::now();
+  }
+  ~QueryScope() {
+    if (state_) state_->queryMs[cost_] += std::chrono::duration<double, std::milli>(
+        Clock::now() - start_).count();
+  }
+ private:
+  QueryCost cost_;
+  State* state_;
+  Clock::time_point start_;
+};
 class Scope {
  public:
   explicit Scope(Cost cost) : state_(active) {
@@ -63,7 +81,7 @@ class Run {
       if (std::ftell(file_) == 0) std::fprintf(file_,
         "level,frame,alive,total_ms,other_ms,simulation_ms,preparation_ms,texture_decode_ms,backdrop_raster_ms,tube_raster_ms,actors_ms,fluid_raster_ms,hud_ms,upload_ms,copy_ms,present_ms,idle_ms,body_footprint_ms,builder_brick_ms,particles_ms,"
         "gl_scene_ms,gl_compose_ms,gl_window_copy_ms,gl_swap_ms,gl_readback_ms,gl_query_ms,"
-        "gl_draw_calls,gl_upload_bytes,gpu_sample_frame,gpu_elapsed_ms\n");
+        "gl_draw_calls,gl_upload_bytes,gpu_sample_frame,gpu_elapsed_ms,hatch_queries_ms,actor_highlight_ms\n");
     }
   }
   ~Run() { if (file_) std::fclose(file_); }
@@ -81,6 +99,7 @@ class Run {
       for (double ms : state_.ms) std::fprintf(run_.file_, ",%.6f", ms);
       std::fprintf(run_.file_, ",%zu,%zu,%d,", state_.glDrawCalls, state_.glUploadBytes, state_.gpuFrame);
       if (state_.gpuFrame >= 0) std::fprintf(run_.file_, "%.6f", state_.gpuNanoseconds / 1e6);
+      for (double ms : state_.queryMs) std::fprintf(run_.file_, ",%.6f", ms);
       std::fputc('\n', run_.file_);
     }
    private:

@@ -32,7 +32,8 @@ class Raster {
   Raster(int width, int height);
 
   void clear(std::uint8_t r, std::uint8_t g, std::uint8_t b);
-  void setClip(PickBox clip) { clip_ = clip; }
+  // Query pixels use the same coverage and depth tests as a full draw.
+  void setDepthQueryClip(PickBox clip) { clip_ = clip; }
   const std::optional<PickBox>& clip() const { return clip_; }
   void trackSceneHighlights(bool on) { highlights_.assign(on ? depth_.size() : 0, {}); }
   std::span<const SceneHighlightPixel> highlightPixels() const { return highlights_; }

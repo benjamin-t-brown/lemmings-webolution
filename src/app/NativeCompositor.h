@@ -75,16 +75,30 @@ class GlCompositor {
     return status("initialize GL compositor");
   }
 
-  std::expected<void, std::string> allocateTarget(int width, int height) {
+  std::expected<void, std::string> allocateTarget(int width, int height, GLuint borrowedColour) {
+#ifdef __EMSCRIPTEN__
+    (void)borrowedColour;
     if (width == width_ && height == height_) return {};
-    gl_.BindFramebuffer(GL_FRAMEBUFFER, target_);
     for (const auto texture : {colour_, scratch_}) {
       gl_.BindTexture(GL_TEXTURE_2D, texture);
       gl_.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     }
     gl_.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colour_, 0);
-#ifndef __EMSCRIPTEN__
-    targetColour_ = colour_;
+#else
+    const auto output = borrowedColour ? borrowedColour : colour_;
+    if (!borrowedColour && (width != colourWidth_ || height != colourHeight_)) {
+      allocateColour(colour_, width, height);
+      colourWidth_ = width;
+      colourHeight_ = height;
+    }
+    if (!hardware_ && !textureBarrier_ && (width != scratchWidth_ || height != scratchHeight_)) {
+      allocateColour(scratch_, width, height);
+      scratchWidth_ = width;
+      scratchHeight_ = height;
+    }
+    if (targetColour_ == output && width == width_ && height == height_) return {};
+    gl_.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, output, 0);
+    targetColour_ = output;
 #endif
     if (gl_.CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
       return std::unexpected("GL compositor logical RGBA8 framebuffer incomplete");
@@ -99,9 +113,9 @@ class GlCompositor {
 #ifndef __EMSCRIPTEN__
     if (targetColour_ && targetColour_ != colour_) {
       gl_.BindFramebuffer(GL_DRAW_FRAMEBUFFER, target_);
-      gl_.FramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colour_, 0);
+      gl_.FramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
       gl_.BindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-      targetColour_ = colour_;
+      targetColour_ = 0;
     }
 #endif
   }
@@ -115,18 +129,13 @@ class GlCompositor {
       return std::unexpected("OpenGL page must match the logical viewport in packed RGBA8");
     if (auto linked = selectProgram(hardware); !linked) return linked;
     gl_.ActiveTexture(GL_TEXTURE0);
-    if (auto allocated = allocateTarget(scene.width, scene.height); !allocated) return allocated;
+    // A level redraws its consumable colour texture before further use.
+    const GLuint output = !page.image && scene.consumableColour ? scene.colour : 0;
     gl_.BindFramebuffer(GL_FRAMEBUFFER, target_);
+    if (auto allocated = allocateTarget(scene.width, scene.height, output); !allocated) return allocated;
     bool drawBase = true;
 #ifndef __EMSCRIPTEN__
-    // The native level redraws this colour attachment before its next use.
-    // A borrowed diagnostic texture and a cached frontend page stay intact.
-    const GLuint output = !page.image && scene.consumableColour ? scene.colour : colour_;
-    if (targetColour_ != output) {
-      gl_.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, output, 0);
-      targetColour_ = output;
-    }
-    drawBase = output == colour_;
+    drawBase = !output;
     dirty_.clear();
     snapshotReady_ = false;
     previousBlend_ = -1;
@@ -177,9 +186,10 @@ class GlCompositor {
     gl_.Disable(GL_BLEND);
 #ifndef __EMSCRIPTEN__
     if (hardware_) equation_(GL_FUNC_ADD, GL_FUNC_ADD);
-    // Ordinary play stops asking for GL errors after a warm-up: the query
-    // synchronizes with a threaded driver. The exact path keeps its check.
-    if (hardware_ && hardwareComposed_++ >= 16) return {};
+    if (hardware_) {
+      if (hardwareValidated_) return {};
+      hardwareValidated_ = true;
+    }
 #endif
     return status("compose OpenGL frame");
   }
@@ -200,11 +210,17 @@ class GlCompositor {
     return status("read OpenGL frame");
   }
 
-  std::expected<void, std::string> copyToWindow(int width, int height) const {
+  std::expected<void, std::string> copyToWindow(int width, int height) {
     gl_.BindFramebuffer(GL_READ_FRAMEBUFFER, target_);
     gl_.BindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
     blit_(0, 0, width_, height_, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     gl_.BindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+#ifndef __EMSCRIPTEN__
+    if (hardware_) {
+      if (hardwareBlitValidated_) return {};
+      hardwareBlitValidated_ = true;
+    }
+#endif
     return status("scale OpenGL frame");
   }
 
@@ -273,6 +289,13 @@ class GlCompositor {
     gl_.ActiveTexture(GL_TEXTURE0 + unit);
     gl_.BindTexture(GL_TEXTURE_2D, texture);
   }
+
+#ifndef __EMSCRIPTEN__
+  void allocateColour(GLuint texture, int width, int height) const {
+    gl_.BindTexture(GL_TEXTURE_2D, texture);
+    gl_.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+  }
+#endif
 
   void upload(GLuint texture, const Image& image) const {
     gl_.BindTexture(GL_TEXTURE_2D, texture);
@@ -513,13 +536,14 @@ class GlCompositor {
   PFNGLBLITFRAMEBUFFERPROC blit_ = nullptr;
 #ifndef __EMSCRIPTEN__
   GLuint hardwareProgram_ = 0;
-  unsigned hardwareComposed_ = 0;
+  bool hardwareValidated_ = false, hardwareBlitValidated_ = false;
   Uniforms hardwareUniforms_{};
   decltype(&::glEnable) enable_ = nullptr;
   PFNGLBLENDFUNCSEPARATEPROC blend_ = nullptr;
   PFNGLBLENDEQUATIONSEPARATEPROC equation_ = nullptr;
   int previousBlend_ = -1;
   GLuint targetColour_ = 0;
+  int colourWidth_ = 0, colourHeight_ = 0, scratchWidth_ = 0, scratchHeight_ = 0;
   bool snapshotReady_ = false;
   std::vector<Rect> dirty_;
   PFNGLTEXTUREBARRIERPROC textureBarrier_ = nullptr;

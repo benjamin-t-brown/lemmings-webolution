@@ -170,6 +170,10 @@ class HardwareScene final : public HardwareLevelScene {
       if (auto allocated = resize(frame.camera.width, frame.camera.height); !allocated) return allocated;
     }
     colour_ = SceneColour;
+    if (warm_) {
+      if (auto warmed = warmUp(); !warmed) return warmed;
+      warm_ = false;
+    }
     prepare(frame);
     const bool hasActors = !frame.actors.draws.empty() &&
         std::ranges::find(frame.passes, Pass::Actors) != frame.passes.end();
@@ -300,6 +304,7 @@ class HardwareScene final : public HardwareLevelScene {
     width_ = width;
     height_ = height;
     fluidDepthReady_ = skyReady_ = brickReady_ = actorsReady_ = probeReady_ = false;
+    warm_ = true;
     allocate(SceneColour, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);
     allocateDepth(SceneDepth);
     allocate(Pipe, GL_R32F, GL_RED, GL_FLOAT);
@@ -308,6 +313,39 @@ class HardwareScene final : public HardwareLevelScene {
     attach(GL_COLOR_ATTACHMENT1, Pipe);
     attach(GL_DEPTH_ATTACHMENT, SceneDepth);
     if (!complete()) return std::unexpected("hardware scenery framebuffer is incomplete");
+    return {};
+  }
+
+  // Allocates and touches every target ordinary play can reach once per size, so a drowning, a carried brick
+  // or a blue-sky pass never pays for driver memory allocation or a first depth blit in the middle of play.
+  std::expected<void, std::string> warmUp() {
+    if (auto ready = prepareFluidDepth(); !ready) return ready;
+    if (auto ready = prepareSky(); !ready) return ready;
+    if (auto ready = prepareEffects({}, true); !ready) return ready;
+    gl_.Disable(GL_SCISSOR_TEST);
+    gl_.DepthMask(GL_TRUE);
+    for (const auto target : {Sky, Actors, Brick}) {
+      gl_.BindFramebuffer(GL_FRAMEBUFFER, targets_[target]);
+      gl_.ClearBufferfv(GL_COLOR, 0, kBlack.data());
+    }
+    for (const auto target : {Actors, Brick}) {
+      gl_.BindFramebuffer(GL_FRAMEBUFFER, targets_[target]);
+      gl_.ClearBufferfv(GL_DEPTH, 0, kClear.data());
+    }
+    gl_.BindFramebuffer(GL_FRAMEBUFFER, targets_[Scene]);
+    attachColour();
+    snapshotDepth(BeforeFluid);
+    snapshotDepth(AfterFluid);
+    return {};
+  }
+
+  std::expected<void, std::string> prepareSky() {
+    if (skyReady_) return {};
+    gl_.BindFramebuffer(GL_FRAMEBUFFER, targets_[Sky]);
+    allocate(SkyColour, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);
+    attach(GL_COLOR_ATTACHMENT0, SkyColour);
+    if (!complete()) return std::unexpected("hardware sky framebuffer is incomplete");
+    skyReady_ = true;
     return {};
   }
 
@@ -523,12 +561,7 @@ class HardwareScene final : public HardwareLevelScene {
   std::expected<void, std::string> fillSky() {
     gl_.ActiveTexture(GL_TEXTURE0);
     gl_.BindFramebuffer(GL_FRAMEBUFFER, targets_[Sky]);
-    if (!skyReady_) {
-      allocate(SkyColour, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);
-      attach(GL_COLOR_ATTACHMENT0, SkyColour);
-      if (!complete()) return std::unexpected("hardware sky framebuffer is incomplete");
-      skyReady_ = true;
-    }
+    if (auto ready = prepareSky(); !ready) return ready;
     gl_.Disable(GL_DEPTH_TEST);
     gl_.Disable(GL_BLEND);
     gl_.UseProgram(skyProgram_);
@@ -558,7 +591,7 @@ class HardwareScene final : public HardwareLevelScene {
     return {};
   }
 
-  std::expected<void, std::string> prepareEffects(const TubeScene::PreparedActors& actors) {
+  std::expected<void, std::string> prepareEffects(const TubeScene::PreparedActors& actors, bool all = false) {
     gl_.ActiveTexture(GL_TEXTURE0);
     if (!actorsReady_) {
       gl_.BindFramebuffer(GL_FRAMEBUFFER, targets_[Actors]);
@@ -568,9 +601,9 @@ class HardwareScene final : public HardwareLevelScene {
       if (!complete()) return std::unexpected("hardware actor framebuffer is incomplete");
       actorsReady_ = true;
     }
-    if (!brickReady_ && std::ranges::any_of(actors.draws, [](const auto& actor) {
+    if (!brickReady_ && (all || std::ranges::any_of(actors.draws, [](const auto& actor) {
           return !actor.attachment.empty();
-        })) {
+        }))) {
       gl_.BindFramebuffer(GL_FRAMEBUFFER, targets_[Brick]);
       allocate(CarriedColour, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);
       allocateDepth(CarriedDepth);
@@ -579,7 +612,7 @@ class HardwareScene final : public HardwareLevelScene {
       if (!complete()) return std::unexpected("hardware attachment framebuffer is incomplete");
       brickReady_ = true;
     }
-    if (!probeReady_ && std::ranges::any_of(actors.draws, needsDrowningProbe)) {
+    if (!probeReady_ && (all || std::ranges::any_of(actors.draws, needsDrowningProbe))) {
       gl_.BindFramebuffer(GL_FRAMEBUFFER, targets_[Probe]);
       allocate(ProbeCoverage, GL_R8, GL_RED, GL_UNSIGNED_BYTE);
       attach(GL_COLOR_ATTACHMENT0, ProbeCoverage);
@@ -819,7 +852,7 @@ class HardwareScene final : public HardwareLevelScene {
   int width_ = 0, height_ = 0;
   float minimum_ = 0, scale_ = 0;
   bool fluidDepthReady_ = false, skyReady_ = false, brickReady_ = false, actorsReady_ = false, probeReady_ = false;
-  bool actorDepthReady_ = false;
+  bool actorDepthReady_ = false, warm_ = true;
   bool drawValidated_ = false;
   struct {
     GLint viewport, depth, occlusion, textureAlpha, alpha;

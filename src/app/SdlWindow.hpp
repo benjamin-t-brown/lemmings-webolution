@@ -105,16 +105,9 @@ class SdlWindow {
 #endif
     const int width = kGameWidth * initialScale, height = kGameHeight * initialScale;
     const auto configureWindow = [&] {
-      const auto t0 = SDL_GetPerformanceCounter();
       if (desktop && setIcon_) setIcon_(window_);
-      const auto t1 = SDL_GetPerformanceCounter();
       applyWindowScale();
-      const auto t2 = SDL_GetPerformanceCounter();
       if (desktop && show) SDL_ShowWindow(window_);
-      const auto t3 = SDL_GetPerformanceCounter();
-      const double f = 1000.0 / SDL_GetPerformanceFrequency();
-      std::fprintf(stderr, "TMP icon %.1f scale %.1f show %.1f
-", (t1-t0)*f, (t2-t1)*f, (t3-t2)*f);
     };
     std::string glFailure;
     if (requested_ != RendererChoice::Software) {

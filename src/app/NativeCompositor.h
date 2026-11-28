@@ -75,7 +75,7 @@ class GlCompositor {
     return status("initialize GL compositor");
   }
 
-  std::expected<void, std::string> allocateTarget(int width, int height, GLuint borrowedColour) {
+  std::expected<void, std::string> allocateTarget(int width, int height, GLuint borrowedColour = 0) {
 #ifdef __EMSCRIPTEN__
     (void)borrowedColour;
     if (width == width_ && height == height_) return {};

@@ -12,7 +12,8 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 - rat-hit-sound-002: **blocked** — A lemming punched off by a rat plays the original's sound, not Ohno
 - gl-presenter-web-001: **blocked** — OpenGL phase 2b: WebGL2 presenter, Start-page renderer choice and software fallback
 - gl-perf-001: **blocked** — OpenGL performance: native GL frame cost far below software, no per-frame GPU stalls
-- gl-perf-002: **interrupted** — OpenGL performance: ordinary GL play on normal GPU drawing, exact path as comparison mode
+- gl-default-001: **ready** — OpenGL default: GL first on native, software only as a last-resort fallback
+- gl-perf-002: **ready** — OpenGL performance: ordinary GL play on normal GPU drawing, exact path as comparison mode
 - gl-web-001: **blocked** — OpenGL web: the finished GL renderer on WebGL2, with the parked presenter of gl-presenter-web-001
 
 ## Recently completed queue entries
@@ -37,14 +38,6 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
   Accepted: 2026-11-24T23:13:50.148535+00:00
   Verification evidence: `build/agent-runs/20261124T223416-9332-0e6f18d1/verification.log`
   Verification evidence: `build\agent-runs\20261124T223416-9332-0e6f18d1\verification.log`
-
-## Latest loop
-
-- Result: `build/agent-runs/loop-9025e5ae2871496084a387e4d2f678f0/result.json`
-- Status: **interrupted**
-- Duration: 0h 14m 55s
-- Completed in this invocation: none
-- Reason: Worker stopped; inspect build/agent-runs/20261125T194510-67348-4d10bf1d
 
 ## Documentation handoff
 

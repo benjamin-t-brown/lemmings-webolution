@@ -139,3 +139,11 @@ comparison mode with the parity rules above. In ordinary play the rule becomes v
 the same objects, layers and effects, with small differences allowed at triangle edges, depth ties
 and blend rounding. Picking still matches software. Queued as gl-perf-002
 ([request](playtest/2026-11-24-opengl-request.md)).
+
+### User decision (2026-11-27): GL is always the default
+On the `opengl` branch the default renderer is GL on every platform and device, phones included.
+The software renderer is a last-resort legacy fallback: it presents only when GL cannot start or its
+context is lost, and in explicit test and comparison runs, where it stays the parity reference. This
+replaces the earlier plan to switch the default only after phase 9's qualification. Native moves in
+gl-default-001. The browser default moves in gl-web-001 together with phone portrait on WebGL2, so a
+phone never loses its portrait layout; until then portrait runs on software presentation.

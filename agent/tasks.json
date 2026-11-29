@@ -42014,7 +42014,13 @@
         "When WebGL2 creation fails or the context is lost, the page still presents through software without losing the session, save lock, selected level or pause state, shown by logs of a headless run under build/.",
         "Software is reachable only through a developer override the page does not show, the retained browser checks under build/gl-web-001/ use it in place of the select, and line 4 of release/main/README.md and README.md describes OpenGL in the native build and WebGL2 in the browser with a software fallback, shown by the changed files and the report.",
         "The native build is unchanged, the native and Emscripten builds compile, python scripts/export_main.py reports Export scan passed, the smoke profile passes, and the report ends with a what-to-check note."
-      ]
+      ],
+      "loop_attempts": 0,
+      "run_id": "20261129T075348-49200-2467a5e1",
+      "started": "2026-11-29T07:53:49.230324+00:00",
+      "finished": "2026-11-29T07:53:57.294146+00:00",
+      "last_run": "build/agent-runs/20261129T075348-49200-2467a5e1",
+      "lead_note": "2026-11-29 lead: attempt 1 (20261129T075348-49200-2467a5e1, agy) was stopped by the user before any edit; not counted. User decision: run on Codex. The Codex sandbox cannot start Chrome (2026-11-28), so do not try. Implement the change, build the native and Emscripten targets, run export_main.py, and write build/web-gl-only-001/browser-check.mjs (start from build/gl-web-001/browser-check.mjs; keep --headless --mute-audio and the SwiftShader flags; use the new override for software) so that one node command produces the evidence for criteria 1 and 2 under build/web-gl-only-001/lead/. State the exact command in the report. The lead runs it after the worker exits and before review; the reviewer reads those logs and frames as the headless run."
     }
   ]
 }

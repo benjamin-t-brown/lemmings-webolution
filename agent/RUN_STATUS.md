@@ -38,11 +38,11 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 
 ## Latest loop
 
-- Result: `build/agent-runs/loop-b9a4959a14da4e38843c03ea6368f900/result.json`
-- Status: **blocked**
-- Duration: 1h 21m 28s
-- Completed in this invocation: portrait-map-results-001, gl-web-001, readme-shots-001
-- Reason: No unparked, authorized runtime tasks remain in the queue, and project completion cannot be claimed. Every user-requested feature and playtest defect through Playtest 30 (W1-W7), Mobile (V1-V5), OpenGL Phases 1-7, gl-default-001, gl-perf-002..005, menu-logo-001, portrait-map-results-001, gl-web-001, and readme-shots-001 is done. Remaining work is blocked on user input, interactive original-game observation, or explicit authorization: oracle-001 (original execution not approved), multi-hatch-rele
+- Result: `build/agent-runs/loop-515c51d285e9464bb556e009548f0fa3/result.json`
+- Status: **interrupted**
+- Duration: 0h 00m 08s
+- Completed in this invocation: none
+- Reason: Worker stopped; inspect build/agent-runs/20261129T075348-49200-2467a5e1
 
 ## Documentation handoff
 

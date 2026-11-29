@@ -42472,7 +42472,7 @@
     {
       "id": "hatch-rate-buttons-portrait-001",
       "title": "Spawner +/- rate buttons only in the portrait layout",
-      "status": "ready",
+      "status": "done",
       "depends_on": [
         "menu-pointer-001"
       ],
@@ -42487,7 +42487,107 @@
         "Hatch right-click, left-click, hold repeat, touch and hold then slide, and the RATE hover and notice labels behave as before in both layouts, and native GL no longer computes all-hatch hover targets each frame in landscape, shown by the diff and the report.",
         "The frontendentry reference frame in src/__test__/HatchEntryFixture.h no longer draws the rate buttons, with the before and after justification in the report and no change to the comparison or other assertions.",
         "The native and Emscripten builds compile, the smoke profile passes, the replay results for the affected levels are reported, and the report ends with a what-to-check note."
-      ]
+      ],
+      "loop_attempts": 1,
+      "run_id": "20261129T155836-60748-52edadc1",
+      "started": "2026-11-29T15:58:36.773009+00:00",
+      "finished": "2026-11-29T16:06:35.702345+00:00",
+      "last_run": "build/agent-runs/20261129T155836-60748-52edadc1",
+      "review": {
+        "decision": "accept",
+        "reason": "The source diff, retained Just Climb frames, build logs, and supervisor results satisfy all four criteria. Live mouse and touch behavior remains for the next playtest.",
+        "checks": [
+          {
+            "criterion": "In the landscape layout the level shows no + or - rate buttons beside any spawner and a press at their former positions is not taken as a rate change, while the portrait layout still draws and hit-tests them unchanged, shown by the changed call path in src/app/main.cpp and a source test that lays out and hits the buttons in portrait and not in landscape.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/app/main.cpp",
+                "detail": "The shared portrait gate controls both HUD submission and hatchRateTarget. Landscape mouse and touch events fall through to the existing skill, hatch, and camera input paths."
+              },
+              {
+                "path": "src/app/RuntimeHud.cpp",
+                "detail": "Both helpers enforce the portrait gate and use the existing glyph placement, hit padding, and orange/red palette."
+              },
+              {
+                "path": "src/__test__/test_hatch_rate.cpp",
+                "detail": "Exercises both glyphs and their rate directions in portrait, verifies their hover colours, and checks for an empty layout and no hits at the same positions in landscape."
+              },
+              {
+                "path": "build/hatch-rate-buttons-portrait-001/hatch-rate-units.log",
+                "detail": "The source test passed in 0.27 seconds."
+              }
+            ]
+          },
+          {
+            "criterion": "Hatch right-click, left-click, hold repeat, touch and hold then slide, and the RATE hover and notice labels behave as before in both layouts, and native GL no longer computes all-hatch hover targets each frame in landscape, shown by the diff and the report.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/app/main.cpp",
+                "detail": "Direct mouse presses, repeat, and touch hatch slides still reach the same release controller. The held-target and notice branches still feed layoutHatchHover. Normal native GL landscape frames use a pointer-scoped query when hover or a hold needs it. Explicit frame observers still receive the full list."
+              },
+              {
+                "path": "src/app/PreparedLevelFrame.h",
+                "detail": "The point query filters projected hatch boxes before depth work, preserving source order and the same visibility calculation for hatches that can contain the pointer."
+              },
+              {
+                "path": "docs/scratch/hatch-rate-buttons-portrait-001.md",
+                "detail": "Documents the direct controls, the held RATE readout when the skill panel suppresses idle hover, and the native GL query change."
+              }
+            ]
+          },
+          {
+            "criterion": "The frontendentry reference frame in src/__test__/HatchEntryFixture.h no longer draws the rate buttons, with the before and after justification in the report and no change to the comparison or other assertions.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/__test__/HatchEntryFixture.h",
+                "detail": "The only fixture edit removes the glyph draw. The hatch hover count and cursor still render."
+              },
+              {
+                "path": "src/__test__/test_frontendentry.cpp",
+                "detail": "The byte comparisons and zero-time positive control are intact. The supervisor log records frontendentry passing."
+              },
+              {
+                "path": "docs/scratch/hatch-rate-buttons-portrait-001.md",
+                "detail": "Explains that the old reference reproduced the landscape glyphs and that the new Just Climb reference follows the requested landscape presentation."
+              }
+            ]
+          },
+          {
+            "criterion": "The native and Emscripten builds compile, the smoke profile passes, the replay results for the affected levels are reported, and the report ends with a what-to-check note.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/hatch-rate-buttons-portrait-001/native-build.log",
+                "detail": "The registered UCRT64 build completed successfully, including smoke_tests and the hatch-rate unit executable."
+              },
+              {
+                "path": "build/hatch-rate-buttons-portrait-001/emscripten-build.log",
+                "detail": "The Emscripten build compiled the changed application and linked webolution.js with exit code 0."
+              },
+              {
+                "path": "build/agent-runs/20261129T155836-60748-52edadc1/verification.log",
+                "detail": "The supervisor passed 95 main smoke tests, including the level sweep, and all 84 recovery tests."
+              },
+              {
+                "path": "build/hatch-rate-buttons-portrait-001/replays.tsv",
+                "detail": "All 32 promoted recordings reproduced their outcomes. Just Climb won with 10 saved against a target of 1 at step 1252. The recorded Playtest 29 return to map also reproduced."
+              },
+              {
+                "path": "docs/scratch/hatch-rate-buttons-portrait-001.md",
+                "detail": "Reports the replay results and ends with the Just Climb actions and expected results for landscape and portrait."
+              }
+            ]
+          }
+        ]
+      },
+      "accepted_at": "2026-11-29T16:08:47.793596+00:00",
+      "accepted_verification": {
+        "log": "build\\agent-runs\\20261129T155836-60748-52edadc1\\verification.log",
+        "verified_content": "f2c3f4d609e57eaa7172047af74fcd82d88e2ece976f258fcf880ffd8cb533cf"
+      }
     }
   ]
 }

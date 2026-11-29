@@ -1960,10 +1960,13 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
 #endif
     return hit ? std::optional{targets[*hit].index} : std::nullopt;
   };
+  const auto hatchRateButtonsPresented = [&] {
+    return levelLayout.portrait() && releaseControl && !menuOpen();
+  };
   const auto hatchRateTarget = [&](int x, int y) -> std::optional<app::HatchRateButton> {
-    if (!releaseControl || !backdrop || menuOpen() || portraitControlAt(x, y)) return std::nullopt;
+    if (!hatchRateButtonsPresented() || !backdrop || portraitControlAt(x, y)) return std::nullopt;
     const auto targets = hatchesAt(x, y, true);
-    return app::hatchRateButtonAt(targets, x, y, displayedCamera.width, displayedCamera.height);
+    return app::hatchRateButtonAt(levelLayout, targets, x, y);
   };
   const auto showHatchRateNotice = [&](std::size_t hatch) {
     if (!world || hatch >= world->setup().entrances.size()) return;
@@ -2929,10 +2932,13 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
                     scene->prepareHoveredSensor(highlights, camera, *windowRaster, sensor);
                   });
           }
-          const bool rateButtons = releaseControl && !menuOpen();
+          const bool rateButtons = hatchRateButtonsPresented();
+          const bool canShowHeldHatch = releaseControl && cursorInWindow && pointerFocused &&
+              !menuOpen() && !cameraDragging() && ((touchHatch && touchCursor) || releaseControl->holding());
           hatches = queries.hatches();
 #ifdef WEBOLUTION_GL_SCENE
-          if (nativeQueries && glCompositor && (levelObserver || rateButtons || (canHover && cursorInWindow))) {
+          if (nativeQueries && glCompositor &&
+              (levelObserver || rateButtons || canShowHeldHatch || (canHover && cursorInWindow))) {
             nativeHatches = hatchesAt(cursorX, cursorY, levelObserver || rateButtons);
             hatches = nativeHatches;
           }
@@ -2941,10 +2947,10 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
             std::optional<std::pair<int, int>> buttonHover;
             if (cursorInWindow) buttonHover = {cursorX, cursorY};
             layers.appendText(*runtimeFont,
-                app::layoutHatchRateButtons(camera.width, camera.height, hatches, buttonHover));
+                app::layoutHatchRateButtons(levelLayout, hatches, buttonHover));
           }
           std::optional<std::size_t> heldHatch;
-          if (releaseControl && cursorInWindow && pointerFocused && !menuOpen() && !cameraDragging()) {
+          if (canShowHeldHatch) {
             heldHatch = touchHatch && touchCursor
                 ? app::hoveredHatch(hatches, cursorX, cursorY, touchHatch)
                 : releaseControl->heldTarget(hatches, cursorX, cursorY);

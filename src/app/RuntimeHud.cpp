@@ -94,26 +94,26 @@ RateButtonGeometry rateButtonGeometry(const HatchHoverTarget& h, int direction,
 
 }  // namespace
 
-std::optional<HatchRateButton> hatchRateButtonAt(std::span<const HatchHoverTarget> targets,
-                                                 int x, int y, int width, int height) {
+std::optional<HatchRateButton> hatchRateButtonAt(LevelLayout layout,
+                                                 std::span<const HatchHoverTarget> targets, int x, int y) {
+  if (!layout.portrait()) return std::nullopt;
   for (const auto& h : targets)
     for (const int direction : {-1, 1}) {
-      const auto [textX, textY, bounds] = rateButtonGeometry(h, direction, width, height);
-      (void)textX;
-      (void)textY;
+      const auto bounds = rateButtonGeometry(h, direction, layout.width(), layout.height()).bounds;
       if (pointerOverSceneBounds(x, y, bounds[0], bounds[1], bounds[2], bounds[3]))
         return HatchRateButton{h.index, direction};
     }
   return std::nullopt;
 }
 
-std::vector<shell::HudLine> layoutHatchRateButtons(int width, int height,
+std::vector<shell::HudLine> layoutHatchRateButtons(LevelLayout layout,
                                                   std::span<const HatchHoverTarget> targets,
                                                   std::optional<std::pair<int, int>> hover) {
   std::vector<shell::HudLine> lines;
+  if (!layout.portrait()) return lines;
   for (const auto& h : targets)
     for (const int direction : {-1, 1}) {
-      const auto [x, y, bounds] = rateButtonGeometry(h, direction, width, height);
+      const auto [x, y, bounds] = rateButtonGeometry(h, direction, layout.width(), layout.height());
       const bool hovered = hover && pointerOverSceneBounds(
           hover->first, hover->second, bounds[0], bounds[1], bounds[2], bounds[3]);
       lines.push_back({direction > 0 ? std::string(kRateIncrease) : std::string(kRateDecrease),
@@ -132,13 +132,6 @@ shell::HudLine layoutExitHover(int width, int height, const PickBox& box, int sa
 void drawHatchHover(Image& image, const Image& font, const HatchHoverTarget& h,
                     std::optional<int> adjustingRate, std::optional<int> noticeRate) {
   shell::drawHud(image, font, layoutHatchHover(image.width, image.height, h, adjustingRate, noticeRate),
-                 shell::fontCells());
-}
-
-void drawHatchRateButtons(Image& image, const Image& font,
-                          std::span<const HatchHoverTarget> targets,
-                          std::optional<std::pair<int, int>> hover) {
-  shell::drawHud(image, font, layoutHatchRateButtons(image.width, image.height, targets, hover),
                  shell::fontCells());
 }
 

@@ -82,7 +82,6 @@ inline Image hatchEntryFixture(const AssetLibrary& library,
   bool overHatch = false;
   if (hoverFeedback) {
     auto hatches = backdrop.hatchHoverTargets(camera, raster);
-    app::drawHatchRateButtons(image, font, hatches, std::pair{cursorX, cursorY});
     if (const auto hit = app::hoveredHatch(hatches, cursorX, cursorY)) {
       auto& h = hatches[*hit];
       h.remaining = world.remainingFromEntrance(h.index);

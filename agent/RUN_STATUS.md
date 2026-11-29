@@ -12,14 +12,9 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 - rat-hit-sound-002: **blocked** — A lemming punched off by a rat plays the original's sound, not Ohno
 - gl-presenter-web-001: **blocked** — OpenGL phase 2b: WebGL2 presenter, Start-page renderer choice and software fallback
 - gl-perf-001: **blocked** — OpenGL performance: native GL frame cost far below software, no per-frame GPU stalls
-- hatch-rate-buttons-portrait-001: **ready** — Spawner +/- rate buttons only in the portrait layout
 
 ## Recently completed queue entries
 
-- gl-web-001: OpenGL web: the finished GL renderer on WebGL2, with the parked presenter of gl-presenter-web-001
-  Accepted: 2026-11-29T07:31:09.571483+00:00
-  Verification evidence: `build/agent-runs/20261129T071635-58980-985f597e/verification.log`
-  Verification evidence: `build\agent-runs\20261129T071635-58980-985f597e\verification.log`
 - readme-shots-001: Refresh the README screenshots after the logo, GL and portrait work
   Accepted: 2026-11-29T07:44:22.368968+00:00
   Verification evidence: `build/agent-runs/20261129T073109-58980-d1971bef/verification.log`
@@ -36,14 +31,18 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
   Accepted: 2026-11-29T09:06:16.251022+00:00
   Verification evidence: `build/agent-runs/20261129T085506-65272-d5deb472/verification.log`
   Verification evidence: `build\agent-runs\20261129T085506-65272-d5deb472\verification.log`
+- hatch-rate-buttons-portrait-001: Spawner +/- rate buttons only in the portrait layout
+  Accepted: 2026-11-29T16:08:47.793596+00:00
+  Verification evidence: `build/agent-runs/20261129T155836-60748-52edadc1/verification.log`
+  Verification evidence: `build\agent-runs\20261129T155836-60748-52edadc1\verification.log`
 
 ## Latest loop
 
-- Result: `build/agent-runs/loop-0f51ce1bd50c4c2ab4beb16da4e51dd9/result.json`
+- Result: `build/agent-runs/loop-0698212d546a4b04baf69ed47df1e4b7/result.json`
 - Status: **blocked**
-- Duration: 0h 34m 53s
-- Completed in this invocation: menu-pointer-001
-- Reason: No documented, unparked defect supports a new production task. The accepted menu-pointer-001 fix covers Playtest 31 H1 and H2 on Just Climb. Live browser confirmation is still pending. The level table records 39 of 102 human wins, and the recorded losses on How do we get up there! and Build 'em up ....then bring em down identify no new defect to fix. A reproducible failure on the current clone would unblock a scoped production task. For the parked Now You're Stalking seam, a frame or camera pose
+- Duration: 0h 12m 50s
+- Completed in this invocation: hatch-rate-buttons-portrait-001
+- Reason: No authorized production task is ready. Playtest 31 H1 and H2 were addressed by menu-pointer-001, and H3 was addressed by hatch-rate-buttons-portrait-001. The current level loop uses the same portrait condition for drawing and hit-testing the hatch buttons. The next playable-v1 dependency is a human playtest of E17_KF_1 through the ordinary map route. Playtest 30 recorded four retries and one return to the map, with a best result of 1/45 and no reproducible gameplay defect identified. A win foll
 
 ## Documentation handoff
 

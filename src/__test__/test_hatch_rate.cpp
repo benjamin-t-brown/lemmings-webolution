@@ -1,4 +1,5 @@
-// Check clicked hatch limits and the v1 recording's hatch selector.
+// Check portrait buttons, clicked hatch limits and the v1 recording's hatch selector.
+#include "app/HoverFeedback.h"
 #include "app/Replay.hpp"
 #include "assets/Box.h"
 #include "assets/LevelObjects.h"
@@ -12,6 +13,34 @@ int failures = 0;
 void check(bool ok, const char* message) {
   if (!ok) { ++failures; std::cerr << "FAIL " << message << '\n'; }
 }
+
+void rateButtonLayouts() {
+  constexpr app::LevelLayout portrait{.portraitHeight = 640};
+  constexpr app::LevelLayout landscape{};
+  constexpr app::HatchHoverTarget hatch[]{{2, 160, 185, 200, 215}};
+  const auto buttons = app::layoutHatchRateButtons(portrait, hatch);
+  check(buttons.size() == 2, "portrait shows two rate buttons per hatch");
+  check(app::layoutHatchRateButtons(landscape, hatch).empty(), "landscape shows no rate buttons");
+  if (buttons.size() != 2) return;
+
+  check(buttons[0].text == "-" && buttons[0].x < hatch[0].left &&
+        buttons[1].text == "+" && buttons[1].x > hatch[0].right,
+        "portrait buttons flank the hatch in decrease/increase order");
+  for (std::size_t i = 0; i < buttons.size(); ++i) {
+    const auto& button = buttons[i];
+    const auto hit = app::hatchRateButtonAt(portrait, hatch, button.x, button.y);
+    check(hit && hit->hatch == hatch[0].index && hit->direction == (i == 0 ? -1 : 1),
+          "portrait glyph hits the displayed hatch and rate direction");
+    check(!app::hatchRateButtonAt(landscape, hatch, button.x, button.y),
+          "the same glyph position does not take input in landscape");
+    const auto hovered = app::layoutHatchRateButtons(portrait, hatch, std::pair{button.x, button.y});
+    check(button.colour == shell::Rgb{0xE0, 0x80, 0} &&
+          hovered.size() == 2 && hovered[i].colour == shell::Rgb{255, 0, 0},
+          "portrait rate button is orange and turns red on hover");
+  }
+  if (!failures) std::cout << "portrait and landscape rate button layout and hit checks pass\n";
+}
+
 void units(const AssetLibrary& lib, const std::filesystem::path& directory) {
   const auto rates = loadReleaseRateTable(lib);
   const auto setup = sim::loadRetailLevel(lib, "MM_CLIMB_002");
@@ -146,6 +175,7 @@ void units(const AssetLibrary& lib, const std::filesystem::path& directory) {
 }
 }
 int main(int argc, char** argv) {
+  rateButtonLayouts();
   const auto game = std::getenv("WEBOLUTION_GAME_DIR");
   if (!game || argc != 2) return 2;
   const auto library = AssetLibrary::open(std::filesystem::path(game)/"lemmings.box",

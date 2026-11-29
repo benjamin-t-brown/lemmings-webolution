@@ -1662,14 +1662,14 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     int portraitHeight = -1;
     int out = 0, saved = 0, saveTarget = 0, secondsRemaining = 0;
     std::vector<shell::HudLine> lines;
-    std::vector<shell::HudGlyph> glyphs;
+    std::shared_ptr<const std::vector<shell::HudGlyph>> glyphs;
     bool panelValid = false;
     std::array<int, 9> counts{};
     std::optional<int> selectedIndex;
     bool fastForward = false;
     std::array<std::size_t, 8> poses{};
     int panelPortraitHeight = -1;
-    app::PreparedSkillPanel panel;
+    std::shared_ptr<const app::PreparedSkillPanel> panel;
   } hudCache;
   std::optional<app::PreparedLevelFrame> displayedFrame;
   std::optional<app::DisplayedFrameQueries> displayedQueries;
@@ -2829,8 +2829,9 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
               hudCache.saveTarget != hudValues.saveTarget ||
               hudCache.secondsRemaining != hudValues.secondsRemaining) {
             hudCache.lines = levelHudLines(hudCells);
-            hudCache.glyphs.clear();
-            shell::appendHudGlyphs(hudCache.glyphs, hudCache.lines, hudCells);
+            auto nextGlyphs = std::make_shared<std::vector<shell::HudGlyph>>();
+            shell::appendHudGlyphs(*nextGlyphs, hudCache.lines, hudCells);
+            hudCache.glyphs = std::move(nextGlyphs);
             hudCache.portraitHeight = levelLayout.portraitHeight;
             hudCache.out = hudValues.out;
             hudCache.saved = hudValues.saved;
@@ -3000,8 +3001,9 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
             if (!hudCache.panelValid || hudCache.panelPortraitHeight != levelLayout.portraitHeight ||
                 hudCache.counts != counts || hudCache.selectedIndex != skillSelection.selectedIndex() ||
                 hudCache.fastForward != runtimeSim.fastForward() || hudCache.poses != poses) {
-              hudCache.panel = runtimePanel->prepare(counts, skillSelection.selectedIndex(),
-                  runtimeSim.fastForward(), &*panelIconAnimation, levelLayout);
+              hudCache.panel = std::make_shared<app::PreparedSkillPanel>(runtimePanel->prepare(
+                  counts, skillSelection.selectedIndex(), runtimeSim.fastForward(),
+                  &*panelIconAnimation, levelLayout));
               hudCache.panelPortraitHeight = levelLayout.portraitHeight;
               hudCache.counts = counts;
               hudCache.selectedIndex = skillSelection.selectedIndex();
@@ -3032,7 +3034,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
             }
             for (std::size_t i = 0; i < hudIcons.size(); ++i)
               layers.draws.emplace_back(app::PreparedIconRegion{&runtimeHudIcons[i], hudIconPlacement(hudIcons[i])});
-            layers.draws.emplace_back(app::PreparedLevelLayers::Text{&*runtimeFont, hudCache.glyphs});
+            layers.draws.emplace_back(app::PreparedLevelLayers::CachedText{&*runtimeFont, hudCache.glyphs});
             if (const auto nuke = app::prepareNukeFeedback(world->nukeRequested(), nukeInput.armed(), levelLayout)) {
               for (const auto& rect : nuke->outline) layers.draws.emplace_back(rect);
               layers.appendText(*runtimeFont, std::span(&nuke->hint, 1));

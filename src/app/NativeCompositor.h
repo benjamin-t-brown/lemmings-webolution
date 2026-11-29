@@ -9,10 +9,13 @@
 
 #include <bit>
 #include <cmath>
+#include <cstdint>
 #include <format>
 #include <limits>
 #include <map>
 #include <tuple>
+#include <unordered_map>
+#include <vector>
 
 namespace webo::app {
 
@@ -28,6 +31,8 @@ class GlCompositor {
     if (program_) gl_.DeleteProgram(program_);
 #ifndef __EMSCRIPTEN__
     if (hardwareProgram_) gl_.DeleteProgram(hardwareProgram_);
+    if (hudTarget_) gl_.DeleteFramebuffers(1, &hudTarget_);
+    if (hudTexture_) gl_.DeleteTextures(1, &hudTexture_);
 #endif
     if (colour_) gl_.DeleteTextures(1, &colour_);
     if (scratch_) gl_.DeleteTextures(1, &scratch_);
@@ -51,7 +56,8 @@ class GlCompositor {
     enable_ = WEBO_GL_ENTRY(Enable, decltype(enable_));
     blend_ = WEBO_GL_ENTRY(BlendFuncSeparate, decltype(blend_));
     equation_ = WEBO_GL_ENTRY(BlendEquationSeparate, decltype(equation_));
-    if (!enable_ || !blend_ || !equation_)
+    clearBufferfv_ = WEBO_GL_ENTRY(ClearBufferfv, PFNGLCLEARBUFFERFVPROC);
+    if (!enable_ || !blend_ || !equation_ || !clearBufferfv_)
       return std::unexpected("OpenGL compositor blending is unavailable");
 #endif
     if (!location_ || !one_ || !four_ || !depthWords_ || !copy_ || !blit_)
@@ -62,6 +68,10 @@ class GlCompositor {
     gl_.GenFramebuffers(1, &target_);
     gl_.GenVertexArrays(1, &vao_);
     for (auto* handle : {&colour_, &scratch_, &iconTaps_, &hover_, &highlightOwners_}) *handle = newTexture();
+#ifndef __EMSCRIPTEN__
+    gl_.GenFramebuffers(1, &hudTarget_);
+    hudTexture_ = newTexture();
+#endif
 #ifdef __EMSCRIPTEN__
     emptyColour_ = newTexture();
     gl_.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
@@ -117,6 +127,7 @@ class GlCompositor {
     cachedHoverWidth_ = cachedHoverHeight_ = 0;
     cachedHighlightOwners_.clear();
 #ifndef __EMSCRIPTEN__
+    invalidateHudCache();
     if (targetColour_ && targetColour_ != colour_) {
       gl_.BindFramebuffer(GL_DRAW_FRAMEBUFFER, target_);
       gl_.FramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
@@ -166,6 +177,9 @@ class GlCompositor {
 #endif
     bind(3, iconTaps_);
     bind(5, highlightOwners_);
+    boundUnit0_ = 0;
+    boundUnit3_ = iconTaps_;
+    hasUniformState_ = false;
     highlights_ = scene.highlights != 0;
     depth_ = scene.depth != 0;
     depth64_ = scene.depth64;
@@ -179,6 +193,7 @@ class GlCompositor {
         gl_.ActiveTexture(GL_TEXTURE0);
         if (!cache.texture) cache.texture = newTexture();
         upload(cache.texture, *page.image);
+        boundUnit0_ = cache.texture;
         cache.image = page.image;
         cache.revision = page.revision;
       }
@@ -186,7 +201,10 @@ class GlCompositor {
     } else if (scene.colour && drawBase) {
       rect(full, Replace, Scene, scene.colour);
     }
-    for (const auto& layer : layers.draws) std::visit([this](const auto& item) { draw(item); }, layer);
+#ifndef __EMSCRIPTEN__
+    if (!(hardware_ && output && composeWithHudCache(layers)))
+#endif
+      for (const auto& layer : layers.draws) std::visit([this](const auto& item) { draw(item); }, layer);
     gl_.ActiveTexture(GL_TEXTURE0);
     gl_.BindFramebuffer(GL_FRAMEBUFFER, 0);
     gl_.Disable(GL_BLEND);
@@ -232,7 +250,7 @@ class GlCompositor {
 
  private:
   struct Rect { int left, top, width, height; };
-  enum Blend { Replace, SolidRgb, IconAlpha, TruncateRgb, RoundRgb, GlyphAlpha, AddRgb, AddAlpha, Caption };
+  enum Blend { Replace, SolidRgb, IconAlpha, TruncateRgb, RoundRgb, GlyphAlpha, AddRgb, AddAlpha, Caption, Premult };
   enum Sample { Constant, Point, IconTaps, Scene, Plate, SceneHighlights };
 
   std::expected<void, std::string> selectProgram(bool hardware) {
@@ -311,11 +329,12 @@ class GlCompositor {
   }
 
   GLuint texture(const Image& image) {
-    gl_.ActiveTexture(GL_TEXTURE0);
     auto [it, inserted] = assets_.try_emplace(&image, 0);
     if (inserted) {
+      gl_.ActiveTexture(GL_TEXTURE0);
       it->second = newTexture();
       upload(it->second, image);
+      boundUnit0_ = it->second;
     }
     return it->second;
   }
@@ -355,14 +374,27 @@ class GlCompositor {
 #endif
     }
 #ifndef __EMSCRIPTEN__
+    if (renderingHud_) {
+      hudBounds_[0] = std::min(hudBounds_[0], left);
+      hudBounds_[1] = std::min(hudBounds_[1], top);
+      hudBounds_[2] = std::max(hudBounds_[2], right);
+      hudBounds_[3] = std::max(hudBounds_[3], bottom);
+    }
     if (hardware_ && blend != previousBlend_) {
       previousBlend_ = blend;
       if (blend == Replace) {
         gl_.Disable(GL_BLEND);
+      } else if (renderingHud_) {
+        enable_(GL_BLEND);
+        equation_(GL_FUNC_ADD, GL_FUNC_ADD);
+        if (blend == SolidRgb) blend_(GL_ONE, GL_ZERO, GL_ONE, GL_ZERO);
+        else if (blend == AddRgb || blend == AddAlpha) blend_(GL_ONE, GL_ONE, GL_ZERO, GL_ONE);
+        else blend_(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
       } else {
         enable_(GL_BLEND);
         equation_(GL_FUNC_ADD, blend == IconAlpha ? GL_MAX : GL_FUNC_ADD);
-        if (blend == SolidRgb) blend_(GL_ONE, GL_ZERO, GL_ZERO, GL_ONE);
+        if (blend == Premult) blend_(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+        else if (blend == SolidRgb) blend_(GL_ONE, GL_ZERO, GL_ZERO, GL_ONE);
         else if (blend == AddRgb || blend == AddAlpha) blend_(GL_ONE, GL_ONE, GL_ZERO, GL_ONE);
         else blend_(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
       }
@@ -373,14 +405,30 @@ class GlCompositor {
 #ifdef __EMSCRIPTEN__
     if (!source) source = emptyColour_;
 #endif
-    bind(0, source);
+    if (boundUnit0_ != source) {
+      bind(0, source);
+      boundUnit0_ = source;
+    }
     gl_.Viewport(left, height_ - bottom, right - left, bottom - top);
     four_(uniforms_.dest, dest.left, dest.top, dest.width, dest.height);
     four_(uniforms_.source, from.left, from.top, from.width, from.height);
     const int depthMode = depth_ && depth ? (depth64_ ? 2 : 1) : 0;
-    four_(uniforms_.state, blend, sample, height_, depthMode);
-    four_(uniforms_.ink, rgb[0], rgb[1], rgb[2], alpha);
-    one_(uniforms_.caption, scale);
+    const int shaderBlend = blend == Premult ? Replace : blend;
+    const std::array<int, 4> nextState{shaderBlend, sample, height_, depthMode};
+    const std::array<int, 4> nextInk{rgb[0], rgb[1], rgb[2], alpha};
+    if (!hasUniformState_ || nextState != lastState_) {
+      four_(uniforms_.state, nextState[0], nextState[1], nextState[2], nextState[3]);
+      lastState_ = nextState;
+    }
+    if (!hasUniformState_ || nextInk != lastInk_) {
+      four_(uniforms_.ink, nextInk[0], nextInk[1], nextInk[2], nextInk[3]);
+      lastInk_ = nextInk;
+    }
+    if (!hasUniformState_ || scale != lastCaption_) {
+      one_(uniforms_.caption, scale);
+      lastCaption_ = scale;
+    }
+    hasUniformState_ = true;
     if (depthMode) {
       const double value = hardware_ ? (*depth - depthMinimum_) * depthScale_ : *depth;
       auto stored = static_cast<float>(value);
@@ -412,6 +460,14 @@ class GlCompositor {
 
   void draw(const PreparedLevelLayers::Text& draw) { glyphs(*draw.font, draw.glyphs); }
 
+  void draw(const PreparedLevelLayers::CachedText& draw) {
+    if (draw.glyphs) glyphs(*draw.font, *draw.glyphs);
+  }
+
+  void draw(const std::shared_ptr<const PreparedSkillPanel>& panel) {
+    if (panel) draw(*panel);
+  }
+
   void draw(const PreparedSkillIcon& draw) {
     const auto& f = draw.frame;
     if (!f.width || !f.height) return;
@@ -422,8 +478,11 @@ class GlCompositor {
     if (width <= 0 || height <= 0) return;
     const IconTapKey key{r.left, r.top, r.right, r.bottom, f.uLeft, f.uTop, f.uRight, f.uBottom,
                          f.left, f.top, f.right, f.bottom, sheet.width, sheet.height};
-    auto [it, inserted] = iconTapCache_.try_emplace(key, 0);
-    if (inserted) {
+    GLuint tapTexture = 0;
+    for (const auto& entry : iconTapCache_) {
+      if (entry.first == key) { tapTexture = entry.second; break; }
+    }
+    if (!tapTexture) {
       // The SPR UV endpoints are binary64. Preserve the CPU floor at texel
       // boundaries with independent X/Y taps, leaving sampling and blend on GL.
       taps_.assign(std::max(width, height), {});
@@ -437,12 +496,15 @@ class GlCompositor {
         taps_[y][1] = std::clamp(int(std::floor((f.uTop + v * (f.uBottom - f.uTop)) * sheet.height)),
                                 int(f.top), int(f.bottom) - 1);
       }
-      it->second = newTexture();
-      bind(3, it->second);
+      tapTexture = newTexture();
+      bind(3, tapTexture);
+      boundUnit3_ = tapTexture;
       gl_.TexImage2D(GL_TEXTURE_2D, 0, GL_RG32I, int(taps_.size()), 1, 0, GL_RG_INTEGER, GL_INT, taps_.data());
       profile::glGeometryUpload(profile::HudUpload, taps_.size() * sizeof(taps_[0]));
-    } else {
-      bind(3, it->second);
+      iconTapCache_.emplace_back(key, tapTexture);
+    } else if (boundUnit3_ != tapTexture) {
+      bind(3, tapTexture);
+      boundUnit3_ = tapTexture;
     }
     rect({left, top, width, height}, sheet.alpha == AlphaMode::Additive ? AddRgb : RoundRgb,
          IconTaps, texture(sheet));
@@ -509,6 +571,7 @@ class GlCompositor {
         addHoverRgb(hoverBytes_.data() + (std::size_t(y) * width + x) * 4, fragment.rgb.data());
       }
       bind(0, hover_);
+      boundUnit0_ = hover_;
       gl_.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, hoverBytes_.data());
       profile::glGeometryUpload(profile::HudUpload, hoverBytes_.size());
       cachedHoverRect_ = {left, top, width, height};
@@ -545,18 +608,18 @@ class GlCompositor {
   AlphaMode alpha_ = AlphaMode::Opaque;
   struct Page { const Image* image = nullptr; std::uint64_t revision = 0; GLuint texture = 0; };
   std::map<shell::Screen, Page> pages_;
-  std::map<const Image*, GLuint> assets_;
+  std::unordered_map<const Image*, GLuint> assets_;
   struct IconTapKey {
     double left, top, right, bottom, uLeft, uTop, uRight, uBottom;
-    int fLeft, fTop, fRight, fBottom, sheetW, sheetH;
-    bool operator<(const IconTapKey& o) const {
-      return std::tie(left, top, right, bottom, uLeft, uTop, uRight, uBottom,
-                      fLeft, fTop, fRight, fBottom, sheetW, sheetH) <
-             std::tie(o.left, o.top, o.right, o.bottom, o.uLeft, o.uTop, o.uRight, o.uBottom,
-                      o.fLeft, o.fTop, o.fRight, o.fBottom, o.sheetW, o.sheetH);
-    }
+    std::uint32_t fLeft, fTop, fRight, fBottom;
+    int sheetW, sheetH;
+    bool operator==(const IconTapKey&) const = default;
   };
-  std::map<IconTapKey, GLuint> iconTapCache_;
+  std::vector<std::pair<IconTapKey, GLuint>> iconTapCache_;
+  GLuint boundUnit0_ = 0, boundUnit3_ = 0;
+  bool hasUniformState_ = false;
+  std::array<int, 4> lastState_{}, lastInk_{};
+  int lastCaption_ = 0;
   std::vector<std::array<int, 2>> taps_;
   std::vector<std::uint8_t> hoverBytes_;
   std::vector<HoverFragment> cachedHoverFragments_;
@@ -573,17 +636,171 @@ class GlCompositor {
   decltype(&::glCopyTexSubImage2D) copy_ = nullptr;
   PFNGLBLITFRAMEBUFFERPROC blit_ = nullptr;
 #ifndef __EMSCRIPTEN__
+  using CachedHudKey = std::variant<std::shared_ptr<const PreparedSkillPanel>, PreparedIconRegion,
+      shell::ScreenRect, PreparedLevelLayers::CachedText, PreparedLevelLayers::Text>;
+
+  void invalidateHudCache() {
+    hudCacheValid_ = false;
+    hudCacheKeys_.clear();
+    hudBounds_ = {};
+  }
+
+  static bool sameGlyph(const shell::HudGlyph& a, const shell::HudGlyph& b) {
+    return a.source.x == b.source.x && a.source.y == b.source.y &&
+           a.source.width == b.source.width && a.x == b.x && a.y == b.y &&
+           a.colour == b.colour && a.height == b.height &&
+           a.comparisonDepth == b.comparisonDepth &&
+           a.scaledWidth == b.scaledWidth && a.scaledHeight == b.scaledHeight;
+  }
+
+  static bool noDepthComparison(std::span<const shell::HudGlyph> glyphs) {
+    for (const auto& g : glyphs)
+      if (g.comparisonDepth.has_value()) return false;
+    return true;
+  }
+
+  static bool isCacheableHudItem(const PreparedLevelLayers::Draw& item) {
+    if (const auto* panel = std::get_if<std::shared_ptr<const PreparedSkillPanel>>(&item))
+      return !*panel || noDepthComparison((*panel)->digits);
+    if (std::holds_alternative<PreparedIconRegion>(item) ||
+        std::holds_alternative<shell::ScreenRect>(item))
+      return true;
+    if (const auto* cached = std::get_if<PreparedLevelLayers::CachedText>(&item))
+      return !cached->glyphs || noDepthComparison(*cached->glyphs);
+    if (const auto* text = std::get_if<PreparedLevelLayers::Text>(&item))
+      return noDepthComparison(text->glyphs);
+    return false;
+  }
+
+  static bool matchesHudKey(const CachedHudKey& key, const PreparedLevelLayers::Draw& item) {
+    if (const auto* p = std::get_if<std::shared_ptr<const PreparedSkillPanel>>(&key)) {
+      const auto* other = std::get_if<std::shared_ptr<const PreparedSkillPanel>>(&item);
+      return other && *p == *other;
+    }
+    if (const auto* p = std::get_if<PreparedIconRegion>(&key)) {
+      const auto* other = std::get_if<PreparedIconRegion>(&item);
+      return other && p->texture == other->texture && p->placement == other->placement;
+    }
+    if (const auto* p = std::get_if<shell::ScreenRect>(&key)) {
+      const auto* other = std::get_if<shell::ScreenRect>(&item);
+      return other && p->bounds == other->bounds && p->colour == other->colour &&
+             p->opaqueAlpha == other->opaqueAlpha;
+    }
+    if (const auto* p = std::get_if<PreparedLevelLayers::CachedText>(&key)) {
+      const auto* other = std::get_if<PreparedLevelLayers::CachedText>(&item);
+      return other && p->font == other->font && p->glyphs == other->glyphs;
+    }
+    if (const auto* p = std::get_if<PreparedLevelLayers::Text>(&key)) {
+      const auto* other = std::get_if<PreparedLevelLayers::Text>(&item);
+      if (!other || p->font != other->font || p->glyphs.size() != other->glyphs.size()) return false;
+      for (std::size_t i = 0; i < p->glyphs.size(); ++i)
+        if (!sameGlyph(p->glyphs[i], other->glyphs[i])) return false;
+      return true;
+    }
+    return false;
+  }
+
+  bool matchesHudCache(std::span<const PreparedLevelLayers::Draw> slice) const {
+    if (hudCacheKeys_.size() != slice.size()) return false;
+    for (std::size_t i = 0; i < slice.size(); ++i)
+      if (!matchesHudKey(hudCacheKeys_[i], slice[i])) return false;
+    return true;
+  }
+
+  void storeHudCache(std::span<const PreparedLevelLayers::Draw> slice) {
+    hudCacheKeys_.clear();
+    hudCacheKeys_.reserve(slice.size());
+    for (const auto& item : slice) {
+      if (const auto* p = std::get_if<std::shared_ptr<const PreparedSkillPanel>>(&item))
+        hudCacheKeys_.emplace_back(*p);
+      else if (const auto* p = std::get_if<PreparedIconRegion>(&item))
+        hudCacheKeys_.emplace_back(*p);
+      else if (const auto* p = std::get_if<shell::ScreenRect>(&item))
+        hudCacheKeys_.emplace_back(*p);
+      else if (const auto* p = std::get_if<PreparedLevelLayers::CachedText>(&item))
+        hudCacheKeys_.emplace_back(*p);
+      else if (const auto* p = std::get_if<PreparedLevelLayers::Text>(&item))
+        hudCacheKeys_.emplace_back(*p);
+    }
+  }
+
+  bool composeWithHudCache(const PreparedLevelLayers& layers) {
+    std::size_t hudStart = 0;
+    for (std::size_t i = 0; i < layers.draws.size(); ++i) {
+      if (std::holds_alternative<std::vector<HoverFragment>>(layers.draws[i]) ||
+          std::holds_alternative<std::vector<SceneHighlightId>>(layers.draws[i]))
+        hudStart = i + 1;
+    }
+    // Anchor at the skill panel so intermittent pre-panel hover/rate items
+    // do not invalidate the cached panel+counters layer.
+    for (std::size_t i = hudStart; i < layers.draws.size(); ++i) {
+      if (std::holds_alternative<std::shared_ptr<const PreparedSkillPanel>>(layers.draws[i])) {
+        hudStart = i;
+        break;
+      }
+    }
+    std::size_t hudEnd = hudStart;
+    while (hudEnd < layers.draws.size() && isCacheableHudItem(layers.draws[hudEnd])) ++hudEnd;
+    if (hudEnd - hudStart < 2 &&
+        !(hudEnd > hudStart &&
+          std::holds_alternative<std::shared_ptr<const PreparedSkillPanel>>(layers.draws[hudStart])))
+      return false;
+
+    for (std::size_t i = 0; i < hudStart; ++i)
+      std::visit([this](const auto& item) { draw(item); }, layers.draws[i]);
+
+    const std::span<const PreparedLevelLayers::Draw> hudSlice(
+        layers.draws.data() + hudStart, hudEnd - hudStart);
+    if (!hudCacheValid_ || hudWidth_ != width_ || hudHeight_ != height_ || !matchesHudCache(hudSlice)) {
+      gl_.BindFramebuffer(GL_FRAMEBUFFER, hudTarget_);
+      if (hudWidth_ != width_ || hudHeight_ != height_) {
+        gl_.ActiveTexture(GL_TEXTURE0);
+        allocateColour(hudTexture_, width_, height_);
+        boundUnit0_ = hudTexture_;
+        gl_.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, hudTexture_, 0);
+        hudWidth_ = width_;
+        hudHeight_ = height_;
+      }
+      static constexpr std::array<GLfloat, 4> kClearZero{0.f, 0.f, 0.f, 0.f};
+      clearBufferfv_(GL_COLOR, 0, kClearZero.data());
+      previousBlend_ = -1;
+      renderingHud_ = true;
+      hudBounds_ = {width_, height_, 0, 0};
+      for (const auto& item : hudSlice) std::visit([this](const auto& drawItem) { draw(drawItem); }, item);
+      renderingHud_ = false;
+      storeHudCache(hudSlice);
+      hudCacheValid_ = true;
+      gl_.BindFramebuffer(GL_FRAMEBUFFER, target_);
+      previousBlend_ = -1;
+    }
+
+    if (hudBounds_[0] < hudBounds_[2] && hudBounds_[1] < hudBounds_[3]) {
+      const Rect area{hudBounds_[0], hudBounds_[1], hudBounds_[2] - hudBounds_[0],
+                      hudBounds_[3] - hudBounds_[1]};
+      rect(area, Premult, Point, hudTexture_, area);
+    }
+
+    for (std::size_t i = hudEnd; i < layers.draws.size(); ++i)
+      std::visit([this](const auto& item) { draw(item); }, layers.draws[i]);
+    return true;
+  }
+
   GLuint hardwareProgram_ = 0;
   bool hardwareValidated_ = false, hardwareBlitValidated_ = false;
   Uniforms hardwareUniforms_{};
   decltype(&::glEnable) enable_ = nullptr;
   PFNGLBLENDFUNCSEPARATEPROC blend_ = nullptr;
   PFNGLBLENDEQUATIONSEPARATEPROC equation_ = nullptr;
+  PFNGLCLEARBUFFERFVPROC clearBufferfv_ = nullptr;
   int previousBlend_ = -1;
   GLuint targetColour_ = 0;
+  GLuint hudTarget_ = 0, hudTexture_ = 0;
   int colourWidth_ = 0, colourHeight_ = 0, scratchWidth_ = 0, scratchHeight_ = 0;
-  bool snapshotReady_ = false;
+  int hudWidth_ = 0, hudHeight_ = 0;
+  bool snapshotReady_ = false, hudCacheValid_ = false, renderingHud_ = false;
+  std::array<int, 4> hudBounds_{};
   std::vector<Rect> dirty_;
+  std::vector<CachedHudKey> hudCacheKeys_;
   PFNGLTEXTUREBARRIERPROC textureBarrier_ = nullptr;
 #endif
 };

@@ -61,7 +61,7 @@ void main() {
   } else if (sampleMode == 4) {
     int numerator = offset.x * sourceRect.z;
     int width = destinationRect.z;
-    ivec2 tap = ivec2(numerator / width, offset.y);
+    ivec2 tap = ivec2(numerator / width, offset.y * sourceRect.w / destinationRect.w);
     int rem = numerator % width;
     ivec4 a = bytes(texelFetch(sourceImage, tap, 0));
     tap.x = min(tap.x + 1, sourceRect.z - 1);

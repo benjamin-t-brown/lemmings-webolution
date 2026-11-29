@@ -160,8 +160,10 @@ class GlProgramCache {
  public:
   explicit GlProgramCache(const GlFunctions& gl) : gl_(gl) {}
   ~GlProgramCache() {
-    if (context_.ownsCurrent())
+    if (context_.ownsCurrent()) {
       for (const auto& entry : entries_) gl_.DeleteProgram(entry.program);
+      for (const auto& shader : shaders_) gl_.DeleteShader(shader.shader);
+    }
   }
   GlProgramCache(const GlProgramCache&) = delete;
   GlProgramCache& operator=(const GlProgramCache&) = delete;
@@ -169,15 +171,53 @@ class GlProgramCache {
   std::expected<GLuint, std::string> link(std::string vertex, std::string fragment) {
     for (const auto& entry : entries_)
       if (entry.vertex == vertex && entry.fragment == fragment) return entry.program;
-    auto program = linkGlProgram(gl_, vertex, fragment);
-    if (program) entries_.push_back({std::move(vertex), std::move(fragment), *program});
+    const auto vs = compile(GL_VERTEX_SHADER, "vertex", vertex);
+    if (!vs) return std::unexpected(vs.error());
+    const auto fs = compile(GL_FRAGMENT_SHADER, "fragment", fragment);
+    if (!fs) return std::unexpected(fs.error());
+    const auto program = gl_.CreateProgram();
+    if (!program) return std::unexpected("OpenGL could not create a program");
+    gl_.AttachShader(program, *vs);
+    gl_.AttachShader(program, *fs);
+    gl_.LinkProgram(program);
+    GLint linked = GL_FALSE;
+    gl_.GetProgramiv(program, GL_LINK_STATUS, &linked);
+    if (linked != GL_TRUE) {
+      char log[4096]{};
+      gl_.GetProgramInfoLog(program, sizeof(log), nullptr, log);
+      gl_.DeleteProgram(program);
+      return std::unexpected(std::string("OpenGL program: ") + log);
+    }
+    entries_.push_back({std::move(vertex), std::move(fragment), program});
     return program;
   }
 
  private:
+  std::expected<GLuint, std::string> compile(GLenum type, const char* name, const std::string& source) {
+    for (const auto& entry : shaders_)
+      if (entry.type == type && entry.source == source) return entry.shader;
+    const GLuint shader = gl_.CreateShader(type);
+    if (!shader) return std::unexpected(std::string("OpenGL could not create the ") + name + " shader");
+    const auto* code = source.c_str();
+    gl_.ShaderSource(shader, 1, &code, nullptr);
+    gl_.CompileShader(shader);
+    GLint compiled = GL_FALSE;
+    gl_.GetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
+    if (compiled != GL_TRUE) {
+      char log[4096]{};
+      gl_.GetShaderInfoLog(shader, sizeof(log), nullptr, log);
+      gl_.DeleteShader(shader);
+      return std::unexpected(std::string("OpenGL ") + name + " shader: " + log);
+    }
+    shaders_.push_back({type, source, shader});
+    return shader;
+  }
+
+  struct ShaderEntry { GLenum type; std::string source; GLuint shader; };
   struct Entry { std::string vertex, fragment; GLuint program; };
   const GlFunctions& gl_;
   CurrentGlContext context_;
+  std::vector<ShaderEntry> shaders_;
   std::vector<Entry> entries_;
 };
 }  // namespace webo::app

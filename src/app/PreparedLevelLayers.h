@@ -6,6 +6,7 @@
 #include "app/SoundMenu.h"
 #include "shell/PauseCaption.h"
 
+#include <memory>
 #include <utility>
 #include <variant>
 
@@ -18,8 +19,13 @@ struct PreparedLevelLayers {
     const Image* font;
     std::vector<shell::HudGlyph> glyphs;
   };
-  using Draw = std::variant<std::vector<HoverFragment>, PreparedSkillPanel, PreparedIconRegion,
-      Text, shell::ScreenRect, PreparedEntryCue, shell::PreparedMenuRows, SoundMenu::Prepared,
+  struct CachedText {
+    const Image* font;
+    std::shared_ptr<const std::vector<shell::HudGlyph>> glyphs;
+  };
+  using Draw = std::variant<std::vector<HoverFragment>, PreparedSkillPanel,
+      std::shared_ptr<const PreparedSkillPanel>, PreparedIconRegion,
+      Text, CachedText, shell::ScreenRect, PreparedEntryCue, shell::PreparedMenuRows, SoundMenu::Prepared,
       const Image*, shell::CaptionParams, std::vector<SceneHighlightId>>;
   std::vector<Draw> draws;
 
@@ -37,8 +43,14 @@ struct PreparedLevelLayers {
       std::span<const SceneHighlightPixel> highlights;
       void operator()(const std::vector<HoverFragment>& draw) const { drawHoverFragments(image, draw); }
       void operator()(const PreparedSkillPanel& draw) const { draw.draw(image); }
+      void operator()(const std::shared_ptr<const PreparedSkillPanel>& draw) const {
+        if (draw) draw->draw(image);
+      }
       void operator()(const PreparedIconRegion& draw) const { compositeIconRegion(image, *draw.texture, draw.placement); }
       void operator()(const Text& draw) const { shell::drawHudGlyphs(image, *draw.font, draw.glyphs, depth); }
+      void operator()(const CachedText& draw) const {
+        if (draw.glyphs) shell::drawHudGlyphs(image, *draw.font, *draw.glyphs, depth);
+      }
       void operator()(const shell::ScreenRect& draw) const { shell::drawScreenRect(image, draw); }
       void operator()(const PreparedEntryCue& draw) const { drawEntryStartCue(image, draw); }
       void operator()(const shell::PreparedMenuRows& draw) const { shell::drawMenuRows(image, draw); }

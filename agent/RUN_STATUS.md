@@ -12,17 +12,12 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 - rat-hit-sound-002: **blocked** — A lemming punched off by a rat plays the original's sound, not Ohno
 - gl-presenter-web-001: **blocked** — OpenGL phase 2b: WebGL2 presenter, Start-page renderer choice and software fallback
 - gl-perf-001: **blocked** — OpenGL performance: native GL frame cost far below software, no per-frame GPU stalls
-- menu-logo-001: **ready** — Menu logo reads WEBOLUTION instead of REVOLUTION in the same lettering
 - portrait-map-results-001: **ready** — Phone portrait: level-select map with enlarged node touch targets, and portrait results screen
 - gl-web-001: **ready** — OpenGL web: the finished GL renderer on WebGL2, with the parked presenter of gl-presenter-web-001
 - readme-shots-001: **ready** — Refresh the README screenshots after the logo, GL and portrait work
 
 ## Recently completed queue entries
 
-- gl-default-001: OpenGL default: GL first on native, software only as a last-resort fallback
-  Accepted: 2026-11-28T06:48:22.026068+00:00
-  Verification evidence: `build/agent-runs/20261128T064213-25872-e0f596d7/verification.log`
-  Verification evidence: `build\agent-runs\20261128T064213-25872-e0f596d7\verification.log`
 - gl-perf-002: OpenGL performance: ordinary GL play on normal GPU drawing, exact path as comparison mode
   Accepted: 2026-11-28T08:07:28.315791+00:00
   Verification evidence: `build/agent-runs/20261128T074803-58536-fbe24e49/verification.log`
@@ -38,14 +33,18 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 - gl-perf-005: OpenGL performance: resident scene pass 3, layout sizing, queries, HUD and final limits
   Accepted: 2026-11-29T05:43:53.570308+00:00
   Verification evidence: `build/agent-runs/20261129T035312-13000-17b0db99/verification.log`
+- menu-logo-001: Menu logo reads WEBOLUTION instead of REVOLUTION in the same lettering
+  Accepted: 2026-11-29T06:04:52.127349+00:00
+  Verification evidence: `build/agent-runs/20261129T054451-21120-ab7ae27d/verification.log`
+  Verification evidence: `build\agent-runs\20261129T054451-21120-ab7ae27d\verification.log`
 
 ## Latest loop
 
-- Result: `build/agent-runs/loop-4e2be6a821b549ae864fcb60a539724b/result.json`
+- Result: `build/agent-runs/loop-0fb345b79d3c49da9a53cb91468f6996/result.json`
 - Status: **interrupted**
-- Duration: 1h 45m 39s
-- Completed in this invocation: none
-- Reason: Worker stopped; inspect build/agent-runs/20261129T044848-13000-2e115818
+- Duration: 0h 35m 20s
+- Completed in this invocation: menu-logo-001
+- Reason: Worker stopped; inspect build/agent-runs/20261129T060452-21120-8de9c506
 
 ## Documentation handoff
 

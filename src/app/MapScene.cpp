@@ -6,6 +6,7 @@
 #include "shell/HudText.h"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <limits>
@@ -314,6 +315,22 @@ std::expected<MapScene, std::string> MapScene::build(const AssetLibrary& lib, co
     dst[3]=(src[0]==0 && src[1]==0 && src[2]==0)?0:255;
   }
   scene.mask_=std::move(mask->pixels); scene.maskBackground_=mask->background;
+  std::array<double, 102> sumX{}, sumY{};
+  std::array<int, 102> count{};
+  for (int y = 0; y < 480; ++y) {
+    for (int x = 0; x < 640; ++x) {
+      const auto index = scene.mask_[static_cast<std::size_t>(y) * 640 + x];
+      if (index != scene.maskBackground_ && index < 102) {
+        sumX[index] += x + 0.5;
+        sumY[index] += y + 0.5;
+        ++count[index];
+      }
+    }
+  }
+  for (std::size_t i = 0; i < 102; ++i) {
+    if (count[i] > 0) scene.nodeCenters_[i] = {sumX[i] / count[i], sumY[i] / count[i]};
+    else scene.nodeCenters_[i] = {static_cast<double>(kRecords[i][0]), static_cast<double>(kRecords[i][1])};
+  }
   for(std::size_t i=0;i<102;++i) {
     const auto group=kMapping[i][0], slot=kMapping[i][1];
     if(group<0 || slot<0 || static_cast<std::size_t>(group)>=levels->groups.size() ||
@@ -377,6 +394,34 @@ std::optional<std::size_t> MapScene::pickNode(int x, int y) const {
   return node;
 }
 
+std::optional<std::size_t> MapScene::pickPortraitNode(
+    int x, int y, int mapLeft, int mapTop, int mapWidth, int mapHeight, int targetSize) const {
+  if (mapWidth <= 0 || mapHeight <= 0 || targetSize <= 0) return std::nullopt;
+  // Half-pixel margin guarantees every integer pixel along a 48 CSS px box edge hits.
+  const double half = targetSize * 0.5 + 0.5;
+  std::optional<std::size_t> best;
+  double bestDist2 = std::numeric_limits<double>::infinity();
+  for (std::size_t i = 0; i < states_.size(); ++i) {
+    if ((states_[i] != 2 && states_[i] != 3) || !levelForNode(i)) continue;
+    const double cx = mapLeft + nodeCenters_[i][0] * mapWidth / 640.0;
+    const double cy = mapTop + nodeCenters_[i][1] * mapHeight / 480.0;
+    const double dx = static_cast<double>(x) - cx;
+    const double dy = static_cast<double>(y) - cy;
+    if (std::abs(dx) > half || std::abs(dy) > half) continue;
+    const double dist2 = dx * dx + dy * dy;
+    if (!best || dist2 < bestDist2) {
+      best = i;
+      bestDist2 = dist2;
+    }
+  }
+  return best;
+}
+
+std::array<double, 2> MapScene::nodeCenter(std::size_t node) const {
+  if (node >= nodeCenters_.size()) return {0.0, 0.0};
+  return nodeCenters_[node];
+}
+
 std::optional<std::string> MapScene::levelForNode(std::size_t node) const {
   if(node>=levelIds_.size() || levelIds_[node].empty() || levelIds_[node]=="blank") return std::nullopt;
   return levelIds_[node];
@@ -412,5 +457,32 @@ void MapScene::drawHover(Image& target, const Image& font, std::size_t node) con
     compositeIconRegion(target, clock_, {0,60,0,0,28,31});
   }
   // Provisional clone text uses the integer alpha blit.
+}
+
+void MapScene::drawPortraitHover(Image& target, const Image& font, std::size_t node,
+                                 int topY, int width) const {
+  if (topY < 0) {
+    drawHover(target, font, node);
+    return;
+  }
+  const auto block = hoverTextForNode(node);
+  if (!block) return;
+  const auto& cells = shell::fontCells();
+  constexpr shell::Rgb shadow{0, 0, 0}, white{255, 255, 255}, gold{255, 216, 120};
+  const int x0 = shell::labelLeft((*block)[0], cells, width);
+  const int x1 = shell::labelLeft((*block)[1], cells, width);
+  const int timeWidth = shell::textWidth((*block)[2], cells);
+  const int clockX = (width - (clock_.width + 6 + timeWidth)) / 2;
+  const int x2 = clockX + clock_.width + 6;
+  const std::array<shell::HudLine, 6> lines{{
+      {(*block)[0], x0 + 2, topY + 2, shadow},
+      {(*block)[0], x0, topY, white},
+      {(*block)[1], x1 + 2, topY + 31, shadow},
+      {(*block)[1], x1, topY + 29, gold},
+      {(*block)[2], x2 + 2, topY + 62, shadow},
+      {(*block)[2], x2, topY + 60, white},
+  }};
+  shell::drawHud(target, font, lines, cells);
+  compositeIconRegion(target, clock_, {clockX, topY + 60, 0, 0, clock_.width, clock_.height});
 }
 }  // namespace webo::app

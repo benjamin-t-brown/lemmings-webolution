@@ -40,7 +40,9 @@ bool supportsPortrait(shell::Screen screen) {
     case shell::Screen::Confirm:
     case shell::Screen::Language:
     case shell::Screen::SoundOptions:
-    case shell::Screen::KeyboardShortcuts: return true;
+    case shell::Screen::KeyboardShortcuts:
+    case shell::Screen::Map:
+    case shell::Screen::Results: return true;
     default: return false;
   }
 }
@@ -128,7 +130,8 @@ std::expected<std::optional<std::string>, std::string> runFrontendWindow(
   int portraitTextureHeight = 0;
   const auto updateViewport = [&] {
     auto wanted = webCanvasLayout(supportsPortrait(session.screen()) && !portraitUnavailable);
-    if (wanted.portraitHeight == viewport.portraitHeight) return;
+    if (wanted.portraitHeight == viewport.portraitHeight &&
+        wanted.portraitCssWidth == viewport.portraitCssWidth) return;
     if (wanted.portrait() && portraitTextureHeight != wanted.height()) {
       portraitTexture.reset(SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING,
                                               wanted.width(), wanted.height()));
@@ -163,10 +166,10 @@ std::expected<std::optional<std::string>, std::string> runFrontendWindow(
       session.click(session.pointerX(), session.pointerY(), viewport);
     } else if (event.type == SDL_KEYDOWN && !event.key.repeat) {
       const auto key = event.key.keysym.sym;
-      if (key == SDLK_RETURN) session.pressReturn();
+      if (key == SDLK_RETURN) session.pressReturn(viewport);
       else if (key == SDLK_ESCAPE && session.screen() == shell::Screen::Language)
         session.pressEscape();
-      else if (key == SDLK_UP || key == SDLK_DOWN) session.moveMenuFocus(key == SDLK_UP ? -1 : 1);
+      else if (key == SDLK_UP || key == SDLK_DOWN) session.moveMenuFocus(key == SDLK_UP ? -1 : 1, viewport);
     }
   };
   while (running && (options.maxFrames == 0 || frames < options.maxFrames)) {

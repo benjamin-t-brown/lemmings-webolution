@@ -11,10 +11,16 @@ inline constexpr int kPortraitHorizonOffset = -38;
 
 struct LevelLayout {
   int portraitHeight = 0;
+  int portraitCssWidth = 0;
 
   constexpr bool portrait() const { return portraitHeight != 0; }
   constexpr int width() const { return portrait() ? kPortraitWidth : kGameWidth; }
   constexpr int height() const { return portrait() ? portraitHeight : kGameHeight; }
+  constexpr int minTouchTarget(int cssPixels = 48) const {
+    if (!portrait() || portraitCssWidth <= 0 || portraitCssWidth >= kPortraitWidth)
+      return cssPixels;
+    return (cssPixels * kPortraitWidth + portraitCssWidth - 1) / portraitCssWidth;
+  }
 };
 
 struct LevelButton {

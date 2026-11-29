@@ -40,8 +40,9 @@ inline int touchPixel(double position) { return static_cast<int>(std::floor(posi
 
 #ifdef __EMSCRIPTEN__
 inline LevelLayout webCanvasLayout(bool allowPortrait) {
-  const int height = web::layoutPortraitCanvas(allowPortrait, kPortraitWidth);
-  return {height ? std::max(kMinPortraitHeight, height) : 0};
+  int cssWidth = 0;
+  const int height = web::layoutPortraitCanvas(allowPortrait, kPortraitWidth, &cssWidth);
+  return {height ? std::max(kMinPortraitHeight, height) : 0, height ? cssWidth : 0};
 }
 #endif
 

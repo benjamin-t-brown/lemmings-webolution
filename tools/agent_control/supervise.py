@@ -259,6 +259,9 @@ def make_prompt(task, minutes, backend):
             'ghidra, then targeted decompilation, xrefs and instruction reads; call close_binary '
             'without arguments when finished. Opening it may start Ghidra/Java, never the game. '
             + bash +
+            'Nothing you run may be audible on this machine (user requirement 2026-11-29): the '
+            'supervisor sets SDL_AUDIODRIVER=dummy for you, so never unset or override it, and start '
+            'every browser you launch, headless or not, with --mute-audio. '
             'Save git-show output under the task build directory with file tools. '
             'End with changed files, evidence, checks, unknowns and next action.\n')
 
@@ -400,6 +403,8 @@ def main(argv=None, *, lease=None, result_sink=None, overall_deadline=float("inf
         expected_queue = QUEUE.read_bytes()
         controls_before = control_hashes()
         deadline = min(overall_deadline, time.monotonic() + worker_seconds)
+        # Workers inherit this, so clone runs stay silent (user requirement 2026-11-29).
+        os.environ['SDL_AUDIODRIVER'] = 'dummy'
         result['worker'] = run_tree(command, cwd=ROOT, stdin_path=prompt_file,
                                     stdout_path=run_dir / 'worker.jsonl',
                                     stderr_path=run_dir / 'worker.stderr.log',

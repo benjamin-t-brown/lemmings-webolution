@@ -102,7 +102,7 @@ EM_JS(void, getCanvasFillSize, (int* width, int* height), {
 
 void canvasFillSize(int& width, int& height) { getCanvasFillSize(&width, &height); }
 
-EM_JS(int, applyPortraitCanvasLayout, (int allowed, int renderWidth), {
+EM_JS(int, applyPortraitCanvasLayout, (int allowed, int renderWidth, int* cssWidth), {
   if (typeof window === 'undefined') return 0;
   const canvas = Module['canvas'];
   const media = Module['portraitLevelMedia'] ||
@@ -112,12 +112,17 @@ EM_JS(int, applyPortraitCanvasLayout, (int allowed, int renderWidth), {
   if (!portrait) return 0;
   // Measure the dynamic CSS viewport so browser chrome and rotation are reflected in the projection.
   const {width, height} = canvas.getBoundingClientRect();
-  if (width > 0 && height > 0) return Math.round(renderWidth * height / width);
+  if (width > 0 && height > 0) {
+    if (cssWidth) HEAP32[cssWidth >> 2] = Math.round(width);
+    return Math.round(renderWidth * height / width);
+  }
   canvas.removeAttribute('data-portrait-level');
   return 0;
 });
 
-int layoutPortraitCanvas(bool allowed, int renderWidth) { return applyPortraitCanvasLayout(allowed, renderWidth); }
+int layoutPortraitCanvas(bool allowed, int renderWidth, int* cssWidth) {
+  return applyPortraitCanvasLayout(allowed, renderWidth, cssWidth);
+}
 
 EM_ASYNC_JS(void, waitForFrame, (), {
   await new Promise(resolve => requestAnimationFrame(resolve));

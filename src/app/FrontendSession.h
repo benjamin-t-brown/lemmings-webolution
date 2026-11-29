@@ -86,7 +86,7 @@ class FrontendSession {
   Image renderKeyboardShortcuts(const Image& backdrop, LevelLayout viewport) const;
   SoundMenu::PreparedShortcuts prepareKeyboardShortcuts(LevelLayout viewport) const;
   bool click(int x, int y, LevelLayout viewport = {});
-  bool clickMap(int x, int y);
+  bool clickMap(int x, int y, LevelLayout viewport = {});
   const std::optional<std::string>& selectedLevel() const { return selectedLevel_; }
   bool levelIntroEnabled() const { return levelIntroEnabled_; }
   bool startDirectLevel(std::string levelId);
@@ -104,6 +104,7 @@ class FrontendSession {
   void refreshMap();
   std::span<const std::string> portraitMenuLabels() const;
   Image composePortraitMenu(LevelLayout viewport) const;
+  std::optional<std::size_t> pickMapNode(int x, int y, LevelLayout viewport) const;
   int menuRowAt(int x, int y, LevelLayout viewport) const;
   shell::Frontend state_;
   SoundMenu soundMenu_;
@@ -122,6 +123,7 @@ class FrontendSession {
   Image menuBackdrop_, confirmBackdrop_;
   mutable Image portraitBackdrop_;
   mutable shell::Screen portraitBackdropScreen_ = shell::Screen::Menu;
+  mutable std::uint64_t portraitMapRevision_ = 0;
   mutable Image confirm_;
   Image languageImage_;
   Image mapImage_;

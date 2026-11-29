@@ -53,9 +53,19 @@ jobs:
           }
           $number = '(?:0|[1-9][0-9]*)'
           $identifier = '(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)'
-          $semver = [regex]::Match($version, "\A$number\.$number\.$number(?:-(?<pre>$identifier(?:\.$identifier)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z")
+          $semver = [regex]::Match($version, "\A(?<core>$number\.$number\.$number)(?:-(?<pre>$identifier(?:\.$identifier)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z")
           if (!$semver.Success) {
             throw "Invalid semantic version '$version'. Enter a version such as 0.2.0 or 0.2.0-rc.1."
+          }
+          $versionCore = $semver.Groups['core'].Value
+          $cmakeText = Get-Content -Raw -LiteralPath 'CMakeLists.txt'
+          $cmakeMatch = [regex]::Match($cmakeText, '(?ms)^\s*project\s*\(\s*webolution\b[^)]*?\bVERSION\s+([^\s)#]+)')
+          if (!$cmakeMatch.Success) {
+            throw 'Could not read the project VERSION from CMakeLists.txt at the release commit.'
+          }
+          $projectVersion = $cmakeMatch.Groups[1].Value
+          if ($versionCore -cne $projectVersion) {
+            throw "Release version '$version' (core '$versionCore') differs from CMakeLists.txt project VERSION '$projectVersion'. Raise VERSION in CMakeLists.txt and export main before releasing."
           }
           $isPrerelease = $semver.Groups['pre'].Success -or $env:REQUESTED_PRERELEASE -eq 'true'
           $tag = "v$version"

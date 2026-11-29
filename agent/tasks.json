@@ -43192,7 +43192,7 @@
     {
       "id": "release-version-001",
       "title": "Version goes up only at a release: one version in CMakeLists.txt for Pages and desktop releases",
-      "status": "ready",
+      "status": "done",
       "depends_on": [
         "options-escape-keeps-001"
       ],
@@ -43206,7 +43206,105 @@
         "CMakeLists.txt has project VERSION 1.0.2 and no commit counting or WEBOLUTION_MAIN_BUILD option, the workflows under release/main/.github/workflows/ no longer pass WEBOLUTION_MAIN_BUILD, and a configure of the exported tree from python scripts/export_main.py in a scratch copy under build/release-version-001/ shows the displayed version 1.0.2, shown by the diff and the configure log.",
         "release/main/.github/workflows/release.yml fails validation with a clear message when the requested or tagged version core differs from the CMakeLists.txt project VERSION, with its other checks kept, and release/main/RELEASING.md describes raising VERSION before tagging, shown by the diff.",
         "python scripts/export_main.py reports Export scan passed, the native and Emscripten builds compile, the smoke profile passes, and the report ends with a what-to-check note."
-      ]
+      ],
+      "loop_attempts": 1,
+      "run_id": "20261129T181210-58984-cd54a585",
+      "started": "2026-11-29T18:12:11.433526+00:00",
+      "finished": "2026-11-29T18:20:08.099810+00:00",
+      "last_run": "build/agent-runs/20261129T181210-58984-cd54a585",
+      "review": {
+        "checks": [
+          {
+            "criterion": "CMakeLists.txt has project VERSION 1.0.2 and no commit counting or WEBOLUTION_MAIN_BUILD option, the workflows under release/main/.github/workflows/ no longer pass WEBOLUTION_MAIN_BUILD, and a configure of the exported tree from python scripts/export_main.py in a scratch copy under build/release-version-001/ shows the displayed version 1.0.2, shown by the diff and the configure log.",
+            "evidence": [
+              {
+                "detail": "Shows project(webolution VERSION 1.0.2 ...), removal of option(WEBOLUTION_MAIN_BUILD ...) and its git rev-list commit-counting block, preservation of WEBOLUTION_VERSION override, character check, WEBOLUTION_VERSION_STRING, and Version.rc.in logic, addition of message(STATUS \"Webolution version: ${WEBOLUTION_VERSION}\"), and removal of -DWEBOLUTION_MAIN_BUILD=... from release/main/.github/workflows/build-check.yml and release/main/.github/workflows/pages.yml.",
+                "path": "build/agent-runs/loop-a4a8f7a5030646d98de2f15d598c09d1/0002-review-1a9fdc/before-diff.txt"
+              },
+              {
+                "detail": "Lines 3-16 confirm project VERSION 1.0.2 and no WEBOLUTION_MAIN_BUILD or git rev-list commit counting in the working tree.",
+                "path": "CMakeLists.txt"
+              },
+              {
+                "detail": "Linux and Windows configure lines (lines 28 and 53) no longer pass -DWEBOLUTION_MAIN_BUILD.",
+                "path": "release/main/.github/workflows/build-check.yml"
+              },
+              {
+                "detail": "Emscripten configure line (line 32) no longer passes -DWEBOLUTION_MAIN_BUILD.",
+                "path": "release/main/.github/workflows/pages.yml"
+              },
+              {
+                "detail": "Line 7 shows '-- Webolution version: 1.0.2' when configuring a scratch copy of the exported tree under build/release-version-001/.",
+                "path": "build/release-version-001/export-configure.log"
+              },
+              {
+                "detail": "Lines 3-16 confirm the exported CMakeLists.txt has VERSION 1.0.2 and no commit counting or WEBOLUTION_MAIN_BUILD.",
+                "path": "build/main-export/CMakeLists.txt"
+              }
+            ],
+            "passed": true
+          },
+          {
+            "criterion": "release/main/.github/workflows/release.yml fails validation with a clear message when the requested or tagged version core differs from the CMakeLists.txt project VERSION, with its other checks kept, and release/main/RELEASING.md describes raising VERSION before tagging, shown by the diff.",
+            "evidence": [
+              {
+                "detail": "Diff of release/main/.github/workflows/release.yml (lines 133-158) and release/main/RELEASING.md (lines 159-199) shows the validate job and documentation changes.",
+                "path": "build/agent-runs/loop-a4a8f7a5030646d98de2f15d598c09d1/0002-review-1a9fdc/before-diff.txt"
+              },
+              {
+                "detail": "Lines 45-90 capture (?<core>$number\\.$number\\.$number) from requested or tagged semver, parse project(webolution ... VERSION ...) from CMakeLists.txt, throw a clear error if unreadable or if $versionCore -cne $projectVersion, and preserve main-branch, semver, origin/main ancestry, tag existence, and existing-release checks.",
+                "path": "release/main/.github/workflows/release.yml"
+              },
+              {
+                "detail": "Lines 1-17 and 32-34 instruct raising VERSION in CMakeLists.txt and exporting/pushing main before running the workflow or pushing the matching v tag, and replace the commit-counting paragraph.",
+                "path": "release/main/RELEASING.md"
+              },
+              {
+                "detail": "Records validation checks against the exported CMakeLists.txt passing for 1.0.2, 1.0.2-rc.1, and 1.0.2+build.7 and failing for 1.0.1, 1.0.3, 1.0.3-rc.1, and bad.",
+                "path": "build/release-version-001/release-validate-check.log"
+              }
+            ],
+            "passed": true
+          },
+          {
+            "criterion": "python scripts/export_main.py reports Export scan passed, the native and Emscripten builds compile, the smoke profile passes, and the report ends with a what-to-check note.",
+            "evidence": [
+              {
+                "detail": "Line 265 reports 'Export scan passed (264 files).' after copying all exported files including the updated CMakeLists.txt, workflows, and RELEASING.md.",
+                "path": "build/release-version-001/export-main.log"
+              },
+              {
+                "detail": "Native gcc-release build configures with '-- Webolution version: 1.0.2' and compiles/links all 520 Ninja targets (webolution.exe and tests).",
+                "path": "build/release-version-001/native-build.log"
+              },
+              {
+                "detail": "Emscripten emscripten-release build configures with '-- Webolution version: 1.0.2' and compiles/links all 200 Ninja targets producing webolution.js.",
+                "path": "build/release-version-001/emscripten-build.log"
+              },
+              {
+                "detail": "Supervisor verification passed 95/95 main smoke tests and 84/84 recovery tests after the worker's final edit.",
+                "path": "build/agent-runs/20261129T181210-58984-cd54a585/verification.log"
+              },
+              {
+                "detail": "All 95 smoke-labelled CTests in gcc-release also passed in 34.72 s.",
+                "path": "build/release-version-001/smoke-ctest.log"
+              },
+              {
+                "detail": "Concise task report ending with a two-line handoff (lines 21-22) and a '**What to check**' note (line 24) specifying --version and Just Climb (MM_CLIMB_002, node 0).",
+                "path": "docs/scratch/release-version-001.md"
+              }
+            ],
+            "passed": true
+          }
+        ],
+        "decision": "accept",
+        "reason": "All three acceptance criteria are satisfied: CMakeLists.txt sets project VERSION 1.0.2 without WEBOLUTION_MAIN_BUILD or git commit counting while keeping WEBOLUTION_VERSION override and Windows resource versioning; release/main/.github/workflows/build-check.yml and pages.yml no longer pass WEBOLUTION_MAIN_BUILD; release/main/.github/workflows/release.yml validates that the requested or tagged semver core matches CMakeLists.txt project VERSION while keeping its other checks; release/main/RELEASING.md documents raising VERSION before tagging; python scripts/export_main.py passed (264 files), exported scratch configure showed 1.0.2, native and Emscripten builds compiled, supervisor smoke verification passed (95/95 main smoke, 84/84 recovery), and docs/scratch/release-version-001.md ends with a what-to-check note."
+      },
+      "accepted_at": "2026-11-29T18:20:52.491833+00:00",
+      "accepted_verification": {
+        "log": "build\\agent-runs\\20261129T181210-58984-cd54a585\\verification.log",
+        "verified_content": "c79184db60030aae1b1df43f48458afc1b67ece670ffb93cc29a10aae9aa0512"
+      }
     }
   ]
 }

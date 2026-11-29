@@ -12,14 +12,9 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 - rat-hit-sound-002: **blocked** — A lemming punched off by a rat plays the original's sound, not Ohno
 - gl-presenter-web-001: **blocked** — OpenGL phase 2b: WebGL2 presenter, Start-page renderer choice and software fallback
 - gl-perf-001: **blocked** — OpenGL performance: native GL frame cost far below software, no per-frame GPU stalls
-- release-version-001: **ready** — Version goes up only at a release: one version in CMakeLists.txt for Pages and desktop releases
 
 ## Recently completed queue entries
 
-- hatch-rate-buttons-portrait-001: Spawner +/- rate buttons only in the portrait layout
-  Accepted: 2026-11-29T16:08:47.793596+00:00
-  Verification evidence: `build/agent-runs/20261129T155836-60748-52edadc1/verification.log`
-  Verification evidence: `build\agent-runs\20261129T155836-60748-52edadc1\verification.log`
 - counter-panel-flush-001: Lock In quota counter sits flush on the cylinder instead of floating outside it
   Accepted: 2026-11-29T16:34:36.187145+00:00
   Verification evidence: `build/agent-runs/20261129T161802-66784-9691e16e/verification.log`
@@ -36,14 +31,18 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
   Accepted: 2026-11-29T17:56:17.195475+00:00
   Verification evidence: `build/agent-runs/20261129T174849-9208-188b526b/verification.log`
   Verification evidence: `build\agent-runs\20261129T174849-9208-188b526b\verification.log`
+- release-version-001: Version goes up only at a release: one version in CMakeLists.txt for Pages and desktop releases
+  Accepted: 2026-11-29T18:20:52.491833+00:00
+  Verification evidence: `build/agent-runs/20261129T181210-58984-cd54a585/verification.log`
+  Verification evidence: `build\agent-runs\20261129T181210-58984-cd54a585\verification.log`
 
 ## Latest loop
 
-- Result: `build/agent-runs/loop-7417764cea8a4270a2d29bee618b7434/result.json`
+- Result: `build/agent-runs/loop-a4a8f7a5030646d98de2f15d598c09d1/result.json`
 - Status: **blocked**
-- Duration: 0h 10m 41s
-- Completed in this invocation: options-escape-keeps-001
-- Reason: No authorized, unparked implementation work remains in the queue or playtest ledgers, and project completion cannot be claimed. All Playtest 31 defects and requests (H1-H6 in docs/playtest/2026-11-29-playtest-31.md) are done after options-escape-keeps-001, and the only remaining entries in agent/tasks.json are blocked (oracle-001, native-006, multi-hatch-release-001, rat-hit-sound-002, gl-presenter-web-001, gl-perf-001). Under agent/IMPLEMENTATION_PLAN.md and docs/playtest/levels.md, playable v1
+- Duration: 0h 13m 36s
+- Completed in this invocation: release-version-001
+- Reason: No authorized, unparked task remains in the current queue. All Playtest 1-31 defects and requests (including Playtest 31 H1-H6 and Release versioning in docs/playtest/2026-11-29-playtest-31.md), mobile requests (docs/playtest/2026-11-23-mobile-request.md), and OpenGL Phases 1-7 / native performance / WebGL2 tasks (docs/playtest/2026-11-24-opengl-request.md) are done in agent/tasks.json, ending with release-version-001. All six remaining queue items in agent/RUN_STATUS.md (oracle-001, native-006,
 
 ## Documentation handoff
 

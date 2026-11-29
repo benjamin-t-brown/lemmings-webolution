@@ -41999,7 +41999,7 @@
     {
       "id": "web-gl-only-001",
       "title": "Web build always uses WebGL2: remove the Start page renderer choice",
-      "status": "needs_review",
+      "status": "done",
       "depends_on": [
         "gl-web-001"
       ],
@@ -42020,12 +42020,151 @@
       "started": "2026-11-29T07:58:22.848088+00:00",
       "finished": "2026-11-29T08:08:00.850121+00:00",
       "last_run": "build/agent-runs/20261129T075822-66672-beae128d",
-      "lead_note": "2026-11-29 lead: attempt 1 (20261129T075348-49200-2467a5e1, agy) was stopped by the user before any edit; not counted. User decision: run on Codex. The Codex sandbox cannot start Chrome (2026-11-28), so do not try. Implement the change, build the native and Emscripten targets, run export_main.py, and write build/web-gl-only-001/browser-check.mjs (start from build/gl-web-001/browser-check.mjs; keep --headless --mute-audio and the SwiftShader flags; use the new override for software) so that one node command produces the evidence for criteria 1 and 2 under build/web-gl-only-001/lead/. State the exact command in the report. The lead runs it after the worker exits and before review; the reviewer reads those logs and frames as the headless run. 2026-11-29 lead: the worker (Codex, 20261129T075822-66672-beae128d) finished needs_review with smoke passed. The lead ran the browser check; build/web-gl-only-001/lead/LEAD.md records the command, a first run whose gl and loss modes failed only on a stale observer counter (no product change), the corrected task-local observer, and the second run in build/web-gl-only-001/lead/ where gl, unavailable, loss and software all pass. Reviewers: read those logs and frames as the headless run for criteria 1 and 2."
+      "lead_note": "2026-11-29 lead: attempt 1 (20261129T075348-49200-2467a5e1, agy) was stopped by the user before any edit; not counted. User decision: run on Codex. The Codex sandbox cannot start Chrome (2026-11-28), so do not try. Implement the change, build the native and Emscripten targets, run export_main.py, and write build/web-gl-only-001/browser-check.mjs (start from build/gl-web-001/browser-check.mjs; keep --headless --mute-audio and the SwiftShader flags; use the new override for software) so that one node command produces the evidence for criteria 1 and 2 under build/web-gl-only-001/lead/. State the exact command in the report. The lead runs it after the worker exits and before review; the reviewer reads those logs and frames as the headless run. 2026-11-29 lead: the worker (Codex, 20261129T075822-66672-beae128d) finished needs_review with smoke passed. The lead ran the browser check; build/web-gl-only-001/lead/LEAD.md records the command, a first run whose gl and loss modes failed only on a stale observer counter (no product change), the corrected task-local observer, and the second run in build/web-gl-only-001/lead/ where gl, unavailable, loss and software all pass. Reviewers: read those logs and frames as the headless run for criteria 1 and 2.",
+      "review": {
+        "decision": "accept",
+        "reason": "All four criteria are supported by the source diff and retained evidence. The muted headless run passed the default WebGL2 route, both automatic software fallbacks, and the developer override. The export scan passed its content checks. The report records that the exported tree still omits GL sources, which is tracked separately in main-export-gl-001.",
+        "checks": [
+          {
+            "criterion": "The web Start page shows no renderer choice: the renderer label and select and the code that shows, hides or reads them are gone from src/web/webolution.html, and Start always requests WebGL2, shown by the changed call path and by a headless browser run of the Emscripten build that logs the WebGL2 context and presents the menu, map and a level, with canvas frames under build/.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/web/webolution.html",
+                "detail": "The diff deletes the renderer label, select, styling, DOM lookups, visibility changes, and Start-time value read. The Start handler calls main with zero arguments as before."
+              },
+              {
+                "path": "src/web/Browser.cpp",
+                "detail": "requestedWebGl() defaults to true unless the hidden developer override is explicitly set."
+              },
+              {
+                "path": "src/app/main.cpp",
+                "detail": "The zero-argument browser entry point uses requestedWebGl() to select RendererChoice::Gl for ordinary Start."
+              },
+              {
+                "path": "build/web-gl-only-001/lead/gl/run.log",
+                "detail": "Muted headless Chrome opened the bare URL, found no renderer control, clicked Start, requested and obtained WebGL 2.0, and logged WebGL2 rendering in Just Climb (MM_CLIMB_002). The run passed."
+              },
+              {
+                "path": "build/web-gl-only-001/lead/gl/menu.png",
+                "detail": "The retained canvas frame shows the game logo and main menu."
+              },
+              {
+                "path": "build/web-gl-only-001/lead/gl/map.png",
+                "detail": "The retained canvas frame shows the level map and its selectable nodes."
+              },
+              {
+                "path": "build/web-gl-only-001/lead/gl/level.png",
+                "detail": "The retained canvas frame shows Just Climb with its terrain and gameplay HUD."
+              }
+            ]
+          },
+          {
+            "criterion": "When WebGL2 creation fails or the context is lost, the page still presents through software without losing the session, save lock, selected level or pause state, shown by logs of a headless run under build/.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/web-gl-only-001/lead/unavailable/run.log",
+                "detail": "The normal URL attempted WebGL2 and switched to software after context creation was denied. The same session reached Just Climb through the menu and map, held the save lock, and presented paused and resumed frames with the same input canvas."
+              },
+              {
+                "path": "build/web-gl-only-001/lead/loss/run.log",
+                "detail": "While Just Climb was paused, the run logged WebGL2 context loss and a switch to software. The before and after samples retain the level, pause flag, camera angle, skill, stock, and gameplay counters. The save lock and focused input canvas were retained, and P resumed the same level."
+              },
+              {
+                "path": "build/web-gl-only-001/browser-observer.js",
+                "detail": "The observer checks the save lock by attempting to acquire the same named Web Lock with ifAvailable. It also supports the creation failure test by returning null for the WebGL2 request in unavailable mode."
+              },
+              {
+                "path": "build/web-gl-only-001/lead/loss/software-paused.png",
+                "detail": "The retained post-loss software frame shows Just Climb with the Paused caption."
+              },
+              {
+                "path": "build/web-gl-only-001/lead/loss/software-resumed.png",
+                "detail": "The retained software frame shows the same level after resuming, with the pause caption cleared."
+              }
+            ]
+          },
+          {
+            "criterion": "Software is reachable only through a developer override the page does not show, the retained browser checks under build/gl-web-001/ use it in place of the select, and line 4 of release/main/README.md and README.md describes OpenGL in the native build and WebGL2 in the browser with a software fallback, shown by the changed files and the report.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/web/webolution.html",
+                "detail": "The only page-level way to explicitly request software is the unadvertised ?renderer=software query parameter. Automatic fallback remains available."
+              },
+              {
+                "path": "build/gl-web-001/browser-check.mjs",
+                "detail": "Software mode navigates to the override URL and asserts that the renderer controls are absent."
+              },
+              {
+                "path": "build/gl-web-001/lead-diag-check.mjs",
+                "detail": "The diagnostic check uses the same override URL in software mode and checks for the removal of the controls."
+              },
+              {
+                "path": "build/gl-web-001/web-verify.mjs",
+                "detail": "The comparison check also uses URL navigation to request software, with the base URL used for the other modes."
+              },
+              {
+                "path": "build/web-gl-only-001/lead/software/run.log",
+                "detail": "The muted headless override run reports requested=software actual=software, finds no renderer control, and passes the menu, map, and Just Climb route."
+              },
+              {
+                "path": "release/main/README.md",
+                "detail": "Line 4 describes OpenGL in the native build and WebGL2 in the browser with a software fallback."
+              },
+              {
+                "path": "README.md",
+                "detail": "Line 4 gives the same renderer description."
+              },
+              {
+                "path": "docs/scratch/web-gl-only-001.md",
+                "detail": "The report documents the hidden query override, the three migrated browser checks, and both README updates."
+              }
+            ]
+          },
+          {
+            "criterion": "The native build is unchanged, the native and Emscripten builds compile, python scripts/export_main.py reports Export scan passed, the smoke profile passes, and the report ends with a what-to-check note.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/agent-runs/20261129T075822-66672-beae128d/after-diff.txt",
+                "detail": "The production diff is confined to the browser HTML and Browser.cpp, which CMake compiles only for Emscripten. Native source and build configuration are unchanged."
+              },
+              {
+                "path": "build/web-gl-only-001/native-build.log",
+                "detail": "The requested native targets were already up to date."
+              },
+              {
+                "path": "build/web-gl-only-001/emscripten-build.log",
+                "detail": "Emscripten compiled Browser.cpp and linked webolution.js."
+              },
+              {
+                "path": "build/web-gl-only-001/export.log",
+                "detail": "The export script reports Export scan passed (243 files). The scan checks export contents. The builds were verified from the checkout."
+              },
+              {
+                "path": "build/agent-runs/20261129T075822-66672-beae128d/verification.log",
+                "detail": "The supervisor built smoke_tests and passed all 95 smoke tests, including the installed-level sweep, plus all 84 recovery tests."
+              },
+              {
+                "path": "docs/scratch/web-gl-only-001.md",
+                "detail": "The final what-to-check note names Just Climb, the Start and pause actions, and the expected WebGL2 and fallback behavior. The report's pending handoff is resolved by the retained lead run and supervisor log."
+              }
+            ]
+          }
+        ]
+      },
+      "accepted_at": "2026-11-29T08:16:20.093475+00:00",
+      "accepted_verification": {
+        "log": "build\\agent-runs\\20261129T075822-66672-beae128d\\verification.log",
+        "verified_content": "f0339b131915252ec350fa5e52b53f5353fa676498c8f12ccc5fc20d90e489cd"
+      }
     },
     {
       "id": "main-export-gl-001",
       "title": "Main export includes the OpenGL, WebGL2 and menu logo sources and builds standalone",
-      "status": "ready",
+      "status": "done",
       "depends_on": [
         "web-gl-only-001"
       ],
@@ -42039,7 +42178,85 @@
         "scripts/export_main.py lists every game source and header that the native and Emscripten game targets compile or include, including the OpenGL, WebGL2 and menu logo files, and still excludes tests, decomp notes, dev tooling and game data, shown by the changed file and a list of the added files in the report.",
         "python scripts/export_main.py reports Export scan passed, and the exported tree configures and builds on its own for native with the registered GCC and for Emscripten with the release preset, shown by logs under build/.",
         "The smoke profile passes and the report ends with a what-to-check note."
-      ]
+      ],
+      "loop_attempts": 1,
+      "run_id": "20261129T081620-67420-552226ca",
+      "started": "2026-11-29T08:16:20.850529+00:00",
+      "finished": "2026-11-29T08:23:48.055335+00:00",
+      "last_run": "build/agent-runs/20261129T081620-67420-552226ca",
+      "review": {
+        "decision": "accept",
+        "reason": "All three criteria are met. The 264-file export contains the native and WebAssembly build inputs, both standalone release builds linked successfully, and the supervisor smoke profile passed.",
+        "checks": [
+          {
+            "criterion": "scripts/export_main.py lists every game source and header that the native and Emscripten game targets compile or include, including the OpenGL, WebGL2 and menu logo files, and still excludes tests, decomp notes, dev tooling and game data, shown by the changed file and a list of the added files in the report.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "scripts/export_main.py",
+                "detail": "The allowlist adds 21 files and removes none. The additions cover the native OpenGL and WebGL2 presenters, shared scene and shader files, the menu logo, and GlyphDraw.h. The existing exclusion rules remain in effect."
+              },
+              {
+                "path": "build/main-export-gl-001/manifest-audit.log",
+                "detail": "The audit found all 226 native and 230 Emscripten source-tree inputs in the export. I also checked the CMake source references and local includes against the exported tree and found no missing files or excluded paths."
+              },
+              {
+                "path": "docs/scratch/main-export-gl-001.md",
+                "detail": "The report names all 21 additions and traces the CMake presenter selection and shared menu logo call path."
+              }
+            ]
+          },
+          {
+            "criterion": "python scripts/export_main.py reports Export scan passed, and the exported tree configures and builds on its own for native with the registered GCC and for Emscripten with the release preset, shown by logs under build/.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/main-export-gl-001/export.log",
+                "detail": "The exporter reported \u201cExport scan passed (264 files).\u201d"
+              },
+              {
+                "path": "build/main-export-gl-001/native-configure.log",
+                "detail": "The gcc-release configure ran from build/main-export with the registered UCRT64 g++.exe and exited successfully."
+              },
+              {
+                "path": "build/main-export-gl-001/native-build.log",
+                "detail": "The standalone native target linked webolution.exe and exited successfully."
+              },
+              {
+                "path": "build/main-export-gl-001/web-configure.log",
+                "detail": "The emscripten-release configure ran from build/main-export and exited successfully after the worker set the installed SDK Python for the build process."
+              },
+              {
+                "path": "build/main-export-gl-001/web-build.log",
+                "detail": "The standalone Emscripten target linked webolution.js and exited successfully."
+              },
+              {
+                "path": "build/main-export-gl-001/artifacts.log",
+                "detail": "The artifact inventory records the native executable and the browser JavaScript, WebAssembly, and HTML outputs."
+              }
+            ]
+          },
+          {
+            "criterion": "The smoke profile passes and the report ends with a what-to-check note.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/agent-runs/20261129T081620-67420-552226ca/verification.log",
+                "detail": "The supervisor built smoke_tests and passed 95 main smoke tests, including the level sweep, and all 84 recovery tests."
+              },
+              {
+                "path": "docs/scratch/main-export-gl-001.md",
+                "detail": "The report ends with a manual check to launch both exported builds with installed data and a private save, select Just Climb (MM_CLIMB_002), and look for the WEBOLUTION logo, a rendered level on both platforms, and WebGL2 in the browser when available."
+              }
+            ]
+          }
+        ]
+      },
+      "accepted_at": "2026-11-29T08:25:56.667499+00:00",
+      "accepted_verification": {
+        "log": "build\\agent-runs\\20261129T081620-67420-552226ca\\verification.log",
+        "verified_content": "99ca00d88dd58836c62e304c934f0e260ea5d92bbd5ffacdbd165671ccced8b9"
+      }
     }
   ]
 }

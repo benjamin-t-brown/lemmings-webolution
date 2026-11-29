@@ -40,19 +40,23 @@ PINNED_IMAGES = CLONE_ICON_HASHES | LOADING_IMAGE_HASHES | SCREENSHOT_HASHES
 # List production files individually so additions to the checkout need review.
 SOURCE_GROUPS = {
     "app": ("Game entry, SDL presentation, input, or rendering.", """
-        ActorAnim.cpp ActorAnim.h ActorDepth.h ActorOcclusion.h ActorPose.cpp ActorPose.h
+        ActorAnim.cpp ActorAnim.h ActorDepth.h ActorGlShaders.h ActorOcclusion.h ActorPose.cpp ActorPose.h
         ActorSprite.cpp ActorSprite.h ActorTerrain.cpp ActorTerrain.h ActorVisibility.cpp
         ActorVisibility.h AppEntry.h BackdropScene.cpp BackdropScene.h BuilderBrick.h Camera.cpp
-        Camera.h CameraInput.cpp CameraInput.h CameraIntro.cpp CameraIntro.h CrtRand.cpp
+        Camera.h CameraInput.cpp CameraInput.h CameraIntro.cpp CameraIntro.h CompositorShaders.h CrtRand.cpp
         CrtRand.h CursorPolicy.cpp CursorPolicy.h DeathParticles.h EnglishStrings.h
         EntryStartCue.cpp EntryStartCue.h ExitBalloon.h FrontendSession.cpp FrontendSession.h
         FrameConsumption.h FrameProfile.h FrontendWindow.cpp FrontendWindow.h GameDataLocation.cpp
-        GameDataLocation.h HatchAnimation.cpp
+        GameDataLocation.h HardwareLevelScene.cpp HardwareLevelScene.h HardwareSceneShaders.h HatchAnimation.cpp
         HatchAnimation.h HoverFeedback.h
         LemmingAnim.cpp LemmingAnim.h LemmingCountdown.cpp LemmingMotion.cpp LemmingMotion.h
         LevelEndTransition.cpp LevelEndTransition.h LevelLayout.h LevelMenu.cpp LevelMenu.h LevelOutcome.h
-        LevelStartSequence.h MapScene.cpp MapScene.h Pick.cpp Pick.h Raster.cpp Raster.h
-        RasterRows.h Replay.hpp ResultsScene.cpp ResultsScene.h RuntimeCursor.cpp RuntimeCursor.h
+        LevelStartSequence.h MapScene.cpp MapScene.h MenuLogo.cpp MenuLogo.h
+        NativeCompositor.h NativeGlApi.h NativeGlPresenter.cpp NativeOpaqueComparison.cpp
+        OpaqueMeshShaders.h OpaqueSceneComparison.cpp OpaqueSceneComparison.h Pick.cpp Pick.h
+        PreparedLevelFrame.h PreparedLevelLayers.h PresentationBackend.h PresentationShaders.h
+        Raster.cpp Raster.h RasterRows.h Replay.hpp ResidentPrimary.h ResultsScene.cpp ResultsScene.h
+        RuntimeCursor.cpp RuntimeCursor.h
         RuntimeHud.cpp RuntimeHud.h RuntimePick.cpp RuntimePick.h RuntimeSkillPanel.cpp
         RuntimeSkillPanel.h SceneBillboardSource.cpp SceneBillboardSource.h SceneClip.cpp
         SceneClip.h SceneDepth.cpp SceneDepth.h SceneDiffuse.cpp SceneDiffuse.h
@@ -81,14 +85,14 @@ SOURCE_GROUPS = {
         SaveStore.cpp SaveStore.h SavedGame.cpp SavedGame.h SoundSettings.cpp SoundSettings.h
     """),
     "shell": ("Frontend menus, HUD, and level progress.", """
-        Frontend.cpp Frontend.h HudText.cpp HudText.h MenuRender.cpp MenuRender.h
+        Frontend.cpp Frontend.h GlyphDraw.h HudText.cpp HudText.h MenuRender.cpp MenuRender.h
         PauseCaption.cpp PauseCaption.h Progress.cpp Progress.h
     """),
     "sim": ("Gameplay simulation and level setup.", """
         RetailLevel.cpp RetailLevel.h Terrain.cpp Terrain.h World.cpp World.h
     """),
     "web": ("Browser startup, game-data setup, or WebAssembly support.", """
-        Browser.cpp Browser.h WebMixer.cpp isolate.js node-mount.js web-audio.js
+        Browser.cpp Browser.h WebGlPresenter.cpp WebMixer.cpp isolate.js node-mount.js web-audio.js
         web-game-data.mjs webolution.html
     """),
 }

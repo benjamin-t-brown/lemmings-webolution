@@ -43083,6 +43083,25 @@
         "log": "build\\agent-runs\\20261129T173213-52396-5eaf2d5c\\verification.log",
         "verified_content": "dae05c7dfa8e812e18711626d75c4f6871dcd63594f7f499a228e66c22ad2591"
       }
+    },
+    {
+      "id": "options-escape-keeps-001",
+      "title": "Escape on the Options page keeps the changes, as before",
+      "status": "ready",
+      "depends_on": [
+        "options-accept-hitbox-001"
+      ],
+      "requires_original_execution": false,
+      "verification": "smoke",
+      "stop_after_review": false,
+      "kind": "implementation",
+      "user_authorized": true,
+      "scope": "User decision (2026-11-29, docs/playtest/2026-11-29-playtest-31.md H6): pressing Escape on the Options page keeps the changes made there, in both callers (main-menu Options and the in-level menu Options). options-accept-hitbox-001 (commit 1465ce6) changed FrontendSession::pressEscape in src/app/FrontendSession.cpp to call closeSoundOptions(false), which restores the last accepted settings and skips the SoundSettings.dat write; before it called closeSoundOptions(true), which commits through the same path as Accept. Restore Escape to commit the settings and return to the caller, exactly as before that task, through every route that reaches pressEscape or closeSoundOptions on Escape (check src/app/FrontendWindow.cpp as well). Keep the options-accept-hitbox-001 Accept plate hit test in src/app/SoundMenu.cpp, Return on Accept, the volume arrows, labels and meters, keyboard focus, the portrait targets and the caller return actions unchanged. src/__test__/test_menupointer.cpp was changed by that task to expect Escape to discard the in-level preview (phase 12) and to leave frontend Options with Return on Accept instead of Escape (phases 5 and 6); this expectation now encodes behaviour the user rejected, so change it back to expect Escape to keep the changes (the reopened Music meter shows the extra segment), with the before and after justification in the report, keeping the Accept edge checks it added. Settings persist on the existing clone-owned SoundSettings.dat path; tests use a private save root and silent audio; SavedGame.dat and completion flags are untouched. Difficulty: routine. Recommended model: Sonnet. Reason: one call argument restored and one test expectation reverted. Playable v1, per agent/IMPLEMENTATION_PLAN.md and AGENTS.md 'Project lead direction'. Evidence of failure: the playtest ledgers under docs/playtest/. Use retained evidence and the static REA profile for what the original does; where static evidence is insufficient choose the simplest behavior that is correct for a player and label it provisional. No original execution, debugger, hooks or capture. Use a private temporary save path; never the installed or normal user save. No subagents or concurrent writers; no queue, verifier, controller or shared-instruction edits. Short report under docs/scratch/ with the production call path, limitations and a two-line handoff. Finish needs_review. Replay policy: a promoted recording that diverges only because of this task's intended fix does not block acceptance; name it with step and reason in the report and the lead retires it. Never edit, rename or weaken a recording or the replay check. Gate (AGENTS.md \"Verification tiers\"): the supervisor runs the smoke profile. Do not add before/after replay fixtures, frozen-source builds, identity checks or per-task scripted routes. The recorded human wins under docs/playtest/replays/ are the regression routes: run `webolution --game-dir \"Lemmings Revolution\" --replay <file>` on the ones for levels this change can affect and report each result; if an intended change makes one diverge, say why and leave the file alone. Before finishing, build the smoke_tests target and run the smoke-labelled tests, not only the game executable. End the report with a what-to-check note: level, action, expected result. Disk space: never copy the game installation or its large files (lemmings.box, the AVI files, the disc image); read them from the registered Lemmings Revolution folder, or hard-link them with os.link when a separate game folder is needed. Before finishing, delete the probe and scratch executables and object files you built under build/<task-id>/; keep their sources, logs and frames.",
+      "acceptance": [
+        "Escape on the Options page commits the changed settings and returns to the caller in both the main-menu and in-level callers, shown by the changed call path in FrontendSession::pressEscape and by src/__test__/test_menupointer.cpp expecting the reopened Options to keep the changed Music level after Escape.",
+        "The Accept plate hit test, Return on Accept, volume controls, keyboard focus, portrait targets and caller return actions are unchanged, shown by the diff and the retained Accept edge checks.",
+        "The native and Emscripten builds compile, the smoke profile passes, and the report ends with a what-to-check note."
+      ]
     }
   ]
 }

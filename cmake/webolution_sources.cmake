@@ -30,6 +30,7 @@ set(WEBOLUTION_SOURCES
   src/app/ActorVisibility.cpp
   src/app/LemmingMotion.cpp
   src/app/HatchAnimation.cpp
+  src/app/MenuLogo.cpp
   src/assets/Wav.cpp
 
   # gfx -- renderer-independent sprite orientation selection

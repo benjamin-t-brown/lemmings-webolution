@@ -1,4 +1,5 @@
 #include "app/FrontendSession.h"
+#include "app/MenuLogo.h"
 #include "app/PreparedLevelLayers.h"
 
 #include "app/EnglishStrings.h"
@@ -99,6 +100,7 @@ std::expected<FrontendSession, std::string> FrontendSession::create(
   if (logo->width != 640 || logo->height != 480 ||
       background->width != 640 || background->height != 480 || strings->size() <= 129)
     return std::unexpected("frontend requires native-size backgrounds and UK strings through 129");
+  rewriteMenuLogo(*logo);
 
   FrontendSession result;
   auto sound = SoundMenu::load(library, *strings);

@@ -63,7 +63,24 @@ int main() {
     std::vector<std::string> labels;
     for (auto i : shell::kLabelIndices) labels.emplace_back((*uk)[i]);
     const auto oracle = shell::renderMainMenu(*logo, *font, labels, {}, shell::fontCells());
-    check(s->image().rgba == oracle.rgba, "menu image equals existing renderMainMenu on retail assets");
+    const auto inRewrittenLogoArea = [](int x, int y) {
+      return y >= 145 && y <= 166 && ((x >= 219 && x <= 247) || (x >= 265 && x <= 285));
+    };
+    bool outsideUnchanged = s->image().rgba.size() == oracle.rgba.size();
+    for (int y = 0; y < 480 && outsideUnchanged; ++y) {
+      for (int x = 0; x < 640 && outsideUnchanged; ++x) {
+        if (!inRewrittenLogoArea(x, y))
+          outsideUnchanged &= pixel(s->image(), x, y) == pixel(oracle, x, y);
+      }
+    }
+    check(outsideUnchanged, "menu image equals renderMainMenu outside the rewritten W and B letter regions");
+    const auto wStem = pixel(s->image(), 223, 154);
+    const auto bBar = pixel(s->image(), 274, 159);
+    const auto vFlareCleared = pixel(s->image(), 284, 148);
+    check(wStem[0] > 235 && wStem[1] > 195 && wStem[2] < 25 &&
+          bBar[0] > 235 && bBar[1] > 195 && bBar[2] < 25 &&
+          vFlareCleared[0] > 180 && vFlareCleared[1] < 60,
+          "menu logo replaces R->W and V->B with yellow strokes and restored V-flare background");
     auto cursorArt = loadTexture(*library, "TEXTURES\\_curNoLem.BMP");
     auto pressedArt = loadTexture(*library, "TEXTURES\\_curMseDwn.BMP");
     if (cursorArt) {

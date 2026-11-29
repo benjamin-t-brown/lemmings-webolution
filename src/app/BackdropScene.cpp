@@ -1053,29 +1053,62 @@ void BackdropScene::setEntranceExitPresentation(const EntranceExitPresentation& 
 }
 namespace {
 template<class Consumer>
-void projectMeshForBounds(const SceneNode& node, const CameraBasis& camera,
+void projectMeshForBounds(const SceneNode& root, const CameraBasis& camera,
                           const Matrix& context, Consumer consume) {
-  auto records = buildSceneMeshSource(node, identity(), camera.worldToView);
-  if (!records) return;
-  std::map<std::size_t, std::array<double, 3>> eyes;
-  collectEyes(node, identity(), context, eyes);
-  for (const auto& record : *records) {
-    if (!passesFacingPredicate(record, eyes)) continue;
-    for (std::size_t k = 1; k + 1 < record.corners.size(); ++k) {
-      const std::size_t ids[]{0, k, k + 1};
-      ProjectedMeshTriangle t;
-      bool valid = true;
-      for (int j = 0; j < 3; ++j) {
-        const auto& p = record.corners[ids[j]].viewPosition;
-        if (!(p[2] > 0)) { valid = false; break; }
-        const double x = camera.cx + camera.focalX * p[0] / p[2];
-        const double y = camera.cy - camera.focalY * p[1] / p[2];
-        if (!std::isfinite(x) || !std::isfinite(y)) { valid = false; break; }
-        t[j] = {x, y, p[2]};
+  std::vector<std::array<double, 3>> projected;
+  const auto xform = [](const std::array<double, 3>& p, const Matrix& m) {
+    return std::array<double, 3>{
+        p[0] * m[0] + p[1] * m[3] + p[2] * m[6] + m[9],
+        p[0] * m[1] + p[1] * m[4] + p[2] * m[7] + m[10],
+        p[0] * m[2] + p[1] * m[5] + p[2] * m[8] + m[11]};
+  };
+  const auto visit = [&](const auto& self, const SceneNode& node, const Matrix& parent) -> bool {
+    if (node.type > 2) return false;
+    const Matrix world = compose(node.matrix, parent);
+    if (node.type == 1) {
+      const Matrix toView = compose(world, camera.worldToView);
+      std::optional<std::array<double, 3>> eye;
+      for (const auto& block : node.meshes) {
+        if (block.kind < 4 || block.kind > 7 || block.materialSlot >= node.materials.size()) return false;
+        const auto& matName = node.materials[block.materialSlot].name;
+        const bool singleSidedQuad = block.kind == 7 &&
+            (matName == R"(Models\bg_mine01\^WaterFall01)" || matName == R"(Models\bg_tree04\Background_01)");
+        const bool usesFacing = block.kind == 4 || block.kind == 5 || singleSidedQuad;
+        for (const auto& record : block.records) {
+          if (record.normalIndex >= node.normals.size()) return false;
+          if (record.corners.empty()) continue;
+          if (usesFacing) {
+            if (!eye) eye = eyeLocal(compose(world, context));
+            const auto v0Idx = record.corners.front().vertexIndex;
+            if (v0Idx >= node.positions.size()) return false;
+            const auto& v = node.positions[v0Idx];
+            const auto& n = node.normals[record.normalIndex];
+            if (!(((*eye)[0] - v[0]) * n[0] + ((*eye)[1] - v[1]) * n[1] + ((*eye)[2] - v[2]) * n[2] > 0))
+              continue;
+          }
+          projected.clear();
+          projected.reserve(record.corners.size());
+          bool ok = true;
+          for (const auto& c : record.corners) {
+            if (c.vertexIndex >= node.positions.size()) return false;
+            const auto p = xform(node.positions[c.vertexIndex], toView);
+            if (!(p[2] > 0)) { ok = false; break; }
+            const double x = camera.cx + camera.focalX * p[0] / p[2];
+            const double y = camera.cy - camera.focalY * p[1] / p[2];
+            if (!std::isfinite(x) || !std::isfinite(y)) { ok = false; break; }
+            projected.push_back({x, y, p[2]});
+          }
+          if (!ok) continue;
+          for (std::size_t k = 1; k + 1 < projected.size(); ++k)
+            consume(ProjectedMeshTriangle{projected[0], projected[k], projected[k + 1]});
+        }
       }
-      if (valid) consume(t);
     }
-  }
+    for (const auto& child : node.children)
+      if (!self(self, child, world)) return false;
+    return true;
+  };
+  visit(visit, root, identity());
 }
 
 // Provisional clone bounds follow visible depth pixels, including the current
@@ -1372,42 +1405,61 @@ void BackdropScene::render(Raster& target,const CameraBasis& camera,const AssetL
 // Update the parsed base model copy with 0x0042B24D's animation and
 // 0x0042C5C9's normal sign. The 0x428848 table supplies constants and
 // pi is the promoted f32 value 3.1415927410125732.
+BackdropScene::FluidReceiverMetrics BackdropScene::fluidReceiverMetrics(
+    std::uint32_t kind, const std::array<double, 3>& baseColour, const FluidGateState& st) {
+ constexpr double kPi = 3.1415927410125732;
+ const double period = kind == 1 ? 8.0 : kind == 2 ? 0.8 : 2.0;
+ const double amplitude = kind == 1 ? 1.0 : kind == 2 ? 0.25 : 0.5;
+ const std::uint32_t lanes = kind == 1 ? 16u : kind == 2 ? 2u : 4u;
+ const double h = st.height;
+ FluidReceiverMetrics out{h, h, {}, {}, -1.0};
+ if (!st.animated) return out;
+ const double phase = st.wavePhase / period;
+ const double x1 = static_cast<double>(st.lane & (lanes - 1u)) / lanes + phase;
+ const double x2 = static_cast<double>((st.lane + 1u) & (lanes - 1u)) / lanes + phase;
+ const auto wave = [&](double x) {
+   double w = std::cos(2.0 * kPi * x) * amplitude;
+   if (h == 0.0) w = 0.0;
+   if (w + h < 0.0) w = -h;
+   return w;
+ };
+ out.hw1 = h + wave(x1);
+ out.hw2 = h + wave(x2);
+ const auto colour = [&](double x) {
+   double col = 0.0;
+   if (h != 0.0) {
+     const double t = (std::cos(2.0 * kPi * (x - 0.25)) + 1.0) / 2.0;
+     col = t * t;
+   }
+   std::array<double, 3> c{};
+   for (std::size_t j = 0; j < 3; ++j) c[j] = baseColour[j] + (255.0 - baseColour[j]) * col;
+   return c;
+ };
+ out.c1 = colour(x1);
+ out.c2 = colour(x2);
+ if (kind == 2)
+   out.alpha = std::max(0.0, 191.0 + 64.0 * std::cos(2.0 * kPi * st.alphaPhase / 4.0));
+ return out;
+}
+
 void BackdropScene::applyFluidState(SceneNode& g,const FluidRecord& rec,const FluidGateState& st){
- constexpr double kPi=3.1415927410125732;
- // 0x428848 writes rows at 0x4BF6E8 + kind*0x48. 0x42B24D reads
- // period +0, amplitude +8 and lane count +0x38.
- const double period=rec.kind==1?8.0:rec.kind==2?0.8:2.0;
- const double amplitude=rec.kind==1?1.0:rec.kind==2?0.25:0.5;
- const std::uint32_t lanes=rec.kind==1?16u:rec.kind==2?2u:4u;
  const double h=st.height;
  // 0x42C5C9: normals 0..2 are negated whenever the height is zero (the facing predicate is then inverted).
  if(h==0.0)for(std::size_t k=0;k<3;++k)for(double& x:g.normals[k])x=-x;
  if(!st.animated)return;  // Deserialized mesh until the first update.
- const double phase=st.wavePhase/period;
- const double x1=static_cast<double>(st.lane&(lanes-1u))/lanes+phase;
- const double x2=static_cast<double>((st.lane+1u)&(lanes-1u))/lanes+phase;
- const auto wave=[&](double x){double w=std::cos(2.0*kPi*x)*amplitude;if(h==0.0)w=0.0;if(w+h<0.0)w=-h;return w;};
- const double w1=wave(x1),w2=wave(x2);
- const auto place=[&](std::size_t slot,std::size_t k,double w){for(std::size_t j=0;j<3;++j)g.positions[slot][j]=rec.posOff[k][j]+(h+w)*rec.amp[k][j];};
- place(2,0,w1);place(4,3,w1);place(3,1,w2);place(5,2,w2);
- const auto colour=[&](double x){
-   double col=0.0;
-   if(h!=0.0){const double t=(std::cos(2.0*kPi*(x-0.25))+1.0)/2.0;col=t*t;}
-   std::array<double,3> c{};for(std::size_t j=0;j<3;++j)c[j]=rec.baseColour[j]+(255.0-rec.baseColour[j])*col;
-   return c;
- };
- const auto c1=colour(x1),c2=colour(x2);
+ const auto metrics = fluidReceiverMetrics(rec.kind, rec.baseColour, st);
+ const auto place=[&](std::size_t slot,std::size_t k,double hw){for(std::size_t j=0;j<3;++j)g.positions[slot][j]=rec.posOff[k][j]+hw*rec.amp[k][j];};
+ place(2,0,metrics.hw1);place(4,3,metrics.hw1);place(3,1,metrics.hw2);place(5,2,metrics.hw2);
  // Lane 1 colors vertex slots 2 and 4. Lane 2 colors slots 3 and 5.
  // Kind 0 retains authored corner alpha.
  for(auto& rec5:g.meshes[1].records)for(auto& c:rec5.corners){
-   const auto& v=(c.vertexIndex==2||c.vertexIndex==4)?c1:c2;
+   const auto& v=(c.vertexIndex==2||c.vertexIndex==4)?metrics.c1:metrics.c2;
    c.r=v[0];c.g=v[1];c.b=v[2];
  }
  // 0x42BF8D..0x42C1DC: only kind 2 has alphaPeriod != 0. Top corners
  // and both flat side triangles share max(0, 191 + 64*cos(2*pi*phase/4)).
  if(rec.kind==2){
-   const double alpha=std::max(0.0,191.0+64.0*std::cos(2.0*kPi*st.alphaPhase/4.0));
-   for(auto& block:g.meshes)for(auto& triangle:block.records)for(auto& c:triangle.corners)c.a=alpha;
+   for(auto& block:g.meshes)for(auto& triangle:block.records)for(auto& c:triangle.corners)c.a=metrics.alpha;
  }
 }
 namespace {
@@ -1795,6 +1847,128 @@ std::vector<ResidentNode> BackdropScene::residentStageNodes(Stage stage, const s
   return nodes;
 }
 
+ResidentFluid BackdropScene::prepareResidentFluid() const {
+  ResidentFluid out;
+  const auto optionsFor = [&](bool blend) {
+    auto o = options(false, blend);
+    o.shade = SceneShade::Flat;
+    if (fluidPolicy_ == FluidDepthPolicy::LessWriteOff) o.depthWrite = false;
+    else if (fluidPolicy_ == FluidDepthPolicy::DepthDisabled) {
+      o.depthFunction = SceneDepthFunction::Always;
+      o.depthWrite = false;
+    }
+    return o;
+  };
+  const auto xformPoint = [](const std::array<double, 3>& p, const Matrix& m) {
+    std::array<double, 3> r{};
+    for (int j = 0; j < 3; ++j) {
+      for (int i = 0; i < 3; ++i) r[j] += p[i] * m[3 * i + j];
+      r[j] += m[9 + j];
+    }
+    return r;
+  };
+  const auto xformVec = [](const std::array<double, 3>& p, const Matrix& m) {
+    std::array<double, 3> r{};
+    for (int j = 0; j < 3; ++j)
+      for (int i = 0; i < 3; ++i) r[j] += p[i] * m[3 * i + j];
+    return r;
+  };
+  for (const auto& root : fluidRoots_) {
+    const SceneNode* geometry = nullptr;
+    Matrix world = identity();
+    const auto findGeom = [&](auto& self, const SceneNode& n, const Matrix& parent) -> void {
+      if (geometry) return;
+      const auto m = compose(n.matrix, parent);
+      if (n.type == 1) { geometry = &n; world = m; return; }
+      for (const auto& c : n.children) self(self, c, m);
+    };
+    findGeom(findGeom, root.node, identity());
+    if (!geometry) continue;
+    const std::uint32_t recIdx = static_cast<std::uint32_t>(out.receivers.size());
+    ResidentFluid::Receiver receiver{};
+    receiver.entityIndex = root.record.entityIndex;
+    receiver.kind = root.record.kind;
+    receiver.baseColour = root.record.baseColour;
+    for (std::size_t k = 0; k < 4; ++k) {
+      receiver.worldPosOff[k] = xformPoint(root.record.posOff[k], world);
+      receiver.worldAmp[k] = xformVec(root.record.amp[k], world);
+    }
+    for (std::size_t blockIndex = 0; blockIndex < geometry->meshes.size(); ++blockIndex) {
+      const auto& block = geometry->meshes[blockIndex];
+      if (block.kind != 4 && block.kind != 5 && block.kind != 6 && block.kind != 7) continue;
+      if (block.materialSlot >= geometry->materials.size()) continue;
+      const auto mat = optionsFor(geometry->materials[block.materialSlot].blendSelector == 1);
+      std::vector<const SceneCorner*> winner(geometry->positions.size());
+      for (const auto& rec : block.records) {
+        if (rec.normalIndex >= geometry->normals.size()) continue;
+        bool cornersOk = !rec.corners.empty();
+        for (const auto& c : rec.corners) {
+          if (c.vertexIndex >= geometry->positions.size()) { cornersOk = false; break; }
+          winner[c.vertexIndex] = &c;
+        }
+        if (!cornersOk) continue;
+        std::array<double, 3> worldNormal{};
+        const bool testFacing = block.kind == 4 || block.kind == 5;
+        int facingMode = 0;
+        if (testFacing) {
+          const auto& ln = geometry->normals[rec.normalIndex];
+          const auto dot = [&](const std::array<double, 3>& pt) {
+            return pt[0] * ln[0] + pt[1] * ln[1] + pt[2] * ln[2];
+          };
+          for (int axis = 0; axis < 3; ++axis) {
+            auto shifted = world;
+            std::fill_n(shifted.begin() + 9, 3, 0.0);
+            shifted[9 + axis] = -1;
+            const auto el = eyeLocal(shifted);
+            if (!std::isfinite(el[0])) { facingMode = -1; break; }
+            worldNormal[axis] = dot(el);
+          }
+          if (facingMode < 0) continue;
+          facingMode = rec.normalIndex < 3 ? 1 : 2;
+        }
+        const auto v0Idx = rec.corners.front().vertexIndex;
+        const int colorSlot = blockIndex == 1 ? ((v0Idx == 2 || v0Idx == 4) ? 1 : 2) : 0;
+        const auto* c0Win = winner[v0Idx];
+        const auto flatPacked = adaptPackedSceneMeshVertex(
+            0, 0, 1, 1, 0, {c0Win->r, c0Win->g, c0Win->b, c0Win->a}, c0Win->u, c0Win->v);
+        if (!flatPacked) continue;
+        for (std::size_t k = 1; k + 1 < rec.corners.size(); ++k) {
+          const std::array ids{std::size_t{0}, k, k + 1};
+          ResidentFluidTriangle tri{};
+          tri.material = mat;
+          tri.projectionBias = root.record.projectionBias;
+          tri.worldNormal = worldNormal;
+          tri.facingMode = facingMode;
+          tri.receiver = recIdx;
+          tri.colorSlot = colorSlot;
+          bool valid = true;
+          for (std::size_t i = 0; i < 3; ++i) {
+            const auto vIdx = rec.corners[ids[i]].vertexIndex;
+            const auto* win = winner[vIdx];
+            const auto packed = adaptPackedSceneMeshVertex(
+                0, 0, 1, 1, 0, {win->r, win->g, win->b, win->a}, win->u, win->v);
+            if (!packed) { valid = false; break; }
+            const int slot = (vIdx == 2 || vIdx == 4) ? 1 : ((vIdx == 3 || vIdx == 5) ? 2 : 0);
+            const int kSlot = vIdx == 2 ? 0 : (vIdx == 3 ? 1 : (vIdx == 5 ? 2 : 3));
+            const auto base = xformPoint(geometry->positions[vIdx], world);
+            if (slot == 0) receiver.staticCorners.push_back(base);
+            tri.corners[i] = {base,
+                              slot ? receiver.worldPosOff[kSlot] : base,
+                              slot ? receiver.worldAmp[kSlot] : std::array<double, 3>{},
+                              {packed->u, packed->v},
+                              {flatPacked->diffuse[0] / 255.0, flatPacked->diffuse[1] / 255.0,
+                               flatPacked->diffuse[2] / 255.0, flatPacked->diffuse[3] / 255.0},
+                              slot};
+          }
+          if (valid) out.triangles.push_back(tri);
+        }
+      }
+    }
+    out.receivers.push_back(std::move(receiver));
+  }
+  return out;
+}
+
 void BackdropScene::prepareFluid(PreparedStage& prepared, const CameraBasis& camera,
                                  bool observeCandidates, bool describeDraws) const {
  if(!hasFluidState_||fluidRoots_.empty())return;
@@ -1877,6 +2051,9 @@ BackdropScene::PreparedStage BackdropScene::prepareStage(
  };
  if (stage != Stage::Primary && std::none_of(roots_.begin(), roots_.end(), includesRoot)) return prepared;
  prepared.active = true;
+ if (residentMeshes && stage != Stage::Secondary && stage != Stage::Primary &&
+     !observeCandidates && !describeDraws)
+   return prepared;
  // Resolve diagnostic identities through owned-tree ancestry too; offsets
  // identify source records but never select their rendering stage.
  std::map<std::size_t,const OwnedRoot*> nodeOwners;
@@ -2387,5 +2564,289 @@ void BackdropScene::visitSecondaryDispatch(const CameraBasis& camera,const std::
 SecondaryDispatchOptions BackdropScene::dispatchOptions() const {SecondaryDispatchOptions o;o.originalGates=true;o.hidden=secondaryHidden_;return o;}
 void BackdropScene::visitRoots(const std::function<void(const RootSource&,const SceneNode&)>& visitor) const {
  for(const auto& root:roots_)visitor(root.source,root.node);
+}
+
+namespace {
+std::array<double, 3> residentXformPoint(const std::array<double, 3>& p, const std::array<double, 12>& m) {
+  return {
+      p[0] * m[0] + p[1] * m[3] + p[2] * m[6] + m[9],
+      p[0] * m[1] + p[1] * m[4] + p[2] * m[7] + m[10],
+      p[0] * m[2] + p[1] * m[5] + p[2] * m[8] + m[11]};
+}
+
+bool residentOverlapsBox(double minX, double maxX, double minY, double maxY,
+                         PickBox box, const SceneRasterOptions& o) {
+  return !(maxX < box.left + o.sampleOffsetX || minX > box.right - 1 + o.sampleOffsetX ||
+           maxY < box.top + o.sampleOffsetY || minY > box.bottom - 1 + o.sampleOffsetY);
+}
+
+void drawResidentTri(Raster& target, PickBox box, const SceneRgbaImage& tex,
+                     const std::array<SceneRasterVertex, 3>& v,
+                     SceneRasterOptions opts, std::span<double> passPipe) {
+  auto& fb = target.mutableFramebuffer();
+  SceneRgbaFramebuffer rgbaFb{fb.width, fb.height, {}, fb.rgb, target.highlightPixels(), box};
+  if (!passPipe.empty()) opts.depthOutput = passPipe;
+  (void)rasterizeSceneTriangle(rgbaFb, target.mutableDepthBuffer(), tex, v, opts);
+}
+}  // namespace
+
+void BackdropScene::rasterizeResidentStageRegion(
+    Raster& target, const CameraBasis& camera, PickBox box,
+    std::span<const ResidentPrimaryTriangle> triangles, const std::vector<ResidentNode>& nodes,
+    std::span<double> pipeDepth) {
+  if (triangles.empty()) return;
+  const auto chain = buildBillboardCameraChain(camera);
+  const double meshScale = chain.projectionTransform[10];
+  const double billboardScale = chain.sourceTransform[10] * meshScale;
+  const double billboardAllScale = billboardScale * meshScale;
+  if (!(meshScale > 0.0) || !std::isfinite(meshScale)) return;
+  const auto& mCam = camera.worldToView;
+  std::vector<Matrix> nodeView(nodes.size());
+  std::vector<std::uint8_t> nodeReady(nodes.size(), 0);
+  const auto getNodeView = [&](int ni) -> const Matrix& {
+    if (!nodeReady[ni]) {
+      nodeView[ni] = compose(nodes[ni].world, mCam);
+      nodeReady[ni] = 1;
+    }
+    return nodeView[ni];
+  };
+  for (const auto& tri : triangles) {
+    if (!tri.material.depthWrite || !tri.texture) continue;
+    const int ni = tri.node;
+    if (ni >= 0) {
+      if (std::size_t(ni) >= nodes.size() || !nodes[ni].visible) continue;
+    }
+    if (tri.testFacing) {
+      const auto& eye = ni >= 0 ? nodes[ni].eyeLocal : camera.eyeWorld;
+      if (!(eye[0] * tri.facingPlane[0] + eye[1] * tri.facingPlane[1] +
+            eye[2] * tri.facingPlane[2] + tri.facingPlane[3] > 0.0))
+        continue;
+    }
+    if (tri.billboard) {
+      if (!(billboardScale > 0.0) || !(billboardAllScale > 0.0)) continue;
+      const auto origin = ni >= 0 ? residentXformPoint(tri.corners[0].world, nodes[ni].world)
+                                  : tri.corners[0].world;
+      const auto axisDot = [&](int axis) {
+        const double sx = chain.sourceTransform[5 * axis];
+        return sx * (chain.parentCamera[4 * axis] * origin[0] +
+                     chain.parentCamera[4 * axis + 1] * origin[1] +
+                     chain.parentCamera[4 * axis + 2] * origin[2] +
+                     chain.parentCamera[4 * axis + 3]);
+      };
+      const double bx = axisDot(0), by = axisDot(1), bz = axisDot(2);
+      const auto& [a, b, h] = tri.billboard->halfExtents;
+      const double za = (bz - a) * billboardScale, zb = (bz - b) * billboardScale;
+      if (!(za > 0.0) || !(zb > 0.0) || !std::isfinite(za) || !std::isfinite(zb)) continue;
+      std::array<SceneRasterVertex, 3> v{};
+      bool ok = true;
+      double minX = 1e300, maxX = -1e300, minY = 1e300, maxY = -1e300;
+      for (int j = 0; j < 3; ++j) {
+        const int slot = tri.billboard->slots[j];
+        const bool top = slot == 1 || slot == 2;
+        const double own = top ? zb : za;
+        const double crossed = top ? za : zb;
+        const double dx = (slot < 2 ? -1.0 : 1.0) * (top ? b : a);
+        const double dy = top ? -h : h;
+        const double sx = camera.cx + (bx + dx) * chain.projectionTransform[0] / own;
+        const double sy = camera.cy - (by + dy) * chain.projectionTransform[5] / crossed;
+        if (!std::isfinite(sx) || !std::isfinite(sy)) { ok = false; break; }
+        minX = std::min(minX, sx); maxX = std::max(maxX, sx);
+        minY = std::min(minY, sy); maxY = std::max(maxY, sy);
+        v[j] = {sx, sy, own / billboardAllScale, 0.25 / own, {255.0, 255.0, 255.0, 255.0},
+                tri.corners[j].uv[0], tri.corners[j].uv[1]};
+      }
+      if (ok && residentOverlapsBox(minX, maxX, minY, maxY, box, tri.material))
+        drawResidentTri(target, box, *tri.texture, v, tri.material, pipeDepth);
+      continue;
+    }
+    const Matrix& mv = ni >= 0 ? getNodeView(ni) : mCam;
+    std::array<std::array<double, 3>, 3> vp{};
+    std::array<double, 3> sx{}, sy{};
+    bool ok = true;
+    double minX = 1e300, maxX = -1e300, minY = 1e300, maxY = -1e300;
+    for (int j = 0; j < 3; ++j) {
+      vp[j] = residentXformPoint(tri.corners[j].world, mv);
+      if (!(vp[j][2] > 0.0)) { ok = false; break; }
+      sx[j] = camera.cx + camera.focalX * vp[j][0] / vp[j][2];
+      sy[j] = camera.cy - camera.focalY * vp[j][1] / vp[j][2];
+      if (!std::isfinite(sx[j]) || !std::isfinite(sy[j])) { ok = false; break; }
+      minX = std::min(minX, sx[j]); maxX = std::max(maxX, sx[j]);
+      minY = std::min(minY, sy[j]); maxY = std::max(maxY, sy[j]);
+    }
+    if (!ok || !residentOverlapsBox(minX, maxX, minY, maxY, box, tri.material)) continue;
+    const auto uvShift = ni >= 0 ? nodes[ni].uvOffset : std::array<double, 2>{};
+    std::array<SceneRasterVertex, 3> v{};
+    for (int j = 0; j < 3; ++j) {
+      const auto& c = tri.corners[j];
+      auto adapted = adaptPackedSceneMeshVertex(sx[j], sy[j], vp[j][2], meshScale, tri.projectionBias,
+                                                c.tint, c.uv[0] + uvShift[0], c.uv[1] + uvShift[1]);
+      if (!adapted) { ok = false; break; }
+      v[j] = *adapted;
+    }
+    if (ok) drawResidentTri(target, box, *tri.texture, v, tri.material, pipeDepth);
+  }
+}
+
+void BackdropScene::rasterizeResidentFluidRegion(
+    Raster& target, const CameraBasis& camera, PickBox box,
+    const ResidentFluid& fluid, std::span<const FluidGateState> states, bool hasState) {
+  if (!hasState || fluid.triangles.empty()) return;
+  const auto chain = buildBillboardCameraChain(camera);
+  const double meshScale = chain.projectionTransform[10];
+  if (!(meshScale > 0.0) || !std::isfinite(meshScale)) return;
+  const auto& mCam = camera.worldToView;
+  std::vector<FluidReceiverMetrics> metrics(fluid.receivers.size());
+  std::vector<bool> receiverValid(fluid.receivers.size(), false);
+  std::vector<bool> receiverAnimated(fluid.receivers.size(), false);
+  std::vector<double> receiverZeroSign(fluid.receivers.size(), 1.0);
+  for (std::size_t r = 0; r < fluid.receivers.size(); ++r) {
+    const auto& rec = fluid.receivers[r];
+    if (rec.entityIndex >= states.size()) continue;
+    const auto& st = states[rec.entityIndex];
+    receiverValid[r] = true;
+    receiverAnimated[r] = st.animated;
+    receiverZeroSign[r] = st.height == 0.0 ? -1.0 : 1.0;
+    metrics[r] = fluidReceiverMetrics(rec.kind, rec.baseColour, st);
+  }
+  for (const auto& tri : fluid.triangles) {
+    if (!tri.material.depthWrite || tri.receiver >= fluid.receivers.size() || !receiverValid[tri.receiver])
+      continue;
+    const bool anim = receiverAnimated[tri.receiver];
+    const auto& m = metrics[tri.receiver];
+    std::array<std::array<double, 3>, 3> wp{};
+    for (int j = 0; j < 3; ++j) {
+      const auto& c = tri.corners[j];
+      if (!anim || c.waveSlot == 0) wp[j] = c.basePos;
+      else {
+        const double hw = c.waveSlot == 1 ? m.hw1 : m.hw2;
+        wp[j] = {c.posOff[0] + hw * c.amp[0], c.posOff[1] + hw * c.amp[1], c.posOff[2] + hw * c.amp[2]};
+      }
+    }
+    if (tri.facingMode != 0) {
+      const double signScale = tri.facingMode == 1 ? receiverZeroSign[tri.receiver] : 1.0;
+      const double dot = (camera.eyeWorld[0] - wp[0][0]) * tri.worldNormal[0] * signScale +
+                         (camera.eyeWorld[1] - wp[0][1]) * tri.worldNormal[1] * signScale +
+                         (camera.eyeWorld[2] - wp[0][2]) * tri.worldNormal[2] * signScale;
+      if (!(dot > 0.0)) continue;
+    }
+    std::array<std::array<double, 3>, 3> vp{};
+    std::array<double, 3> sx{}, sy{};
+    bool ok = true;
+    double minX = 1e300, maxX = -1e300, minY = 1e300, maxY = -1e300;
+    for (int j = 0; j < 3; ++j) {
+      vp[j] = residentXformPoint(wp[j], mCam);
+      if (!(vp[j][2] > 0.0)) { ok = false; break; }
+      sx[j] = camera.cx + camera.focalX * vp[j][0] / vp[j][2];
+      sy[j] = camera.cy - camera.focalY * vp[j][1] / vp[j][2];
+      if (!std::isfinite(sx[j]) || !std::isfinite(sy[j])) { ok = false; break; }
+      minX = std::min(minX, sx[j]); maxX = std::max(maxX, sx[j]);
+      minY = std::min(minY, sy[j]); maxY = std::max(maxY, sy[j]);
+    }
+    if (!ok || !residentOverlapsBox(minX, maxX, minY, maxY, box, tri.material)) continue;
+    std::array<SceneRasterVertex, 3> v{};
+    for (int j = 0; j < 3; ++j) {
+      const auto& c = tri.corners[j];
+      auto adapted = adaptPackedSceneMeshVertex(sx[j], sy[j], vp[j][2], meshScale, tri.projectionBias,
+                                                c.tint, c.uv[0], c.uv[1]);
+      if (!adapted) { ok = false; break; }
+      v[j] = *adapted;
+    }
+    if (ok) drawResidentTri(target, box, whiteSceneTexture, v, tri.material, {});
+  }
+}
+
+void BackdropScene::rasterizeResidentSecondaryRegion(
+    Raster& target, const CameraBasis& camera, PickBox box,
+    const ResidentStageMeshes& meshes, const std::vector<ResidentNode>& nodes,
+    const PreparedStage& secondary) {
+  const auto chain = buildBillboardCameraChain(camera);
+  const double meshScale = chain.projectionTransform[10];
+  const double billboardScale = chain.sourceTransform[10] * meshScale;
+  const double billboardAllScale = billboardScale * meshScale;
+  const auto all = std::span(meshes.triangles);
+  for (const auto& item : secondary.residentOrder) {
+    if (item.sprite) {
+      const auto& sprite = secondary.residentSprites[item.spriteIndex];
+      if (!sprite.state.depthWrite || !sprite.texture) continue;
+      if (!(billboardScale > 0.0) || !(billboardAllScale > 0.0)) continue;
+      const auto slot = meshes.sprites.find(sprite.node);
+      if (slot == meshes.sprites.end()) continue;
+      const auto slotIdx = std::size_t(slot->second.slot);
+      if (slotIdx >= nodes.size() || !nodes[slotIdx].visible) continue;
+      const auto& nw = nodes[slotIdx].world;
+      const std::array<double, 3> origin{nw[9], nw[10], nw[11]};
+      const auto axisDot = [&](int axis) {
+        const double s = chain.sourceTransform[5 * axis];
+        return s * (chain.parentCamera[4 * axis] * origin[0] +
+                    chain.parentCamera[4 * axis + 1] * origin[1] +
+                    chain.parentCamera[4 * axis + 2] * origin[2] +
+                    chain.parentCamera[4 * axis + 3]);
+      };
+      const double bx = axisDot(0), by = axisDot(1), bz = axisDot(2);
+      const auto& half = slot->second.halfExtents;
+      const double ha = half[0], hb = half[1], hh = half[2];
+      const double za = (bz - ha) * billboardScale, zb = (bz - hb) * billboardScale;
+      if (!(za > 0.0) || !(zb > 0.0) || !std::isfinite(za) || !std::isfinite(zb)) continue;
+      const double sx0 = camera.cx + (bx - ha) * chain.projectionTransform[0] / za;
+      const double sx1 = camera.cx + (bx - hb) * chain.projectionTransform[0] / zb;
+      const double sx2 = camera.cx + (bx + hb) * chain.projectionTransform[0] / zb;
+      const double sx3 = camera.cx + (bx + ha) * chain.projectionTransform[0] / za;
+      const double sy0 = camera.cy - (by + 2.0 * hh) * chain.projectionTransform[5] / zb;
+      const double sy1 = camera.cy - by * chain.projectionTransform[5] / za;
+      const double a0 = (sx0 + sx1 + sx2 + sx3) * 0.25 + sprite.image[0];
+      const double a1 = sy1 - sprite.image[1];
+      const double a2 = sx2 - sx1, a3 = sx3 - sx0, a4 = sy1 - sy0;
+      const double w = sprite.image[2], h = sprite.image[3];
+      const double y0 = (a1 - h * 0.5 - a4 * 0.5) + h * 0.25;
+      const double cx = a0 - w * 0.5;
+      const std::array<SceneRasterVertex, 4> q{{
+          {cx - a2 * 0.5, y0, zb / billboardAllScale, 0.25 / zb, {255, 255, 255, 255}, sprite.uv[0], sprite.uv[1]},
+          {cx - a3 * 0.5, y0 + a4, za / billboardAllScale, 0.25 / za, {255, 255, 255, 255}, sprite.uv[0], sprite.uv[3]},
+          {cx + a3 * 0.5, y0 + a4, za / billboardAllScale, 0.25 / za, {255, 255, 255, 255}, sprite.uv[2], sprite.uv[3]},
+          {cx + a2 * 0.5, y0, zb / billboardAllScale, 0.25 / zb, {255, 255, 255, 255}, sprite.uv[2], sprite.uv[1]},
+      }};
+      const double minX = std::min({q[0].screenX, q[1].screenX, q[2].screenX, q[3].screenX});
+      const double maxX = std::max({q[0].screenX, q[1].screenX, q[2].screenX, q[3].screenX});
+      const double minY = std::min({q[0].screenY, q[1].screenY, q[2].screenY, q[3].screenY});
+      const double maxY = std::max({q[0].screenY, q[1].screenY, q[2].screenY, q[3].screenY});
+      if (!residentOverlapsBox(minX, maxX, minY, maxY, box, sprite.state)) continue;
+      for (const auto ids : {std::array{0, 3, 2}, std::array{0, 2, 1}})
+        drawResidentTri(target, box, *sprite.texture, {q[ids[0]], q[ids[1]], q[ids[2]]}, sprite.state, {});
+      continue;
+    }
+    const auto found = meshes.nodeRanges.find(item.node);
+    if (found == meshes.nodeRanges.end()) continue;
+    for (const auto& [first, count] : found->second) {
+      if (first >= all.size()) continue;
+      rasterizeResidentStageRegion(target, camera, box,
+          all.subspan(first, std::min<std::size_t>(count, all.size() - first)), nodes, {});
+    }
+  }
+}
+
+void BackdropScene::rasterizeResidentQuadsRegion(
+    Raster& target, const CameraBasis& camera, PickBox box, std::span<const ResidentQuad> quads) {
+  const auto& mCam = camera.worldToView;
+  for (const auto& quad : quads) {
+    if (!quad.material.depthWrite || !quad.texture || quad.texture->rgba.empty()) continue;
+    std::array<SceneRasterVertex, 4> qv{};
+    bool ok = true;
+    double minX = 1e300, maxX = -1e300, minY = 1e300, maxY = -1e300;
+    const std::array<double, 4> tint{double(quad.tint[0]), double(quad.tint[1]),
+                                     double(quad.tint[2]), double(quad.tint[3])};
+    for (int i = 0; i < 4; ++i) {
+      const auto vp = residentXformPoint(quad.corners[i], mCam);
+      if (!(vp[2] > 0.0)) { ok = false; break; }
+      const double sx = camera.cx + camera.focalX * vp[0] / vp[2];
+      const double sy = camera.cy - camera.focalY * vp[1] / vp[2];
+      if (!std::isfinite(sx) || !std::isfinite(sy)) { ok = false; break; }
+      minX = std::min(minX, sx); maxX = std::max(maxX, sx);
+      minY = std::min(minY, sy); maxY = std::max(maxY, sy);
+      qv[i] = {sx, sy, vp[2] - quad.bias, 1.0 / vp[2], tint, quad.uv[i][0], quad.uv[i][1]};
+    }
+    if (!ok || !residentOverlapsBox(minX, maxX, minY, maxY, box, quad.material)) continue;
+    for (const auto ids : {std::array{0, 1, 2}, std::array{0, 2, 3}})
+      drawResidentTri(target, box, *quad.texture, {qv[ids[0]], qv[ids[1]], qv[ids[2]]}, quad.material, {});
+  }
 }
 }

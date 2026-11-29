@@ -71,4 +71,38 @@ struct ResidentNode {
   std::array<double, 2> uvOffset{};
 };
 
+// One world-space triangle of a FluidGate receiver. Wave displacement, top-surface
+// colour, and kind-2 alpha are driven per receiver through a small state texture.
+struct ResidentFluidTriangle {
+  struct Corner {
+    std::array<double, 3> basePos{};
+    std::array<double, 3> posOff{};
+    std::array<double, 3> amp{};
+    std::array<double, 2> uv{};
+    std::array<double, 4> tint{};
+    int waveSlot = 0;  // 0 static, 1 lane1 (vertices 2,4), 2 lane2 (vertices 3,5)
+  };
+  std::array<Corner, 3> corners;
+  SceneRasterOptions material{};
+  double projectionBias = 0.0;
+  std::array<double, 3> worldNormal{};
+  int facingMode = 0;  // 0 none, 1 negate on height==0, 2 fixed
+  std::uint32_t receiver = 0;
+  int colorSlot = 0;   // 0 authored, 1 lane1 (top), 2 lane2 (top)
+};
+
+// Resident FluidGate mesh triangles and per-receiver parameters for GPU state updates.
+struct ResidentFluid {
+  std::vector<ResidentFluidTriangle> triangles;
+  struct Receiver {
+    std::size_t entityIndex = 0;
+    std::uint32_t kind = 0;
+    std::array<double, 3> baseColour{};
+    std::array<std::array<double, 3>, 4> worldPosOff{};
+    std::array<std::array<double, 3>, 4> worldAmp{};
+    std::vector<std::array<double, 3>> staticCorners;
+  };
+  std::vector<Receiver> receivers;
+};
+
 }  // namespace webo::app

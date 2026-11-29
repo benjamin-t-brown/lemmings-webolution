@@ -409,8 +409,8 @@ void compositeActorOverlay(app::Raster& raster, const Image& overlay,
 
 // Provisional brick anchor follows the red pack's top edge in the selected
 // SPR image, mirrored with the body. Art without a red pack uses a body-relative anchor.
-std::array<double, 2> builderPackAnchor(const SpriteFrame& frame, const Image& sheet,
-    const ActorSpritePlacement& p, bool mirrored, bool inverted) {
+std::array<double, 2> builderPackAnchorUv(const SpriteFrame& frame, const Image& sheet,
+    bool mirrored, bool inverted) {
   double sumX = 0.0;
   int count = 0;
   unsigned top = frame.height;
@@ -429,19 +429,14 @@ std::array<double, 2> builderPackAnchor(const SpriteFrame& frame, const Image& s
   double v = count ? double(top) / frame.height : 0.45;
   if (mirrored) u = 1.0 - u;
   if (inverted) v = 1.0 - v;
-  return {std::lerp(p.left, p.right, u), std::lerp(p.top, p.bottom, v)};
+  return {u, v};
 }
 
-// Rasterize the brick before the body so the hands cover it. Native
-// 410C0E/410E78 build a terrain-textured mesh. The provisional clone cuboid
-// grows at the pack and turns into the target cells in a scratch raster.
-void prepareBuilderBrick(std::vector<PreparedRasterTriangle>& triangles, ActorSpritePlacement& bounds,
-    const ActorPoseLevel& level, const CameraBasis& camera,
-    const SceneOptions::InjectedNativeWalker& w, const Texture& texture,
-    const std::array<std::uint8_t, 3>& tint, const std::array<double, 2>& pack) {
-  profile::Scope profileBrick(profile::BuilderBrick);
+std::optional<TubeScene::PreparedActors::ResidentBrick> prepareResidentBuilderBrick(
+    const ActorPoseLevel& level, const SceneOptions::InjectedNativeWalker& w, const Texture& texture,
+    const std::array<std::uint8_t, 3>& tint, const std::array<double, 2>& packAnchorUv) {
   const auto shape = builderBrickShape(w.builderPhase);
-  if (shape.scale <= 0.0 || w.builderLength <= 0) return;
+  if (shape.scale <= 0.0 || w.builderLength <= 0) return std::nullopt;
   const int x0 = w.builderX + (w.facing > 0 ? 1 : -w.builderLength);
   const double targetX = x0 + w.builderLength * 0.5;
   const double targetY = w.builderY + 0.5;
@@ -456,36 +451,54 @@ void prepareBuilderBrick(std::vector<PreparedRasterTriangle>& triangles, ActorSp
   };
   const auto centre = modelPosition(centreX, centreY, centreZ);
   const double radius = std::hypot(centre.x, centre.z);
-  if (radius <= 0.0) return;
+  if (radius <= 0.0) return std::nullopt;
   const Vec3 inward{-centre.x / radius, 0, -centre.z / radius};
   const auto rotation = builderBrickRotation(shape.travel, w.facing, w.verticalDir);
-  std::array<std::array<double, 4>, 8> vertices;
+  TubeScene::PreparedActors::ResidentBrick brick;
+  brick.texture = &texture;
+  brick.packAnchorUv = packAnchorUv;
+  brick.tint = {tint[0] / 255.0, tint[1] / 255.0, tint[2] / 255.0};
+  brick.travel = shape.travel;
+  brick.lift = shape.lift;
+  brick.verticalDir = w.verticalDir;
   for (int i = 0; i < 8; ++i) {
     const auto corner = modelPosition(centreX + ((i & 1) ? 0.5 : -0.5) * w.builderLength,
                                       centreY + ((i & 2) ? 0.5 : -0.5),
                                       centreZ + ((i & 4) ? 0.5 : -0.5));
-    // Rotate in model units: a full slab is much thicker than one grid row.
     const auto offset = rotation.apply({(corner.x - centre.x) * shape.scale,
                                         (corner.y - centre.y) * shape.scale,
                                         (corner.z - centre.z) * shape.scale}, inward);
-    if (!project(camera, {centre.x + offset.x, centre.y + offset.y, centre.z + offset.z},
-                 vertices[i])) return;
+    brick.corners[i] = {centre.x + offset.x, centre.y + offset.y, centre.z + offset.z};
   }
   const auto packWorld = modelPosition(w.plus8X, w.plus8Y + 5.0 * w.verticalDir, w.plus8Z);
-  std::array<double, 4> projectedPack;
-  if (!project(camera, packWorld, projectedPack)) return;
-  double minY = vertices[0][1], maxY = minY;
-  for (const auto& v : vertices) { minY = std::min(minY,v[1]); maxY = std::max(maxY,v[1]); }
-  // Keep the emerging brick against the pack rather than floating above it.
-  // The correction vanishes on delivery, leaving the exact terrain footprint.
-  const double dx = (pack[0] - projectedPack[0]) * (1.0 - shape.travel);
-  const double dy = (pack[1] - w.verticalDir * (maxY-minY) * 0.4 - projectedPack[1]) * shape.lift;
-  for (auto& v : vertices) { v[0] += dx; v[1] += dy; }
-  // Match CellMesh's outer face, side gaps and top gap when the plank lands.
-  // Inner and underside faces complete the carried cuboid.
+  brick.packWorld = {packWorld.x, packWorld.y, packWorld.z};
   const double u0 = (x0 & 31) / 32.0;
   const double u1 = u0 + w.builderLength / 32.0;
   const double v0 = 1.0 - (w.builderY & 31) / 32.0, v1 = v0 - 1.0 / 32.0;
+  brick.uvBox = {u0, u1, v0, v1};
+  return brick;
+}
+
+// Rasterize the brick before the body so the hands cover it. Native
+// 410C0E/410E78 build a terrain-textured mesh. The provisional clone cuboid
+// grows at the pack and turns into the target cells in a scratch raster.
+void projectBuilderBrick(std::vector<PreparedRasterTriangle>& triangles, ActorSpritePlacement& bounds,
+    const CameraBasis& camera, const ActorSpritePlacement& bodyPlacement,
+    const TubeScene::PreparedActors::ResidentBrick& brick) {
+  profile::Scope profileBrick(profile::BuilderBrick);
+  std::array<std::array<double, 4>, 8> vertices;
+  for (int i = 0; i < 8; ++i)
+    if (!project(camera, {brick.corners[i][0], brick.corners[i][1], brick.corners[i][2]}, vertices[i])) return;
+  std::array<double, 4> projectedPack;
+  if (!project(camera, {brick.packWorld[0], brick.packWorld[1], brick.packWorld[2]}, projectedPack)) return;
+  double minY = vertices[0][1], maxY = minY;
+  for (const auto& v : vertices) { minY = std::min(minY, v[1]); maxY = std::max(maxY, v[1]); }
+  const double packX = std::lerp(bodyPlacement.left, bodyPlacement.right, brick.packAnchorUv[0]);
+  const double packY = std::lerp(bodyPlacement.top, bodyPlacement.bottom, brick.packAnchorUv[1]);
+  const double dx = (packX - projectedPack[0]) * (1.0 - brick.travel);
+  const double dy = (packY - brick.verticalDir * (maxY - minY) * 0.4 - projectedPack[1]) * brick.lift;
+  for (auto& v : vertices) { v[0] += dx; v[1] += dy; }
+  const double u0 = brick.uvBox[0], u1 = brick.uvBox[1], v0 = brick.uvBox[2], v1 = brick.uvBox[3];
   constexpr double nudge = 1.0 / 512.0;
   const double topV = v0 - 1.0 / 128.0 - nudge;
   using QuadUv = std::array<std::array<double, 2>, 4>;
@@ -505,7 +518,7 @@ void prepareBuilderBrick(std::vector<PreparedRasterTriangle>& triangles, ActorSp
   for (int face = 0; face < 6; ++face) {
     std::array<double, 3> light;
     for (int channel = 0; channel < 3; ++channel)
-      light[channel] = std::lerp(tint[channel] / 255.0, terrainShade[face], shape.travel);
+      light[channel] = std::lerp(brick.tint[channel], terrainShade[face], brick.travel);
     for (const auto& tri : {std::array{0,1,2}, std::array{0,2,3}}) {
       std::array<std::array<double,4>,3> p;
       std::array<std::array<double,2>,3> t;
@@ -513,7 +526,7 @@ void prepareBuilderBrick(std::vector<PreparedRasterTriangle>& triangles, ActorSp
         p[i] = vertices[faces[face][tri[i]]];
         t[i] = uvs[face][tri[i]];
       }
-      triangles.push_back({p, t, &texture, light});
+      triangles.push_back({p, t, brick.texture, light});
     }
   }
   for (const auto& v : vertices) {
@@ -608,6 +621,12 @@ bool prepareSpriteTexture(PreparedActorSprite& prepared, const AssetLibrary& lib
   }
   auto image = loadTexture(lib, asset);
   if (!image) return false;
+  if (auto* cache = activeTextureCache; cache && cache->library == &lib) {
+    if (const auto found = cache->images.find(asset); found != cache->images.end()) {
+      prepared.texture = &found->second;
+      return true;
+    }
+  }
   prepared.ownedTexture = std::move(*image);
   return true;
 }
@@ -699,13 +718,15 @@ std::optional<PreparedActorSprite> prepareInjectedWalker(
   if (!placement)
     return std::nullopt;
   int spriteGravity = injected.verticalDir;
+  double antiGravCos = 0.0;
   if (injected.antiGravTurn >= 0.0 && walkSprite->name == "cartwheel") {
     // The art contains the intermediate rotations. Move its centre around
     // the projected feet over the same half-turn. A return lift reflects
     // the whole sequence about the feet on its source ceiling.
     const double angle = std::numbers::pi * injected.antiGravTurn;
+    antiGravCos = 1.0 - std::cos(angle);
     const double offset = (placement->originY - (placement->top + placement->bottom) * 0.5)
-        * (1.0 - std::cos(angle));
+        * antiGravCos;
     placement->top += offset;
     placement->bottom += offset;
     spriteGravity = -spriteGravity;
@@ -724,6 +745,7 @@ std::optional<PreparedActorSprite> prepareInjectedWalker(
   prepared.inverted = spriteGravity < 0;
   prepared.tint = tint;
   prepared.worldPosition = worldPosition;
+  prepared.antiGravCos = antiGravCos;
   return prepared;
 }
 
@@ -788,7 +810,7 @@ std::shared_ptr<const ActorFootprint> TubeScene::actorFootprint() const {
 
 TubeScene::PreparedActors TubeScene::prepareActors(
     const CameraBasis& camera, const SceneOptions& options, const AssetLibrary& lib,
-    bool prepareBoxes) const {
+    bool prepareBoxes, bool residentBricks) const {
   profile::Scope profileActors(profile::Actors);
   PreparedActors prepared;
   if (prepareBoxes) prepared.boxes.resize(options.injectedWalkers.size());
@@ -842,9 +864,12 @@ TubeScene::PreparedActors TubeScene::prepareActors(
     actor.body = std::move(*body);
     if (const auto* texture = builderBrickTexture(sampled)) {
       actor.hasAttachment = true;
-      prepareBuilderBrick(actor.attachment, actor.bounds, poseLevel_, camera, sampled,
-          *texture, actor.body.tint, builderPackAnchor(actor.body.frame, actor.body.sheet(),
-              actor.body.placement, actor.body.mirrored, actor.body.inverted));
+      actor.residentBrick = prepareResidentBuilderBrick(
+          poseLevel_, sampled, *texture, actor.body.tint,
+          builderPackAnchorUv(actor.body.frame, actor.body.sheet(),
+                              actor.body.mirrored, actor.body.inverted));
+      if (actor.residentBrick && !residentBricks)
+        projectBuilderBrick(actor.attachment, actor.bounds, camera, actor.body.placement, *actor.residentBrick);
     }
     actor.drowning = sampled.drownFluidKind >= 0 && (prepared.physical || actor.hasAttachment);
     if (actor.drowning) {
@@ -878,6 +903,8 @@ TubeScene::PreparedActors TubeScene::prepareActors(
           box->top = box->originY + (box->top - box->originY) * scale;
           box->bottom = box->originY + (box->bottom - box->originY) * scale;
           sprite.placement = *box;
+          sprite.worldPosition = {pose.modelPosition[0], pose.modelPosition[1], pose.modelPosition[2]};
+          sprite.postScale = scale;
           actor.bubbles.push_back({std::move(sprite), splash ? 0.8 : sampled.drownBrightness});
         }
       }
@@ -886,6 +913,13 @@ TubeScene::PreparedActors TubeScene::prepareActors(
     prepared.draws.push_back(std::move(actor));
   }
   return prepared;
+}
+
+void TubeScene::materializeBuilderBricks(const CameraBasis& camera, const PreparedActors& actors) {
+  for (const auto& actor : actors.draws) {
+    if (actor.residentBrick && actor.attachment.empty())
+      projectBuilderBrick(actor.attachment, actor.bounds, camera, actor.body.placement, *actor.residentBrick);
+  }
 }
 
 void TubeScene::drawActors(Raster& raster, const CameraBasis& camera, const PreparedActors& actors,

@@ -232,6 +232,23 @@ class BackdropScene {
     bool animated = false;    // True once an update has animated the deserialized mesh.
     double alphaPhase = 0.0;  // [+0x150], kind 2 only
   };
+  struct FluidReceiverMetrics {
+    double hw1 = 0.0, hw2 = 0.0;
+    std::array<double, 3> c1{}, c2{};
+    double alpha = -1.0;
+  };
+  static FluidReceiverMetrics fluidReceiverMetrics(
+      std::uint32_t kind, const std::array<double, 3>& baseColour, const FluidGateState& state);
+  static void rasterizeResidentStageRegion(Raster& target, const CameraBasis& camera, PickBox box,
+      std::span<const ResidentPrimaryTriangle> triangles, const std::vector<ResidentNode>& nodes,
+      std::span<double> pipeDepth = {});
+  static void rasterizeResidentFluidRegion(Raster& target, const CameraBasis& camera, PickBox box,
+      const ResidentFluid& fluid, std::span<const FluidGateState> states, bool hasState);
+  static void rasterizeResidentSecondaryRegion(Raster& target, const CameraBasis& camera, PickBox box,
+      const ResidentStageMeshes& meshes, const std::vector<ResidentNode>& nodes,
+      const PreparedStage& secondary);
+  static void rasterizeResidentQuadsRegion(Raster& target, const CameraBasis& camera, PickBox box,
+      std::span<const ResidentQuad> quads);
   // Serialized per-receiver parameters of the animated base model (Entity42acac).
   struct FluidRecord {
     std::size_t entityIndex = 0;
@@ -263,6 +280,7 @@ class BackdropScene {
       const AssetLibrary&, Stage, std::vector<std::array<double, 6>>* nodeBounds = nullptr,
       ResidentStageMeshes* secondary = nullptr) const;
   std::vector<ResidentNode> residentStageNodes(Stage, const std::array<double, 3>& eyeWorld) const;
+  ResidentFluid prepareResidentFluid() const;
   // residentMeshes leaves the meshes of Legacy, GadgetEffect, FluidPipe and
   // TeleportEffect to prepareResidentStageMeshes and returns only the rest.
   PreparedStage prepareStage(const CameraBasis&, const AssetLibrary&, Stage,
@@ -334,6 +352,8 @@ class BackdropScene {
   // Replaces the live receiver snapshot used by Stage::FluidGate (entities_42acac stream order).
   void setFluidState(std::vector<FluidGateState> gates) { fluidState_ = std::move(gates); hasFluidState_ = true; }
   void clearFluidState() { fluidState_.clear(); hasFluidState_ = false; }
+  const std::vector<FluidGateState>& fluidState() const { return fluidState_; }
+  bool hasFluidState() const { return hasFluidState_; }
   void setFluidDepthPolicy(FluidDepthPolicy policy) { fluidPolicy_ = policy; }
   FluidDepthPolicy fluidDepthPolicy() const { return fluidPolicy_; }
   // Stream indices of receivers with animated models.

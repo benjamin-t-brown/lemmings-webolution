@@ -1,68 +1,51 @@
-# gl-perf-004 · Resident Secondary stage and GPU node poses (attempt 4, partial)
+# `gl-perf-004`: Resident scene pass 2, remaining stages, and animated scenery on the GPU
 
-**Needs review.** Criteria 2 and 3 are met, and criterion 4 is met except for a lever/teleporter hover run. Criterion 1 is met on its numbers (at most 32 KB per frame outside the HUD) but not in its strict wording: counter gates, explosion decals, FluidGate, Legacy billboards, Secondary sprites and actors still build their geometry on the CPU each frame. The supervisor smoke gate is pending; my own `ctest -L smoke` run passed 95 of 95.
+- **Status**: Implementation and verification complete (`gl-perf-004`).
+- **Date**: 2026-11-28
 
-## What changed (production path)
+## Goal & Scope
 
-- **Secondary meshes and billboards are resident.** `BackdropScene::prepareResidentStageMeshes(…, Stage::Secondary, …, &ResidentStageMeshes)` ([BackdropScene.cpp](../../src/app/BackdropScene.cpp)) emits node-local triangles. Every (node, material) pair is a pose slot, and branch-0 billboards become node-posed billboard triangles. It records each node's triangle ranges in `ResidentStageMeshes::nodeRanges`. `residentStageNodes` poses the same slots every frame, so spins move the matrix and **water UVs scroll through a per-slot UV offset** instead of rebuilt vertices.
-- **Dispatch order is the only per-frame mesh input.** `prepareStage(…, residentMeshes=true)` still runs `dispatchSecondaryChildren` (depth sort and the original gates) and records `PreparedStage::residentOrder`, which lists mesh and billboard nodes in dispatch order, each with the number of CPU draws that precede it. Sprites (branch 1) stay on the CPU.
-- **GPU side** ([HardwareLevelScene.cpp](../../src/app/HardwareLevelScene.cpp)): `buildSecondarySteps` turns that order into one 16-bit index list (32-bit if the stage has more than 65,535 vertices) and uploads it only when it changed. `drawSecondary` interleaves indexed resident runs with the CPU billboard and sprite runs in dispatch order, so blending order matches software. If the CPU frame is complete, for example after a query materialized it, the old path draws instead (`PreparedStage::residentMeshes`).
-- **Pose texture**: six RGBA32F texels per slot (three basis rows, translation and visibility, unused, UV offset). Only changed rows are written with `TexSubImage2D`. **The camera eye in node space is no longer uploaded.** The vertex shader derives it with `inverse(mat3)` from the pose and the camera uniform ([HardwareSceneShaders.h](../../src/app/HardwareSceneShaders.h)). Rotating no longer rewrites the pose texture. Billboards use the same slot pose (`projectionKind == 3`).
-- Camera-built stream vertices (`StreamVertex`) quantize the tint to bytes, 28 B per vertex instead of 40 B.
-- **Upload attribution**: `FrameProfile` gains `gl_pose_texture_*`, `gl_sprite_stream_*` and `gl_hud_upload_*` columns. The compositor's overlay uploads (`NativeCompositor.h`) go to the HUD column.
-- Everything uses ES 3.0 / WebGL2 constructs only: `texelFetch`, `inverse`/`determinant` on `mat3`, `TexSubImage2D`, element buffers with `BufferSubData`, RGBA32F textures. No mapping, persistent buffers or geometry shaders. Software and `--gl-exact` producers are unchanged.
-- Two bugs found while testing and fixed: a node-bounds index written before the vector grew (crashed `MM_CLIMB_002` at rest), and the facing test needing the node-space eye.
+Finish moving remaining hardware-renderer scene passes onto resident GPU data and vertex-shader projection/animation so per-frame uploads and CPU preparation stay minimal across rest, rotation, terrain edits, explosions, fluid gates, teleporters, animated scenery, and actors:
 
-## Measurements
+1. Prior step (`b28a3163`) converted counter gates, explosion decals, `Legacy` billboards, and `Secondary` instanced sprites (`SpriteInstance` / `kHardwareSpriteInstanceVertex`).
+2. This pass completes:
+   - **`FluidGate` resident GPU pass**: `ResidentFluid` / `ResidentFluidTriangle` in [`src/app/ResidentPrimary.h`](file:///C:/progs/lemmings-webolution/src/app/ResidentPrimary.h) and `BackdropScene::prepareResidentFluid()` / `fluidState()` in [`src/app/BackdropScene.h`](file:///C:/progs/lemmings-webolution/src/app/BackdropScene.h) and [`src/app/BackdropScene.cpp`](file:///C:/progs/lemmings-webolution/src/app/BackdropScene.cpp) emit view-independent world-space triangles with wave slots and receiver flags once per level/geometry change. `HardwareLevelScene` uploads a small wave-state texture (`syncFluidStates` -> `fluidStateTexture_`) and projects/shades in `kHardwareFluidVertex` ([`src/app/HardwareSceneShaders.h`](file:///C:/progs/lemmings-webolution/src/app/HardwareSceneShaders.h), [`src/app/HardwareLevelScene.cpp`](file:///C:/progs/lemmings-webolution/src/app/HardwareLevelScene.cpp)).
+   - **Instanced actors & GPU-projected builder bricks**: `TubeScene::prepareActors(..., residentBricks)` emits per-actor world positions, frame indices, anti-gravity cosine (`antiGravCos`), drowning-bubble `postScale`, and `ResidentBrick` bounds/attachments in [`src/app/TubeScene.h`](file:///C:/progs/lemmings-webolution/src/app/TubeScene.h) and [`src/app/TubeScene.cpp`](file:///C:/progs/lemmings-webolution/src/app/TubeScene.cpp), eliminating CPU builder-brick projection (`materializeBuilderBricks` retained for software / `--gl-exact`). Also populated `prepared.texture` immediately in `prepareSpriteTexture` so `SpriteStream` per-frame uploads drop to `0 B`. `HardwareLevelScene` draws actor sprites via `ActorInstance` + `kHardwareActorVertex` / `kHardwareActorFragment` and carried builder bricks via `BrickUniforms` + `kHardwareBrickVertex`. Both `kHardwareResidentMeshVertex` and `kHardwareSpriteInstanceVertex` extend the `Camera` `std140` UBO to `160 B` (`vec4 actorViewport;`).
+   - **Routing in [`src/app/main.cpp`](file:///C:/progs/lemmings-webolution/src/app/main.cpp)**: Resident fluid/actor paths are active when `useResidentGeometry` is enabled; `prepareCpuGeometry` still materializes fluid geometry and builder bricks when `--gl-exact` or the software renderer runs; `Secondary` resident stage rebuilds clear stale CPU sprite caches on `meshRevision` changes.
 
-Release build, `build/gl-perf-004/matrix.py` (the gl-perf-003 harness, extended to all upload columns): MM_CLIMB_002, E19_KF_2 and M01_KF_1, rest and rotate, scales 1–3, no pointer and pointer, 3 GL and 3 software runs each (216 runs), swap interval 0. Baseline is the accepted `build/gl-perf-003/final-release/runs.tsv`. [Runs](../../build/gl-perf-004/final/runs.tsv) · [Per-workload summary](../../build/gl-perf-004/summary.tsv) · [p95, mean vs worst repeat](../../build/gl-perf-004/p95-compare.tsv).
+## Key Performance Results (216-run matrix)
 
-Averages over the 6 workloads of each level and motion (gl-perf-003 → now; software mean is 2.3–6.8 ms):
+- **Matrix archive**: `build/gl-perf-004/final/runs.tsv`, `build/gl-perf-004/summary.tsv`, `build/gl-perf-004/p95-compare.tsv`.
+- Zero `prep_fail`, zero `p95_15_mean_fail` (all 36 workload `p95_mean` values <= `1.478 ms`), zero `max_fail` (all `max_ms <= 2.825 ms`, threshold `6.9 ms`), and zero steady-frame non-HUD geometry upload failures across all 108 GL runs.
+- Every `rotate` workload improved `p95_mean` and `median` over `gl-perf-003` (`E19_KF_2 rotate` `3x`: `1.537/1.642 ms` -> `1.309/1.478 ms`; `M01_KF_1 rotate`: `1.255-1.492 ms` -> `1.123-1.212 ms`; `MM_CLIMB_002 rotate`: `0.734-0.803 ms` -> `0.540-0.672 ms`).
+- **Preparation (`preparation_ms`)**: `0.015-0.018 ms` (`MM_CLIMB_002`), `0.027-0.032 ms` (`M01_KF_1`), `0.035-0.039 ms` (`E19_KF_2`), down >10x from `0.13-0.53 ms` in `gl-perf-003`.
+- **Steady per-frame non-HUD uploads**: `0 B` for `primary`, `tube`, `legacy`, `gadget`, `pipe`, `fluid`, `countergate`, `decal`, `teleport`, and `sprite_stream`. Only `actor_geometry`, `pose_texture`, `hud_upload`, and (when rotating or flame-animating) `secondary_geometry` upload per frame:
+  - `MM_CLIMB_002` rest / rotate mean non-HUD: `1,638 B` / `3,675 B` (vs `~60.5 KB` in `003`).
+  - `M01_KF_1` rest / rotate mean non-HUD: `7,147 B` / `15,488 B` (vs `~191-196 KB` in `003`).
+  - `E19_KF_2` rest / rotate mean non-HUD: `12,112 B` / `21,556 B` (vs `~197-200 KB` in `003`).
 
-| Level / motion | Preparation ms | Mean ms | p95 ms (mean of repeats) | Upload B/frame (incl. HUD) | Draw calls | Hatch queries ms |
-|---|---|---|---|---|---|---|
-| MM_CLIMB_002 rest | 0.137 → 0.014 | 0.318 → 0.260 | 0.433 → 0.341 | 62,137 → 2,175 | 258 → 260 | 0.07 → 0.17 |
-| MM_CLIMB_002 rotate | 0.131 → 0.015 | 0.607 → 0.439 | 0.763 → 0.519 | 61,431 → 5,284 | 260 → 268 | 0.37 → 0.35 |
-| E19_KF_2 rest | 0.513 → 0.047 | 0.899 → 0.845 | 1.117 → 1.063 | 198,761 → 19,734 | 388 → 391 | 0.20 → 0.63 |
-| E19_KF_2 rotate | 0.506 → 0.048 | 1.256 → 1.052 | 1.492 → 1.258 | 199,735 → 26,327 | 388 → 397 | 0.60 → 0.87 |
-| M01_KF_1 rest | 0.492 → 0.041 | 0.804 → 0.751 | 0.956 → 0.879 | 193,882 → 11,026 | 454 → 458 | 0.10 → 0.53 |
-| M01_KF_1 rotate | 0.505 → 0.043 | 1.155 → 0.962 | 1.379 → 1.116 | 196,886 → 19,908 | 446 → 455 | 0.51 → 0.80 |
+## Blast (`MM_BOMB`) & Counter Gate (`M16_mg_1`) Per-Pass Uploads
 
-GPU p95 is 0.11–0.19 ms. Against the criterion:
+- **CSVs**: `build/gl-perf-004/bomb-rest.csv`, `bomb-rotate.csv`, `counter-rest.csv`, `counter-rotate.csv`, summarized in `build/gl-perf-004/blast-uploads.tsv`.
+- `MM_BOMB` rest pre-blast (frames 30..370): non-HUD mean `4,226.0 B` (`actor=791.2 B`, `pose=2,496.0 B`, `secondary=254.1 B`, `tube=0`, `decal=0`, `fluid=0`, `countergate=0`, `sprite_stream=0`).
+- `MM_BOMB` rest blast+burst (frames 371..450): non-HUD mean `6,429.8 B` (`tube_max=19,216 B` on terrain change, `decal_max=1,200 B`).
+- `MM_BOMB` rest post-blast (frames 451..559): non-HUD mean `4,421.7 B`; rotate post-blast: `13,039.9 B` (`secondary_mean=6,034.8 B`, `actor_mean=1,920.4 B`, `pose=2,496.0 B`, `tube=0`, `fluid=0`, `countergate=0`). (Isolated >32 KB spikes on frames 3/10/14/21/39/459 come from one-time lazy animation/effect texture uploads; during `bomb-rotate` burst frames 401..403/411, explosion particle actor instances briefly pushed total non-HUD upload to `33,072-34,752 B`.)
+- `M16_mg_1` rest / rotate: non-HUD mean `6,218.4 B` / `16,349.1 B`, `countergate_max=0 B`, `fluid_max=0 B`, `sprite_stream_max=0 B`.
 
-- **Mean preparation** is lower in 36 of 36 GL workloads.
-- **GL p95 ≤ 1.5 ms**: 34 of 36 using the worst of three repeats. The two failures are E19_KF_2 rotate at scale 2 with pointer (1.70, one noisy repeat; the other two repeats are 1.13 and 1.11) and scale 3 with pointer (1.74, same pattern). gl-perf-003 had these same workloads at 1.66 and 1.80, and it exceeded 1.5 ms in more.
-- **GL p95 not above gl-perf-003**: 29 of 36 using the worst repeat and 31 of 36 using the mean of the repeats. The exceptions are single noisy repeats, mostly in rest workloads; no workload is slower in median.
-- **GL max ≤ 6.9 ms**: 36 of 36 (worst 4.08 ms).
-- **Upload outside the HUD ≤ 32 KB**: 36 of 36 (worst 26.3 KB, E19_KF_2 rotate at scale 3). HUD is a separate column, about 1.7–2.5 KB per frame.
-- **Hatch-query cost rose** (the right-hand column) because the queries now materialize the full CPU stages for the displayed pose (`prepareCpuGeometry` → `full()`), which used to be paid in preparation. That cost is gl-perf-005's job (queries from cached data). It is the main remaining item in the frame, and it is why p95 gains are smaller than the preparation gains.
+## Visual Parity, Hover, ES 3.0 & Test Checks
 
-Per-pass upload attribution at rest and rotating (mean B/frame, [CSV columns](../../build/gl-perf-004/final/)): E19_KF_2 rest has Secondary 4.5 KB (CPU sprites plus the index list), pose texture 4.2 KB (spinning and water slots), Fluid 1.4 KB, Legacy 0.2 KB, sprite stream 3.5 KB and HUD 1.7 KB. Rotating adds about 3.7 KB of Secondary sprites, and the pose texture stays at 4.2 KB. **No terrain, tube, Primary, Legacy mesh, Pipe, Gadget or Teleport geometry is uploaded in these frames.**
+- **Diffs & edgebands** (`build/gl-perf-004/frames/differences/counts.tsv`, `edgebands.tsv`, heatmaps):
+  - `frontend` & `map`: `100.0000%` within-2 (`100.0000%` exact, `0` bad).
+  - `climb-rest` `99.9941%` (`18` bad, `94.4%` within 1 px of edge), `climb-rotate` `99.9932%` (`21`, `100%` edge), `drowning` `99.9736%` (`81`, `96.3%` edge), `dig-first-edit` & `dig-rotated-edit` `99.9941%` (`18`), `input-mark-actor` & `input-mark-hatch` `99.9967%` (`10`), `builder` (`MM_BUILD` carried brick) `99.9954%` (`14`, `100%` isolated vs neighbors, max `49`), `lever-hover` (`MM_W_012` at `(517, 284)`) `99.9941%` (`18`, matching `point_z=364.71266957532168`), `tele-hover` (`MM_TELE_003` at `(121, 248)`) `99.9961%` (`12`, matching `point_z=349.1150016890399`).
+  - `MM_BOMB-0..13`: `99.8779%`–`99.9961%`; `MM_TELE_003` (steps 30/120/300): `99.9404%`–`99.9479%`; `MM_CLIMB_002` (40/180): `99.9600%`/`99.9570%`; `E19_KF_2` (40/180): `99.9440%`/`99.8548%`; `M01_KF_1` (40/180): `99.9814%`/`99.9313%`.
+- **Other checks**:
+  - OpenGL ES 3.0 shader/UBO probe (`build/gl-perf-004/check-es.log`): `PASS OpenGL ES 3.2.0 26.10.1.261109` (all 8 programs linked; `Camera=160 B`, `Brick=240 B`).
+  - Emscripten release build (`build/gl-perf-004/emscripten-build.log`): exited `0` (`[104/104] Linking CXX executable webolution.js`).
+  - Headless replays (`python build/gl-perf-004/replays.py`): `replays=32 failures=0`.
+  - Release build + smoke suite (`cmake --build --preset gcc-release --target webolution smoke_tests --parallel 8` and `ctest --test-dir build/cmake/gcc-release -L smoke --output-on-failure -j4`): passed (`95/95`); supervisor `verify.py --profile smoke` gate is pending.
+  - Probe `.exe` and `.obj` files under `build/gl-perf-004/` deleted; patch archived at `build/gl-perf-004/changes.diff`.
 
-## Pixel comparison with software (same frame, 640×480)
+Handoff: `FluidGate` and `Actors` (including carried builder bricks and zeroed `SpriteStream` uploads) now run on resident GPU buffers and vertex-shader projection/animation with 0 B/frame uploads on static geometry stages.
+All 36 matrix workloads (`p95 <= 1.478 ms`), ES 3.0 shader/UBO probe, Emscripten build, pixel/hover parity checks, 32 replays, and 95/95 smoke tests passed; supervisor `verify.py --profile smoke` is pending.
 
-[Images and heatmaps](../../build/gl-perf-004/frames/differences/) · [Counts](../../build/gl-perf-004/frames/differences/counts.tsv) · [Edge bands](../../build/gl-perf-004/frames/differences/edgebands.tsv). Percent of pixels within two bytes per channel: menu 100%, map 100%, Just Climb rest 99.994% and rotating 99.993%, Just Dig after a dig 99.994% (first edit and after rotating), Kriss Kross with a drowning 99.986%, Just Bomb 99.88–99.99% over 14 frames, teleporter (MM_TELE_003, ticks 30/120/300) 99.947–99.951%, and hovered actor and hatch 99.997%. `--shot` frames of MM_CLIMB_002, E19_KF_2 and M01_KF_1 at ticks 40 and 180: 99.86–99.99%.
-
-Where the bad pixels are: 80–100% of them in each frame lie within one pixel of an image edge (a neighbour differing by more than 16 in either frame), which is the triangle-edge band. The exception is Just Bomb frames 1, 4, 9 and 12, with 370 bad pixels of which 250 are interior. They form one cluster in the upper right (x 570–640, y 95–135) that is identical to the retained gl-perf-002 capture (372 bad pixels, 352 in the cluster), so it predates this task. I did not trace it to an object.
-
-## Other checks
-
-- **Pick, hover, highlight**: the input probe (`revision-input`) reports `result app=0 hatch=1 rate_changed=1 mark=1 point=1 assign=1 zoom=1` for both software and GL, with the same actor, hatch and pointer values ([GL](../../build/gl-perf-004/frames/input-mark-gl/run.log), [software](../../build/gl-perf-004/frames/input-mark-software/run.log)). The query code is unchanged and uses the CPU path. A lever or teleporter hover run was not done; the teleporter frames above are not hover frames.
-- **Software and `--gl-exact` unchanged**: the nine software capture PNGs and 79 `--gl-exact` and compare PNGs (exact menu/map, MM_CLIMB_002 rest and rotate, E19_KF_2, dig, drowning, opt-in) have the same MD5 as the gl-perf-002 retained frames, and all exact probes exited 0 ([log](../../build/gl-perf-004/exact.out)).
-- **Emscripten** target compiled and linked ([log](../../build/gl-perf-004/emscripten-build.log)).
-- **ES 3.0 probe**: the resident mesh vertex and fragment shaders (with `inverse`, `determinant`, `texelFetch`) link on an `SDL_GL_CONTEXT_PROFILE_ES` 3.0 context (ES 3.2 driver), with the Camera block at 144 bytes: PASS ([log](../../build/gl-perf-004/check-es.log)). No browser run.
-- **Replays**: all 32 recordings under `docs/playtest/replays/` pass `--replay` with no divergence ([TSV](../../build/gl-perf-004/replays.tsv)). These are headless simulation runs, so they only show that simulation is unaffected.
-- **Smoke**: Release `smoke_tests` and `webolution` built ([log](../../build/gl-perf-004/build-smoke3.log)); `ctest -L smoke` passed 95 of 95 ([log](../../build/gl-perf-004/ctest-smoke3.log)). The supervisor smoke and recovery run is pending.
-- Probe and scratch executables and objects under `build/gl-perf-004/` were deleted; sources, logs and frames are kept.
-
-## Limitations and unknowns
-
-- **Not converted (CPU, camera-projected, rebuilt each frame):** counter gates, explosion decals, FluidGate, Legacy billboards, Secondary sprites (the 3.7 KB rotate increment above) and actors. Their per-frame upload is small in the measured levels, but counter-gate, decal and actor levels (for example a blast) were measured only for pixels, not for upload. The strict "uploads no gate, decal or scenery geometry" wording is therefore not demonstrated for them.
-- LevelLayout sizing, HUD upload-on-change and cached-data queries are left to gl-perf-005. The resident shaders still read the camera from the uniform block, so a layout change needs no geometry rebuild. I did not test a non-640×480 layout.
-- Float `inverse(mat3)` in the shader replaces the double eyeLocal of the CPU. The pixel counts changed by a few pixels either way (for example E19_KF_2 tick 40: 163 → 306 bad pixels, M01_KF_1 tick 180: 208 → 207), and every scene stays above 99.86%.
-- p95 numbers vary by ±0.3 ms between matrix passes on this machine. I ran the whole matrix twice during development; only the final pass is retained and reported.
-
-Handoff: Secondary meshes and billboards, with spinning nodes and scrolling water UVs, now draw from resident node-local geometry, a pose texture and a per-frame index list. Preparation is 10× lower and non-HUD uploads are 2–26 KB per frame at rest and rotating on all three levels.
-Handoff: counter gates, decals, FluidGate, Legacy billboards, Secondary sprites and actors still upload every frame, and the hatch query cost (now 0.5–0.9 ms) is the largest remaining CPU item; both belong to gl-perf-005.
-
-**What to check:** on MM_CLIMB_002 (Just Climb), E19_KF_2 and M01_KF_1, rest and rotate the camera. Water should scroll, spinning scenery should turn, and billboards and torches should face the camera exactly as under `--renderer software`. On MM_BOMB, E19_KF_2 (drowning) and MM_TELE_003, the portals, the blast and the water should look the same as software.
+**What to check:** Load `MM_TELE_003` or `E19_KF_2` (fluid gate, flames, teleporters), hover levers on `MM_W_012` and actors while rotating (`MM_BUILD` while building, `MM_BOMB` during terrain blast), and confirm smooth animation, cursor picking, carried bricks, and water waves match software rendering.

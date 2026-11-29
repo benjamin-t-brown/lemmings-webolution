@@ -984,6 +984,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
   bool recordComparisonRanges = describeComparison;
   bool useResidentGeometry = false;
   std::vector<app::ResidentPrimaryTriangle> residentPrimary;
+  app::ResidentFluid residentFluid;
   // World-space meshes of the Legacy, GadgetEffect, FluidPipe and TeleportEffect stages.
   constexpr std::array residentStageIds{BackdropStage::LegacyUnattributed, BackdropStage::GadgetEffect,
                                         BackdropStage::FluidPipe, BackdropStage::TeleportEffect,
@@ -993,6 +994,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
   const auto prepareCpuGeometry = [&](const app::PreparedLevelScene& frame, bool primary, bool tube,
                                       bool stages = false) {
     const auto& camera = frame.camera;
+    app::TubeScene::materializeBuilderBricks(camera, frame.actors);
     if (frame.residentQuads && frame.counterGates.empty() && frame.explosionMarks.empty()) {
       // The hardware scene projects gates and decals itself; software and queries need the triangles.
       if (world) frame.counterGates = scene->prepareCounterGates(camera, *library, world->setup().counterGates);
@@ -1007,6 +1009,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
       frame.legacy = full(BackdropStage::LegacyUnattributed);
       frame.gadgetEffects = full(BackdropStage::GadgetEffect);
       frame.pipes = full(BackdropStage::FluidPipe);
+      frame.fluid = full(BackdropStage::FluidGate);
       frame.teleportEffects = full(BackdropStage::TeleportEffect);
       frame.secondary = full(BackdropStage::Secondary);
       frame.cpuStagesComplete = true;
@@ -1038,10 +1041,12 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
       }
     }
   };
+  app::LevelLayout levelLayout;
   const auto prepareLevelScene = [&](const app::CameraBasis& camera) {
     app::profile::Scope profilePrepare(app::profile::Preparation);
     app::PreparedLevelScene frame;
     frame.camera = camera;
+    frame.layout = levelLayout;
     frame.cachePose = !previousCamera || sameCamera(*previousCamera, camera);
     previousCamera = camera;
     frame.trackHighlights = trackSceneHover;
@@ -1054,7 +1059,12 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     frame.passes = app::prepareLevelPassOrder(drawActors, actorsBeforeRoute, darkBlueSky, frame.hasFluidDrowning);
     frame.cacheTube = options.depthTest && !options.flat && !options.composeActorsBeforeRoute && !c3Diagnostic;
     if (useResidentGeometry) {
-      if (backdrop) frame.residentPrimary = &residentPrimary;
+      if (backdrop) {
+        frame.residentPrimary = &residentPrimary;
+        frame.residentFluid = &residentFluid;
+        frame.residentFluidStates = backdrop->fluidState();
+        frame.hasResidentFluidState = backdrop->hasFluidState();
+      }
       frame.residentTube = scene->residentRoute(options);
       if (backdrop) {
         if (backdrop->meshRevision() != residentStageRevision) {
@@ -1062,8 +1072,10 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
           for (std::size_t i = 0; i < residentStages.size(); ++i) {
             residentStages[i].nodeBounds.clear();
             residentStages[i].nodeRanges.clear();
+            residentStages[i].sprites.clear();
             residentStages[i].triangles = backdrop->prepareResidentStageMeshes(
-                *library, residentStageIds[i], &residentStages[i].nodeBounds, &residentStages[i]);
+                *library, residentStageIds[i], &residentStages[i].nodeBounds,
+                residentStageIds[i] == BackdropStage::Secondary ? &residentStages[i] : nullptr);
             ++residentStages[i].generation;
           }
         }
@@ -1082,12 +1094,12 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
       };
     }
     if (backdrop) {
-      prepareCpuGeometry(frame, !frame.residentPrimary, false);
+      if (!frame.residentPrimary) prepareCpuGeometry(frame, true, false);
       frame.legacy = backdrop->prepareStage(camera, *library, BackdropStage::LegacyUnattributed,
                                             trackSceneHover, false, recordComparisonRanges,
                                             frame.residentStages[0] != nullptr);
     }
-    prepareCpuGeometry(frame, false, !frame.residentTube);
+    if (!frame.residentTube) prepareCpuGeometry(frame, false, true);
     if (backdrop) {
       const auto prepare = [&](BackdropStage stage) {
         const bool resident = std::ranges::find(residentStageIds, stage) != residentStageIds.end() &&
@@ -1097,7 +1109,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
       };
       frame.gadgetEffects = prepare(BackdropStage::GadgetEffect);
       frame.pipes = prepare(BackdropStage::FluidPipe);
-      frame.fluid = prepare(BackdropStage::FluidGate);
+      if (!frame.residentFluid) frame.fluid = prepare(BackdropStage::FluidGate);
       frame.secondary = prepare(BackdropStage::Secondary);
       if (describeComparison || (prepareGpuScene && world && args.shot.empty()))
         frame.hatchQueries = backdrop->prepareHatchQueries(camera);
@@ -1111,7 +1123,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
       frame.explosionMarks = scene->prepareExplosionDecals(camera);
     }
     if (drawActors || world)
-      frame.actors = scene->prepareActors(camera, options, *library, bool(world));
+      frame.actors = scene->prepareActors(camera, options, *library, bool(world), useResidentGeometry);
     frame.particles = scene->prepareDeathParticles(camera, *library);
     if (backdrop)
       frame.teleportEffects = backdrop->prepareStage(camera, *library, BackdropStage::TeleportEffect,
@@ -1229,7 +1241,10 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     if (gpu) {
       hardwareScene = std::move(*gpu);
       useResidentGeometry = true;
-      if (backdrop) residentPrimary = backdrop->prepareResidentPrimary(*library);
+      if (backdrop) {
+        residentPrimary = backdrop->prepareResidentPrimary(*library);
+        residentFluid = backdrop->prepareResidentFluid();
+      }
       if (logLevelDetails) std::printf("scene renderer: hardware OpenGL level=%s\n", args.level.c_str());
     } else if (sceneStartFailed(gpu.error())) {
       return 1;
@@ -1450,7 +1465,6 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
   }
   std::vector<std::uint8_t> rgbFallback;
 
-  app::LevelLayout levelLayout;
   bool layoutAwaitingFrame = false;
   params.width = app::kGameWidth; params.height = app::kGameHeight; params.aspect = 4.0 / 3.0;
   app::CameraController controls(params, terrainHeight > 0 ? terrainHeight :
@@ -1643,6 +1657,20 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
   std::optional<Image> finalWindowFrame;
   auto displayedCamera = app::buildCamera(currentDisplayPose());
   auto displayedPickReference = controls.pickReference();
+  struct HudCache {
+    bool valid = false;
+    int portraitHeight = -1;
+    int out = 0, saved = 0, saveTarget = 0, secondsRemaining = 0;
+    std::vector<shell::HudLine> lines;
+    std::vector<shell::HudGlyph> glyphs;
+    bool panelValid = false;
+    std::array<int, 9> counts{};
+    std::optional<int> selectedIndex;
+    bool fastForward = false;
+    std::array<std::size_t, 8> poses{};
+    int panelPortraitHeight = -1;
+    app::PreparedSkillPanel panel;
+  } hudCache;
   std::optional<app::PreparedLevelFrame> displayedFrame;
   std::optional<app::DisplayedFrameQueries> displayedQueries;
 #ifdef WEBOLUTION_NATIVE_GL
@@ -1775,9 +1803,14 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
               });
             };
             prepared.trackHighlights = possible(leverPresentation) || possible(pressurePadPresentation) ||
-                (!teleportHover.empty() && (coversPortal(prepared.legacy) || coversPortal(prepared.gadgetEffects) ||
-                    coversPortal(prepared.pipes) || coversPortal(prepared.secondary) ||
-                    coversPortal(prepared.teleportEffects)));
+                (!teleportHover.empty() &&
+                 ((prepared.residentStages[0] != nullptr &&
+                   std::ranges::any_of(teleportHover, [&](const auto& b) {
+                     return backdrop->prepareHoverQuery(displayedCamera, b.root, x, y).has_value();
+                   })) ||
+                  coversPortal(prepared.legacy) || coversPortal(prepared.gadgetEffects) ||
+                  coversPortal(prepared.pipes) || coversPortal(prepared.secondary) ||
+                  coversPortal(prepared.teleportEffects)));
           }
         }
         glCompositor->beginLevelGpuProfile(rendered);
@@ -2071,9 +2104,9 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
   bool portraitUnavailable = false;
   int portraitTextureHeight = 0;
   const auto updateLevelLayout = [&] {
-    auto wanted = app::webCanvasLayout(canShowPortrait && !portraitUnavailable && presenter && !glCompositor);
+    auto wanted = app::webCanvasLayout(canShowPortrait && !portraitUnavailable && (presenter || glCompositor));
     if (wanted.portraitHeight == levelLayout.portraitHeight) return;
-    if (wanted.portrait() && portraitTextureHeight != wanted.height()) {
+    if (!glCompositor && wanted.portrait() && portraitTextureHeight != wanted.height()) {
       portraitTexture.reset(makeTexture(uploadRgbx ? SDL_PIXELFORMAT_RGBX32 : SDL_PIXELFORMAT_RGB24,
                                          wanted.width(), wanted.height()));
       if (!portraitTexture || SDL_SetTextureScaleMode(portraitTexture.get(), SDL_ScaleModeNearest) != 0) {
@@ -2790,7 +2823,22 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
               !portraitControlAt(cursorX, cursorY);
           const bool cursorInWindow = args.testPointer || touchCursor || pointerInWindow;
           const auto hudCells = shell::fontCells();
-          const auto hudLines = levelHudLines(hudCells);
+          const auto hudValues = app::runtimeHudValues(*world);
+          if (!hudCache.valid || hudCache.portraitHeight != levelLayout.portraitHeight ||
+              hudCache.out != hudValues.out || hudCache.saved != hudValues.saved ||
+              hudCache.saveTarget != hudValues.saveTarget ||
+              hudCache.secondsRemaining != hudValues.secondsRemaining) {
+            hudCache.lines = levelHudLines(hudCells);
+            hudCache.glyphs.clear();
+            shell::appendHudGlyphs(hudCache.glyphs, hudCache.lines, hudCells);
+            hudCache.portraitHeight = levelLayout.portraitHeight;
+            hudCache.out = hudValues.out;
+            hudCache.saved = hudValues.saved;
+            hudCache.saveTarget = hudValues.saveTarget;
+            hudCache.secondsRemaining = hudValues.secondsRemaining;
+            hudCache.valid = true;
+          }
+          const auto& hudLines = hudCache.lines;
           const bool pointerOnHud = !teleportHover.empty() && canHover && cursorInWindow &&
               overStatusHud(cursorX, cursorY, hudLines, hudCells);
           std::vector<app::HoverFragment> highlights;
@@ -2947,8 +2995,21 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
           const auto counts = app::runtimeSkillPanelCounts(*world);
           const bool portraitMenu = levelLayout.portrait() && menuOpen();
           if (!portraitMenu) {
-            layers.draws.emplace_back(runtimePanel->prepare(counts, skillSelection.selectedIndex(),
-                runtimeSim.fastForward(), &*panelIconAnimation, levelLayout));
+            const auto poses = panelIconAnimation ? panelIconAnimation->poseSignature()
+                                                  : std::array<std::size_t, 8>{};
+            if (!hudCache.panelValid || hudCache.panelPortraitHeight != levelLayout.portraitHeight ||
+                hudCache.counts != counts || hudCache.selectedIndex != skillSelection.selectedIndex() ||
+                hudCache.fastForward != runtimeSim.fastForward() || hudCache.poses != poses) {
+              hudCache.panel = runtimePanel->prepare(counts, skillSelection.selectedIndex(),
+                  runtimeSim.fastForward(), &*panelIconAnimation, levelLayout);
+              hudCache.panelPortraitHeight = levelLayout.portraitHeight;
+              hudCache.counts = counts;
+              hudCache.selectedIndex = skillSelection.selectedIndex();
+              hudCache.fastForward = runtimeSim.fastForward();
+              hudCache.poses = poses;
+              hudCache.panelValid = true;
+            }
+            layers.draws.emplace_back(hudCache.panel);
             if (levelLayout.portrait()) {
               const auto speed = app::kPortraitFastForward, nuke = app::kPortraitNuke;
               const auto rotate = app::kPortraitRotate;
@@ -2971,7 +3032,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
             }
             for (std::size_t i = 0; i < hudIcons.size(); ++i)
               layers.draws.emplace_back(app::PreparedIconRegion{&runtimeHudIcons[i], hudIconPlacement(hudIcons[i])});
-            layers.appendText(*runtimeFont, hudLines);
+            layers.draws.emplace_back(app::PreparedLevelLayers::Text{&*runtimeFont, hudCache.glyphs});
             if (const auto nuke = app::prepareNukeFeedback(world->nukeRequested(), nukeInput.armed(), levelLayout)) {
               for (const auto& rect : nuke->outline) layers.draws.emplace_back(rect);
               layers.appendText(*runtimeFont, std::span(&nuke->hint, 1));

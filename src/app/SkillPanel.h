@@ -31,6 +31,7 @@ struct SkillIconPlacement {
   int srcY = 0;
   int width = 0;
   int height = 0;
+  bool operator==(const SkillIconPlacement&) const = default;
 };
 
 // Composite a top-down RGBA8 source rectangle with straight alpha.
@@ -115,6 +116,12 @@ class SkillPanelIconAnimation {
   void advanceIcons(double seconds, std::optional<int> selectedIndex, int hoveredIndex);
   void drawIcon(Image& dest, std::size_t index, LevelLayout layout = {}) const;
   std::optional<PreparedSkillIcon> prepareIcon(std::size_t index, LevelLayout layout = {}) const;
+  std::array<std::size_t, 8> poseSignature() const {
+    std::array<std::size_t, 8> sig{};
+    for (std::size_t i = 0; i < std::min(icons_.size(), sig.size()); ++i)
+      sig[i] = icons_[i].current;
+    return sig;
+  }
  private:
   struct Icon {
     struct Pose { SpriteFrame frame; std::size_t texture; };

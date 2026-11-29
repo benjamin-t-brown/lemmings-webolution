@@ -12,6 +12,7 @@
 #include <format>
 #include <limits>
 #include <map>
+#include <tuple>
 
 namespace webo::app {
 
@@ -110,6 +111,11 @@ class GlCompositor {
   void releaseAssets() {
     for (const auto& [image, texture] : assets_) gl_.DeleteTextures(1, &texture);
     assets_.clear();
+    for (const auto& [key, texture] : iconTapCache_) gl_.DeleteTextures(1, &texture);
+    iconTapCache_.clear();
+    cachedHoverFragments_.clear();
+    cachedHoverWidth_ = cachedHoverHeight_ = 0;
+    cachedHighlightOwners_.clear();
 #ifndef __EMSCRIPTEN__
     if (targetColour_ && targetColour_ != colour_) {
       gl_.BindFramebuffer(GL_DRAW_FRAMEBUFFER, target_);
@@ -414,22 +420,30 @@ class GlCompositor {
     const int left = int(std::ceil(r.left)), top = int(std::ceil(r.top));
     const int width = int(std::ceil(r.right)) - left, height = int(std::ceil(r.bottom)) - top;
     if (width <= 0 || height <= 0) return;
-    // The SPR UV endpoints are binary64. Preserve the CPU floor at texel
-    // boundaries with independent X/Y taps, leaving sampling and blend on GL.
-    taps_.assign(std::max(width, height), {});
-    for (int x = 0; x < width; ++x) {
-      const double u = (left + x - r.left) / (r.right - r.left);
-      taps_[x][0] = std::clamp(int(std::floor((f.uLeft + u * (f.uRight - f.uLeft)) * sheet.width)),
-                              int(f.left), int(f.right) - 1);
+    const IconTapKey key{r.left, r.top, r.right, r.bottom, f.uLeft, f.uTop, f.uRight, f.uBottom,
+                         f.left, f.top, f.right, f.bottom, sheet.width, sheet.height};
+    auto [it, inserted] = iconTapCache_.try_emplace(key, 0);
+    if (inserted) {
+      // The SPR UV endpoints are binary64. Preserve the CPU floor at texel
+      // boundaries with independent X/Y taps, leaving sampling and blend on GL.
+      taps_.assign(std::max(width, height), {});
+      for (int x = 0; x < width; ++x) {
+        const double u = (left + x - r.left) / (r.right - r.left);
+        taps_[x][0] = std::clamp(int(std::floor((f.uLeft + u * (f.uRight - f.uLeft)) * sheet.width)),
+                                int(f.left), int(f.right) - 1);
+      }
+      for (int y = 0; y < height; ++y) {
+        const double v = (top + y - r.top) / (r.bottom - r.top);
+        taps_[y][1] = std::clamp(int(std::floor((f.uTop + v * (f.uBottom - f.uTop)) * sheet.height)),
+                                int(f.top), int(f.bottom) - 1);
+      }
+      it->second = newTexture();
+      bind(3, it->second);
+      gl_.TexImage2D(GL_TEXTURE_2D, 0, GL_RG32I, int(taps_.size()), 1, 0, GL_RG_INTEGER, GL_INT, taps_.data());
+      profile::glGeometryUpload(profile::HudUpload, taps_.size() * sizeof(taps_[0]));
+    } else {
+      bind(3, it->second);
     }
-    for (int y = 0; y < height; ++y) {
-      const double v = (top + y - r.top) / (r.bottom - r.top);
-      taps_[y][1] = std::clamp(int(std::floor((f.uTop + v * (f.uBottom - f.uTop)) * sheet.height)),
-                              int(f.top), int(f.bottom) - 1);
-    }
-    bind(3, iconTaps_);
-    gl_.TexImage2D(GL_TEXTURE_2D, 0, GL_RG32I, int(taps_.size()), 1, 0, GL_RG_INTEGER, GL_INT, taps_.data());
-    profile::glGeometryUpload(profile::HudUpload, taps_.size() * sizeof(taps_[0]));
     rect({left, top, width, height}, sheet.alpha == AlphaMode::Additive ? AddRgb : RoundRgb,
          IconTaps, texture(sheet));
   }
@@ -481,31 +495,40 @@ class GlCompositor {
 
   void draw(const std::vector<HoverFragment>& fragments) {
     if (fragments.empty()) return;
-    int left = width_, top = height_, right = 0, bottom = 0;
-    for (const auto& fragment : fragments) {
-      const int x = int(fragment.pixel % width_), y = int(fragment.pixel / width_);
-      left = std::min(left, x); top = std::min(top, y);
-      right = std::max(right, x + 1); bottom = std::max(bottom, y + 1);
+    if (cachedHoverWidth_ != width_ || cachedHoverHeight_ != height_ || cachedHoverFragments_ != fragments) {
+      int left = width_, top = height_, right = 0, bottom = 0;
+      for (const auto& fragment : fragments) {
+        const int x = int(fragment.pixel % width_), y = int(fragment.pixel / width_);
+        left = std::min(left, x); top = std::min(top, y);
+        right = std::max(right, x + 1); bottom = std::max(bottom, y + 1);
+      }
+      const int width = right - left, height = bottom - top;
+      hoverBytes_.assign(std::size_t(width) * height * 4, 0);
+      for (const auto& fragment : fragments) {
+        const int x = int(fragment.pixel % width_) - left, y = int(fragment.pixel / width_) - top;
+        addHoverRgb(hoverBytes_.data() + (std::size_t(y) * width + x) * 4, fragment.rgb.data());
+      }
+      bind(0, hover_);
+      gl_.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, hoverBytes_.data());
+      profile::glGeometryUpload(profile::HudUpload, hoverBytes_.size());
+      cachedHoverRect_ = {left, top, width, height};
+      cachedHoverWidth_ = width_;
+      cachedHoverHeight_ = height_;
+      cachedHoverFragments_ = fragments;
     }
-    const int width = right - left, height = bottom - top;
-    hoverBytes_.assign(std::size_t(width) * height * 4, 0);
-    for (const auto& fragment : fragments) {
-      const int x = int(fragment.pixel % width_) - left, y = int(fragment.pixel / width_) - top;
-      addHoverRgb(hoverBytes_.data() + (std::size_t(y) * width + x) * 4, fragment.rgb.data());
-    }
-    bind(0, hover_);
-    gl_.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, hoverBytes_.data());
-    profile::glGeometryUpload(profile::HudUpload, hoverBytes_.size());
-    rect({left, top, width, height}, AddRgb, Point, hover_, {0, 0, width, height});
+    rect(cachedHoverRect_, AddRgb, Point, hover_, {0, 0, cachedHoverRect_.width, cachedHoverRect_.height});
   }
 
   void draw(const std::vector<SceneHighlightId>& owners) {
     if (!highlights_ || owners.empty()) return;
-    highlightIds_.clear();
-    for (const auto owner : owners) highlightIds_.push_back(packSceneHighlight(owner));
-    bind(5, highlightOwners_);
-    gl_.TexImage2D(GL_TEXTURE_2D, 0, GL_R32UI, int(highlightIds_.size()), 1, 0,
-                   GL_RED_INTEGER, GL_UNSIGNED_INT, highlightIds_.data());
+    if (cachedHighlightOwners_ != owners) {
+      highlightIds_.clear();
+      for (const auto owner : owners) highlightIds_.push_back(packSceneHighlight(owner));
+      bind(5, highlightOwners_);
+      gl_.TexImage2D(GL_TEXTURE_2D, 0, GL_R32UI, int(highlightIds_.size()), 1, 0,
+                     GL_RED_INTEGER, GL_UNSIGNED_INT, highlightIds_.data());
+      cachedHighlightOwners_ = owners;
+    }
     rect({0, 0, width_, height_}, AddRgb, SceneHighlights);
   }
 
@@ -523,8 +546,23 @@ class GlCompositor {
   struct Page { const Image* image = nullptr; std::uint64_t revision = 0; GLuint texture = 0; };
   std::map<shell::Screen, Page> pages_;
   std::map<const Image*, GLuint> assets_;
+  struct IconTapKey {
+    double left, top, right, bottom, uLeft, uTop, uRight, uBottom;
+    int fLeft, fTop, fRight, fBottom, sheetW, sheetH;
+    bool operator<(const IconTapKey& o) const {
+      return std::tie(left, top, right, bottom, uLeft, uTop, uRight, uBottom,
+                      fLeft, fTop, fRight, fBottom, sheetW, sheetH) <
+             std::tie(o.left, o.top, o.right, o.bottom, o.uLeft, o.uTop, o.uRight, o.uBottom,
+                      o.fLeft, o.fTop, o.fRight, o.fBottom, o.sheetW, o.sheetH);
+    }
+  };
+  std::map<IconTapKey, GLuint> iconTapCache_;
   std::vector<std::array<int, 2>> taps_;
   std::vector<std::uint8_t> hoverBytes_;
+  std::vector<HoverFragment> cachedHoverFragments_;
+  Rect cachedHoverRect_{};
+  int cachedHoverWidth_ = 0, cachedHoverHeight_ = 0;
+  std::vector<SceneHighlightId> cachedHighlightOwners_;
   std::vector<std::uint32_t> highlightIds_;
   struct Uniforms { GLint dest, source, state, ink, caption, depth; };
   Uniforms uniforms_{}, exactUniforms_{};

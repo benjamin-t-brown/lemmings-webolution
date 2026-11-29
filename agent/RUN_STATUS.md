@@ -12,7 +12,6 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 - rat-hit-sound-002: **blocked** — A lemming punched off by a rat plays the original's sound, not Ohno
 - gl-presenter-web-001: **blocked** — OpenGL phase 2b: WebGL2 presenter, Start-page renderer choice and software fallback
 - gl-perf-001: **blocked** — OpenGL performance: native GL frame cost far below software, no per-frame GPU stalls
-- gl-perf-004: **ready** — OpenGL performance: resident scene pass 2, remaining stages and animated scenery on the GPU
 - gl-perf-005: **ready** — OpenGL performance: resident scene pass 3, layout sizing, queries, HUD and final limits
 - menu-logo-001: **ready** — Menu logo reads WEBOLUTION instead of REVOLUTION in the same lettering
 - portrait-map-results-001: **ready** — Phone portrait: level-select map with enlarged node touch targets, and portrait results screen
@@ -21,10 +20,6 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 
 ## Recently completed queue entries
 
-- gl-2d-play-001: OpenGL phase 7: 2D compositor and ordinary play on the GL renderer
-  Accepted: 2026-11-24T23:13:50.148535+00:00
-  Verification evidence: `build/agent-runs/20261124T223416-9332-0e6f18d1/verification.log`
-  Verification evidence: `build\agent-runs\20261124T223416-9332-0e6f18d1\verification.log`
 - rate-button-fixture-001: frontendentry reference frame draws the spawner rate buttons that live play now shows
   Accepted: 2026-11-28T06:00:52.888656+00:00
   Verification evidence: `build/agent-runs/20261128T055045-61928-3f2c0afc/verification.log`
@@ -41,14 +36,18 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
   Accepted: 2026-11-28T20:06:42.992186+00:00
   Verification evidence: `build/agent-runs/20261128T200425-55144-52050a6f/verification.log`
   Verification evidence: `build\agent-runs\20261128T200425-55144-52050a6f\verification.log`
+- gl-perf-004: OpenGL performance: resident scene pass 2, remaining stages and animated scenery on the GPU
+  Accepted: 2026-11-28T23:38:54.336898+00:00
+  Verification evidence: `build/agent-runs/20261128T225559-9588-1046090f/verification.log`
+  Verification evidence: `build\agent-runs\20261128T225559-9588-1046090f\verification.log`
 
 ## Latest loop
 
-- Result: `build/agent-runs/loop-d18901580fa446bd80638f3dc058d9b9/result.json`
-- Status: **blocked**
-- Duration: 0h 02m 30s
-- Completed in this invocation: none
-- Reason: review failed; inspect the saved logs
+- Result: `build/agent-runs/loop-4e3ab5689c164e1abde0f25b10a86ea7/result.json`
+- Status: **interrupted**
+- Duration: 1h 33m 05s
+- Completed in this invocation: gl-perf-004
+- Reason: Worker stopped; inspect build/agent-runs/20261128T233854-9588-b1a79176
 
 ## Documentation handoff
 

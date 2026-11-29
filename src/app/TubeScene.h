@@ -133,6 +133,8 @@ struct PreparedActorSprite {
   bool inverted = false;
   std::array<std::uint8_t, 3> tint{255, 255, 255};
   std::array<double, 3> worldPosition{};
+  double antiGravCos = 0.0;
+  double postScale = 1.0;
 };
 
 struct ActorFootprint {
@@ -200,11 +202,23 @@ class TubeScene {
                            const SceneOptions& options, const AssetLibrary& lib) const;
   struct PreparedActors {
     struct Bubble { PreparedActorSprite sprite; double strength; };
+    struct ResidentBrick {
+      const Texture* texture = nullptr;
+      std::array<std::array<double, 3>, 8> corners{};
+      std::array<double, 3> packWorld{};
+      std::array<double, 2> packAnchorUv{};
+      std::array<double, 3> tint{};
+      double travel = 0.0;
+      double lift = 0.0;
+      int verticalDir = 1;
+      std::array<double, 4> uvBox{};
+    };
     struct Actor {
       std::size_t owner;
       PreparedActorSprite body;
-      ActorSpritePlacement bounds;
-      std::vector<PreparedRasterTriangle> attachment;
+      mutable ActorSpritePlacement bounds;
+      mutable std::vector<PreparedRasterTriangle> attachment;
+      std::optional<ResidentBrick> residentBrick;
       std::vector<Bubble> bubbles;
       std::array<double, 3> drowningPosition{};
       std::uint8_t drowningGrey = 255;
@@ -219,7 +233,8 @@ class TubeScene {
     bool legacyNonZero = false;
   };
   PreparedActors prepareActors(const CameraBasis&, const SceneOptions&, const AssetLibrary&,
-                               bool prepareBoxes = false) const;
+                               bool prepareBoxes = false, bool residentBricks = false) const;
+  static void materializeBuilderBricks(const CameraBasis&, const PreparedActors&);
   static void drawActors(Raster&, const CameraBasis&, const PreparedActors&,
                          std::span<const double> drowningDepth = {}, std::span<const double> pipeDepth = {},
                          Image* scratch = nullptr);

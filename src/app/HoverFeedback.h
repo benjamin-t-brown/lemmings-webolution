@@ -25,6 +25,7 @@ inline void addHoverRgb(std::uint8_t* destination, const std::uint8_t* source) {
 struct HoverFragment {
   std::size_t pixel;
   std::array<std::uint8_t, 3> rgb;
+  bool operator==(const HoverFragment&) const = default;
 };
 struct SensorFragment {
   HoverFragment fragment;

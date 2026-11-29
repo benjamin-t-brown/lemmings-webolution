@@ -2,6 +2,7 @@
 
 #include "app/BackdropScene.h"
 #include "app/FrameProfile.h"
+#include "app/LevelLayout.h"
 #include "app/PreparedLevelLayers.h"
 #include "app/RasterRows.h"
 #include "app/TubeScene.h"
@@ -24,12 +25,16 @@ enum class LevelScenePass {
 // pass names its draw payload and the operation on the scene or auxiliary depth.
 struct PreparedLevelScene {
   CameraBasis camera;
+  LevelLayout layout{};
   std::vector<LevelScenePass> passes;
   mutable std::shared_ptr<const BackdropScene::PreparedStage> primary;
   mutable BackdropScene::PreparedStage legacy, gadgetEffects, pipes, secondary, teleportEffects;
-  BackdropScene::PreparedStage fluid;
+  mutable BackdropScene::PreparedStage fluid;
   mutable std::shared_ptr<const TubeScene::PreparedTube> tube;
   const std::vector<ResidentPrimaryTriangle>* residentPrimary = nullptr;
+  const ResidentFluid* residentFluid = nullptr;
+  std::vector<BackdropScene::FluidGateState> residentFluidStates;
+  bool hasResidentFluidState = false;
   // Legacy, GadgetEffect, FluidPipe and TeleportEffect meshes in world space.
   std::array<const ResidentStageMeshes*, 5> residentStages{};
   // Poses of the animated nodes in each resident stage, rebuilt every frame.
@@ -88,6 +93,65 @@ struct PreparedLevelFrame {
   PreparedLevelScene scene;
   PreparedLevelLayers layers;
 };
+
+inline void rasterizeResidentRegion(Raster& target, const PreparedLevelScene& frame, PickBox box,
+                                    std::span<double> pipeDepth, bool includeActors, Image* actorScratch) {
+  BackdropStats stats;
+  const auto& camera = frame.camera;
+  if (frame.residentPrimary)
+    BackdropScene::rasterizeResidentStageRegion(target, camera, box, *frame.residentPrimary, {});
+  else if (frame.primary)
+    BackdropScene::drawStage(target, *frame.primary, stats);
+
+  if (frame.residentStages[0])
+    BackdropScene::rasterizeResidentStageRegion(target, camera, box,
+        frame.residentStages[0]->triangles, frame.residentNodes[0]);
+  else
+    BackdropScene::drawStage(target, frame.legacy, stats);
+
+  if (frame.tube) TubeScene::drawTube(target, *frame.tube);
+  else if (frame.residentTube)
+    frame.residentTube->tube->drawResidentRouteDepth(target, camera, *frame.residentTube);
+
+  if (frame.residentStages[1])
+    BackdropScene::rasterizeResidentStageRegion(target, camera, box,
+        frame.residentStages[1]->triangles, frame.residentNodes[1]);
+  else
+    BackdropScene::drawStage(target, frame.gadgetEffects, stats);
+
+  if (frame.residentStages[2])
+    BackdropScene::rasterizeResidentStageRegion(target, camera, box,
+        frame.residentStages[2]->triangles, frame.residentNodes[2], pipeDepth);
+  else
+    BackdropScene::drawStage(target, frame.pipes, stats, nullptr, pipeDepth);
+
+  if (frame.residentFluid)
+    BackdropScene::rasterizeResidentFluidRegion(target, camera, box, *frame.residentFluid,
+        frame.residentFluidStates, frame.hasResidentFluidState);
+  else
+    BackdropScene::drawStage(target, frame.fluid, stats);
+
+  if (frame.residentStages[4] && frame.secondary.residentMeshes)
+    BackdropScene::rasterizeResidentSecondaryRegion(target, camera, box,
+        *frame.residentStages[4], frame.residentNodes[4], frame.secondary);
+  else
+    BackdropScene::drawStage(target, frame.secondary, stats);
+
+  if (frame.residentQuads)
+    BackdropScene::rasterizeResidentQuadsRegion(target, camera, box, frame.residentCounterGates);
+  else
+    TubeScene::drawSceneTriangles(target, frame.counterGates);
+
+  if (includeActors && !frame.actors.draws.empty()) {
+    for (const auto& actor : frame.actors.draws) {
+      if (actor.hasAttachment && actor.attachment.empty() && actorSpriteIntersects(actor.bounds, box)) {
+        TubeScene::materializeBuilderBricks(camera, frame.actors);
+        break;
+      }
+    }
+    TubeScene::drawActors(target, camera, frame.actors, {}, pipeDepth, actorScratch);
+  }
+}
 
 inline constexpr std::array<std::uint8_t, 3> kBlueSkyRgb{4, 8, 24};
 
@@ -282,8 +346,18 @@ class NativeLevelQueries {
                                        software_.drowningDepth(), software_.pipeDepth(), &actorScratch_);
     }
     auto& target = region(frame, box);
-    BackdropStats stats;
     detail::ScopedSerialRaster serial(true);
+    if (hasResidentScene(frame)) {
+      target.clear(0, 0, 0);
+      if (frame.hasPipes)
+        pipeDepth_.assign(target.depthBuffer().size(), std::numeric_limits<double>::infinity());
+      else
+        pipeDepth_.clear();
+      rasterizeResidentRegion(target, frame, box, pipeDepth_, true, &actorScratch_);
+      return tube.prepareHoveredWalker(fragments, actor, frame.camera, actors, target,
+                                       {}, pipeDepth_, &actorScratch_);
+    }
+    BackdropStats stats;
     clippedSoftware_.draw(target, frame, stats, nullptr, nullptr, &actorScratch_);
     return tube.prepareHoveredWalker(fragments, actor, frame.camera, actors, target,
                                      clippedSoftware_.drowningDepth(), clippedSoftware_.pipeDepth(), &actorScratch_);
@@ -336,7 +410,18 @@ class NativeLevelQueries {
     return *region_;
   }
 
+  static bool hasResidentScene(const PreparedLevelScene& frame) {
+    return frame.residentPrimary || frame.residentTube || frame.residentFluid || frame.residentQuads ||
+           std::ranges::any_of(frame.residentStages, [](const auto* m) { return m != nullptr; });
+  }
+
   const Raster& depthRegion(const PreparedLevelScene& frame, PickBox box) {
+    if (hasResidentScene(frame)) {
+      auto& target = region(frame, box);
+      target.clear(0, 0, 0);
+      rasterizeResidentRegion(target, frame, box, {}, false, nullptr);
+      return target;
+    }
     frame.ensureCpuGeometry(false);
     auto& target = region(frame, box);
     target.clear(0, 0, 0);
@@ -361,6 +446,7 @@ class NativeLevelQueries {
   std::optional<std::vector<HatchHoverTarget>> hatches_;
   SoftwareLevelRaster software_, clippedSoftware_;
   Image actorScratch_;
+  std::vector<double> pipeDepth_;
   bool fullReady_ = false;
 };
 

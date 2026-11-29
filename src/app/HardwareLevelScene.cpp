@@ -95,6 +95,30 @@ struct ResidentVertex {
   float node = -1.0f;  // Animated node slot, or -1 for world-space vertices
 };
 
+struct FluidVertex {
+  std::array<float, 4> v0Base;
+  std::array<float, 4> v0Off;
+  std::array<float, 4> v0Amp;
+  std::array<float, 3> v1Base;
+  std::array<float, 4> v1Off;
+  std::array<float, 3> v1Amp;
+  std::array<float, 3> v2Base;
+  std::array<float, 4> v2Off;
+  std::array<float, 3> v2Amp;
+  std::array<float, 4> uvAndMeta;
+  std::array<float, 4> tint;
+  std::array<float, 4> facingNormal;
+};
+
+struct ActorInstance {
+  std::array<float, 4> world, frame, atlasUv, frameBox, state, tint, occlusion;
+};
+
+struct BrickUniforms {
+  std::array<std::array<float, 4>, 8> corners;
+  std::array<float, 4> packWorld, actorWorld, actorFrame, actorFlags, tintAndLift, uvBox, verticalDir;
+};
+
 enum Projection { Screen, PrimaryMesh, TubeQuad, PrimaryBillboard };
 
 struct Material {
@@ -168,7 +192,7 @@ struct TubeCellDraw {
   Range inside, left, right, centre0, centre4;
 };
 
-using CameraUniforms = std::array<std::array<float, 4>, 9>;
+using CameraUniforms = std::array<std::array<float, 4>, 10>;
 
 struct MeshUniforms {
   GLint viewport, depth, occlusion, textureAlpha, alpha, projection, centreSide, centreColumn;
@@ -183,8 +207,18 @@ class HardwareScene final : public HardwareLevelScene {
     for (const auto& mesh : passes_) release(mesh);
     for (const auto& stage : residentStages_) {
       release(stage.geometry);
+      if (stage.indices) gl_.DeleteBuffers(1, &stage.indices);
       if (stage.nodeTexture) gl_.DeleteTextures(1, &stage.nodeTexture);
     }
+    release(fluidGeometry_);
+    if (fluidStateTexture_) gl_.DeleteTextures(1, &fluidStateTexture_);
+    if (actorInstanceVao_) gl_.DeleteVertexArrays(1, &actorInstanceVao_);
+    if (actorInstanceBuffer_) gl_.DeleteBuffers(1, &actorInstanceBuffer_);
+    if (particleInstanceVao_) gl_.DeleteVertexArrays(1, &particleInstanceVao_);
+    if (particleInstanceBuffer_) gl_.DeleteBuffers(1, &particleInstanceBuffer_);
+    if (brickBuffer_) gl_.DeleteBuffers(1, &brickBuffer_);
+    if (spriteInstanceVao_) gl_.DeleteVertexArrays(1, &spriteInstanceVao_);
+    if (spriteInstanceBuffer_) gl_.DeleteBuffers(1, &spriteInstanceBuffer_);
     for (const auto& pass : quadPasses_) release(pass.geometry);
     release(effect_);
     for (const auto& page : tubePages_) {
@@ -229,6 +263,13 @@ class HardwareScene final : public HardwareLevelScene {
       gl_.EnableVertexAttribArray(i);
       gl_.VertexAttribDivisor(i, 1);
     }
+    auto fluid = link(kHardwareFluidVertex, kHardwareMeshFragment);
+    if (!fluid) return std::unexpected(fluid.error());
+    fluidProgram_ = *fluid;
+    fluidMesh_ = meshUniforms(fluidProgram_);
+    gl_.UniformBlockBinding(fluidProgram_, gl_.GetUniformBlockIndex(fluidProgram_, "Camera"), 0);
+    gl_.UseProgram(fluidProgram_);
+    gl_.Uniform1i(gl_.GetUniformLocation(fluidProgram_, "fluidStates"), 2);
     gl_.GenBuffers(1, &cameraBuffer_);
     gl_.BindBuffer(GL_UNIFORM_BUFFER, cameraBuffer_);
     gl_.BufferData(GL_UNIFORM_BUFFER, sizeof(CameraUniforms), nullptr, GL_DYNAMIC_DRAW);
@@ -270,8 +311,10 @@ class HardwareScene final : public HardwareLevelScene {
     } restore{*this};
     gl_.ActiveTexture(GL_TEXTURE0);
     gl_.PixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    if (frame.camera.width != width_ || frame.camera.height != height_) {
-      if (auto allocated = resize(frame.camera.width, frame.camera.height); !allocated) return allocated;
+    const int targetWidth = frame.layout.portrait() ? frame.layout.width() : frame.camera.width;
+    const int targetHeight = frame.layout.portrait() ? frame.layout.height() : frame.camera.height;
+    if (targetWidth != width_ || targetHeight != height_) {
+      if (auto allocated = resize(targetWidth, targetHeight); !allocated) return allocated;
     }
     colour_ = SceneColour;
     if (warm_) {
@@ -279,7 +322,9 @@ class HardwareScene final : public HardwareLevelScene {
       warm_ = false;
     }
     prepare(frame);
-    if (!drowningProgramWarmed_ && !frame.fluid.draws.empty()) warmDrowning(frame);
+    const bool hasFluidDraws = !frame.fluid.draws.empty() ||
+        (frame.residentFluid && frame.hasResidentFluidState && !fluidGeometry_.batches.empty());
+    if (!drowningProgramWarmed_ && hasFluidDraws) warmDrowning(frame);
     const bool hasActors = !frame.actors.draws.empty() &&
         std::ranges::find(frame.passes, Pass::Actors) != frame.passes.end();
     const bool hasParticles = !frame.particles.draws.empty();
@@ -296,7 +341,7 @@ class HardwareScene final : public HardwareLevelScene {
     gl_.ClearBufferfv(GL_COLOR, 0, kBlack.data());
     gl_.ClearBufferuiv(GL_COLOR, 1, kClearPipe.data());
     gl_.ClearBufferfv(GL_DEPTH, 0, kClear.data());
-    const bool fluid = frame.hasFluidDrowning && !frame.fluid.draws.empty();
+    const bool fluid = frame.hasFluidDrowning && hasFluidDraws;
     for (const auto pass : frame.passes) {
       switch (pass) {
         case Pass::BlueSky:
@@ -326,7 +371,8 @@ class HardwareScene final : public HardwareLevelScene {
             if (auto ready = prepareFluidDepth(); !ready) return ready;
             snapshotDepth(BeforeFluid);
           }
-          drawGeometry(geometry(pass));
+          if (frame.residentFluid) drawFluid();
+          else drawGeometry(geometry(pass));
           if (fluid) snapshotDepth(AfterFluid);
           break;
         case Pass::CompleteDrowningDepth:
@@ -475,6 +521,18 @@ class HardwareScene final : public HardwareLevelScene {
     gl_.ClearBufferfv(GL_DEPTH, 0, kClear.data());
     snapshotDepth(BeforeFluid);
     snapshotDepth(AfterFluid);
+    {
+      startActors();
+      reset(effect_);
+      vertices_.assign(3, StreamVertex{{0, 0, 0, 1}, {0, 0}, {0, 0, 0, 0}});
+      effect_.batches.push_back({materialFor({}, images_[White]), 0, 3, Screen});
+      upload(effect_, GL_STREAM_DRAW);
+      drawGeometry(effect_, images_[SceneDepth]);
+      reset(effect_);
+      gl_.ClearBufferfv(GL_COLOR, 0, kBlack.data());
+      gl_.ClearBufferfv(GL_DEPTH, 0, kClear.data());
+      actorDepthReady_ = false;
+    }
     return {};
   }
 
@@ -1128,6 +1186,7 @@ class HardwareScene final : public HardwareLevelScene {
     values[3] = {float(camera.focalX), float(camera.focalY), float(camera.cx), float(camera.cy)};
     values[4] = {float(camera.eyeWorld[0]), float(camera.eyeWorld[1]), float(camera.eyeWorld[2]), float(meshScale)};
     values[8][3] = float(billboardScale * meshScale);
+    values[9] = {float(width_), float(height_), float(camera.defaultZoomDepthOffset), 0.0f};
     if (cameraUniforms_ != values) {
       gl_.BindBuffer(GL_UNIFORM_BUFFER, cameraBuffer_);
       gl_.BufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(values), &values);
@@ -1135,6 +1194,140 @@ class HardwareScene final : public HardwareLevelScene {
       cameraUniforms_ = values;
     }
     residentFar_ = float(residentBounds_.maxDepth(camera, meshScale, billboardScale));
+  }
+
+  void prepareResidentFluid(const ResidentFluid& fluid) {
+    fluidPrepared_ = true;
+    if (fluid.triangles.empty()) return;
+    auto& mesh = fluidGeometry_;
+    mesh.batches.clear();
+    std::vector<FluidVertex> vertices;
+    vertices.reserve(fluid.triangles.size() * 3);
+    const GLuint white = images_[White];
+    for (const auto& tri : fluid.triangles) {
+      const auto material = materialFor(tri.material, white);
+      if (mesh.batches.empty() || mesh.batches.back().material != material)
+        mesh.batches.push_back({material, GLint(vertices.size()), 0, PrimaryMesh});
+      mesh.batches.back().count += 3;
+      residentBounds_.meshBias = std::max(residentBounds_.meshBias, std::abs(tri.projectionBias));
+      for (const auto& c : tri.corners) residentBounds_.include(c.basePos);
+      const auto& c0 = tri.corners[0];
+      const auto& c1 = tri.corners[1];
+      const auto& c2 = tri.corners[2];
+      const auto p0 = xyz(c0.basePos), o0 = xyz(c0.posOff), a0 = xyz(c0.amp);
+      const auto p1 = xyz(c1.basePos), o1 = xyz(c1.posOff), a1 = xyz(c1.amp);
+      const auto p2 = xyz(c2.basePos), o2 = xyz(c2.posOff), a2 = xyz(c2.amp);
+      const auto wn = xyz(tri.worldNormal);
+      for (int i = 0; i < 3; ++i) {
+        const auto& c = tri.corners[i];
+        vertices.push_back({
+            {p0[0], p0[1], p0[2], float(tri.projectionBias)},
+            {o0[0], o0[1], o0[2], float(c0.waveSlot)},
+            {a0[0], a0[1], a0[2], float(i)},
+            p1, {o1[0], o1[1], o1[2], float(c1.waveSlot)}, a1,
+            p2, {o2[0], o2[1], o2[2], float(c2.waveSlot)}, a2,
+            {float(c.uv[0]), float(c.uv[1]), float(tri.receiver), float(tri.colorSlot)},
+            {float(c.tint[0]), float(c.tint[1]), float(c.tint[2]), float(c.tint[3])},
+            {wn[0], wn[1], wn[2], float(tri.facingMode)}});
+      }
+    }
+    gl_.GenBuffers(1, &mesh.buffer);
+    gl_.GenVertexArrays(1, &mesh.vao);
+    gl_.BindVertexArray(mesh.vao);
+    gl_.BindBuffer(GL_ARRAY_BUFFER, mesh.buffer);
+    const auto attr = [&](GLuint index, GLint comps, std::size_t offset) {
+      gl_.EnableVertexAttribArray(index);
+      gl_.VertexAttribPointer(index, comps, GL_FLOAT, GL_FALSE, sizeof(FluidVertex),
+                              reinterpret_cast<const void*>(offset));
+    };
+    attr(0, 4, offsetof(FluidVertex, v0Base));
+    attr(1, 4, offsetof(FluidVertex, v0Off));
+    attr(2, 4, offsetof(FluidVertex, v0Amp));
+    attr(3, 3, offsetof(FluidVertex, v1Base));
+    attr(4, 4, offsetof(FluidVertex, v1Off));
+    attr(5, 3, offsetof(FluidVertex, v1Amp));
+    attr(6, 3, offsetof(FluidVertex, v2Base));
+    attr(7, 4, offsetof(FluidVertex, v2Off));
+    attr(8, 3, offsetof(FluidVertex, v2Amp));
+    attr(9, 4, offsetof(FluidVertex, uvAndMeta));
+    attr(10, 4, offsetof(FluidVertex, tint));
+    attr(11, 4, offsetof(FluidVertex, facingNormal));
+    const auto bytes = vertices.size() * sizeof(FluidVertex);
+    gl_.BufferData(GL_ARRAY_BUFFER, bytes, vertices.data(), GL_STATIC_DRAW);
+    profile::glGeometryUpload(profile::FluidGeometry, bytes);
+  }
+
+  void syncFluidStates(const ResidentFluid& fluid, std::span<const BackdropScene::FluidGateState> states,
+                       bool hasState) {
+    if (fluid.receivers.empty()) return;
+    std::vector<float> data;
+    data.reserve(fluid.receivers.size() * 12);
+    for (const auto& rec : fluid.receivers) {
+      for (const auto& p : rec.staticCorners) residentBounds_.include(p);
+      const bool valid = hasState && rec.entityIndex < states.size();
+      if (!valid) {
+        data.insert(data.end(), 12, 0.0f);
+        continue;
+      }
+      const auto& st = states[rec.entityIndex];
+      const auto metrics = BackdropScene::fluidReceiverMetrics(rec.kind, rec.baseColour, st);
+      if (st.animated) {
+        for (std::size_t k = 0; k < 4; ++k) {
+          const double hw = (k == 0 || k == 3) ? metrics.hw1 : metrics.hw2;
+          residentBounds_.include({rec.worldPosOff[k][0] + hw * rec.worldAmp[k][0],
+                                   rec.worldPosOff[k][1] + hw * rec.worldAmp[k][1],
+                                   rec.worldPosOff[k][2] + hw * rec.worldAmp[k][2]});
+        }
+      }
+      const auto q = [](double v) { return float(quantize(v / 255.0) / 255.0); };
+      data.insert(data.end(), {1.0f, st.animated ? 1.0f : 0.0f, st.height == 0.0 ? -1.0f : 1.0f, float(metrics.hw1)});
+      data.insert(data.end(), {float(metrics.hw2), q(metrics.c1[0]), q(metrics.c1[1]), q(metrics.c1[2])});
+      data.insert(data.end(), {q(metrics.c2[0]), q(metrics.c2[1]), q(metrics.c2[2]),
+                               metrics.alpha >= 0.0 ? q(metrics.alpha) : -1.0f});
+    }
+    if (data == fluidStateData_) return;
+    constexpr std::size_t rowFloats = 12;
+    if (fluidStateTexture_ && fluidStateData_.size() == data.size()) {
+      gl_.BindTexture(GL_TEXTURE_2D, fluidStateTexture_);
+      std::size_t bytes = 0;
+      for (std::size_t row = 0; row < fluid.receivers.size();) {
+        const auto* now = data.data() + row * rowFloats;
+        if (std::equal(now, now + rowFloats, fluidStateData_.data() + row * rowFloats)) { ++row; continue; }
+        std::size_t end = row + 1;
+        while (end < fluid.receivers.size() &&
+               !std::equal(data.data() + end * rowFloats, data.data() + (end + 1) * rowFloats,
+                           fluidStateData_.data() + end * rowFloats)) ++end;
+        gl_.TexSubImage2D(GL_TEXTURE_2D, 0, 0, int(row), 3, int(end - row), GL_RGBA, GL_FLOAT, now);
+        bytes += (end - row) * rowFloats * sizeof(float);
+        row = end;
+      }
+      gl_.BindTexture(GL_TEXTURE_2D, 0);
+      profile::glGeometryUpload(profile::PoseTexture, bytes);
+    } else {
+      if (!fluidStateTexture_) gl_.GenTextures(1, &fluidStateTexture_);
+      textureImage(fluidStateTexture_, 3, int(fluid.receivers.size()), GL_RGBA32F, GL_RGBA, GL_FLOAT, data.data());
+      gl_.BindTexture(GL_TEXTURE_2D, 0);
+      profile::glGeometryUpload(profile::PoseTexture, data.size() * sizeof(float));
+    }
+    fluidStateData_ = std::move(data);
+  }
+
+  void drawFluid() {
+    if (fluidGeometry_.batches.empty()) return;
+    beginMesh(fluidProgram_, fluidMesh_);
+    if (fluidStateTexture_) {
+      bind(2, fluidStateTexture_);
+      gl_.ActiveTexture(GL_TEXTURE0);
+    }
+    gl_.BindVertexArray(fluidGeometry_.vao);
+    const Material* previous = nullptr;
+    for (const auto& batch : fluidGeometry_.batches) {
+      setMaterial(batch.material, fluidMesh_, previous);
+      previous = &batch.material;
+      gl_.DrawArrays(GL_TRIANGLES, batch.first, batch.count);
+      profile::glDraw();
+    }
+    gl_.BindSampler(0, 0);
   }
 
   void prepare(const PreparedLevelScene& frame) {
@@ -1174,7 +1367,12 @@ class HardwareScene final : public HardwareLevelScene {
     stage(Pass::LegacyUnattributed, frame.legacy);
     stage(Pass::GadgetEffects, frame.gadgetEffects);
     stage(Pass::Pipes, frame.pipes);
-    stage(Pass::Fluid, frame.fluid);
+    if (frame.residentFluid) {
+      if (!fluidPrepared_) prepareResidentFluid(*frame.residentFluid);
+      syncFluidStates(*frame.residentFluid, frame.residentFluidStates, frame.hasResidentFluidState);
+    } else {
+      stage(Pass::Fluid, frame.fluid);
+    }
     secondaryResident_ = frame.residentStages[4] && frame.secondary.residentMeshes;
     if (secondaryResident_) {
       auto& data = geometry(Pass::Secondary);
@@ -1205,7 +1403,8 @@ class HardwareScene final : public HardwareLevelScene {
       syncQuads(0, Pass::CounterGates, frame.residentCounterGates);
       syncQuads(1, Pass::ExplosionMarks, frame.residentDecals);
     }
-    const bool resident = frame.residentPrimary || frame.residentTube ||
+    const bool resident = frame.residentPrimary || frame.residentTube || frame.residentFluid || frame.residentQuads ||
+        !frame.actors.draws.empty() || !frame.particles.draws.empty() ||
         std::ranges::any_of(frame.residentStages, [](const auto* meshes) { return meshes != nullptr; });
     if (resident) {
       updateResidentCamera(frame.camera);
@@ -1389,17 +1588,40 @@ class HardwareScene final : public HardwareLevelScene {
   }
 
   std::expected<void, std::string> startSprites() {
-    auto program = link(kPresentationVertex, kHardwareSpriteFragment);
+    auto program = link(kHardwareActorVertex, kHardwareActorFragment);
     if (!program) return std::unexpected(program.error());
     spriteProgram_ = *program;
+    gl_.UniformBlockBinding(spriteProgram_, gl_.GetUniformBlockIndex(spriteProgram_, "Camera"), 0);
     gl_.UseProgram(spriteProgram_);
     const auto s = [&](const char* name) { return location(spriteProgram_, name); };
     constexpr std::array names{"atlas", "scenery", "pipes", "beforeFluid", "afterFluid",
                                "brickDepth", "brickColour", "lattice", "collision", "visibility"};
     for (unsigned i = 0; i < names.size(); ++i) gl_.Uniform1i(s(names[i]), i);
-    sprite_ = {s("spriteState"), s("frameBox"), s("placement"), s("atlasUv"), s("plane"), s("tintStrength"),
-               s("depthMap"), s("originDepth"), s("height"), s("ringCount"), s("patchFluid"), s("requireVisibility"),
+    sprite_ = {s("viewportScale"), s("depthMap"), s("height"), s("rings"), s("patchFluid"), s("requireVisibility"),
                s("eye"), s("rayOrigin"), s("rayDx"), s("rayDy")};
+    auto initInstanceStream = [&](GLuint& buffer, GLuint& vao, std::size_t& capacity) {
+      gl_.GenBuffers(1, &buffer);
+      gl_.GenVertexArrays(1, &vao);
+      gl_.BindVertexArray(vao);
+      gl_.BindBuffer(GL_ARRAY_BUFFER, buffer);
+      capacity = 256;
+      gl_.BufferData(GL_ARRAY_BUFFER, capacity * sizeof(ActorInstance), nullptr, GL_DYNAMIC_DRAW);
+      for (GLuint i = 0; i < 7; ++i) {
+        gl_.EnableVertexAttribArray(i);
+        gl_.VertexAttribDivisor(i, 1);
+      }
+    };
+    initInstanceStream(actorInstanceBuffer_, actorInstanceVao_, actorInstanceCapacity_);
+    initInstanceStream(particleInstanceBuffer_, particleInstanceVao_, particleInstanceCapacity_);
+    auto brick = link(kHardwareBrickVertex, kHardwareMeshFragment);
+    if (!brick) return std::unexpected(brick.error());
+    brickProgram_ = *brick;
+    brickMesh_ = meshUniforms(brickProgram_);
+    gl_.UniformBlockBinding(brickProgram_, gl_.GetUniformBlockIndex(brickProgram_, "Camera"), 0);
+    gl_.UniformBlockBinding(brickProgram_, gl_.GetUniformBlockIndex(brickProgram_, "Brick"), 1);
+    gl_.GenBuffers(1, &brickBuffer_);
+    gl_.BindBuffer(GL_UNIFORM_BUFFER, brickBuffer_);
+    gl_.BufferData(GL_UNIFORM_BUFFER, sizeof(BrickUniforms), nullptr, GL_DYNAMIC_DRAW);
     return {};
   }
 
@@ -1414,7 +1636,7 @@ class HardwareScene final : public HardwareLevelScene {
       actorsReady_ = true;
     }
     if (!brickReady_ && (all || std::ranges::any_of(actors.draws, [](const auto& actor) {
-          return !actor.attachment.empty();
+          return actor.hasAttachment || !actor.attachment.empty();
         }))) {
       gl_.BindFramebuffer(GL_FRAMEBUFFER, targets_[Brick]);
       allocate(CarriedColour, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);
@@ -1454,6 +1676,7 @@ class HardwareScene final : public HardwareLevelScene {
     gl_.Uniform1i(sprite_.patchFluid, patchFluid);
     gl_.Uniform1i(sprite_.visibility, 0);
     gl_.Uniform2f(sprite_.depth, minimum_, scale_);
+    gl_.Uniform2f(sprite_.viewport, 2.0f / width_, -2.0f / height_);
     const auto vector = [&](GLint where, const auto& v) {
       gl_.Uniform3f(where, float(v[0]), float(v[1]), float(v[2]));
     };
@@ -1499,79 +1722,143 @@ class HardwareScene final : public HardwareLevelScene {
             bound(bounds.right, width_), bound(bounds.bottom, height_)};
   }
 
-  void drawSprite(const CameraBasis& camera, const PreparedActorSprite& sprite,
-                  const ActorSpritePlacement& bounds, const std::array<double, 3>& position,
-                  std::array<std::uint8_t, 3> tint, SpriteMode mode,
-                  bool carried = false, double strength = 1.0, GLenum depthFunction = GL_LEQUAL) {
-    const auto [left, top, right, bottom] = spriteBox(bounds);
-    const auto& rect = sprite.placement;
+  GLuint spriteTextureHandle(const PreparedActorSprite& sprite) {
+    const auto& sheet = sprite.sheet();
+    if (sprite.texture)
+      return texture(sprite.texture, sheet.width, sheet.height, true, sheet.rgba.data());
+    textureImage(images_[StreamAtlas], sheet.width, sheet.height, GL_RGBA8, GL_RGBA,
+                 GL_UNSIGNED_BYTE, sheet.rgba.data());
+    profile::glGeometryUpload(profile::SpriteStream, sheet.rgba.size());
+    return images_[StreamAtlas];
+  }
+
+  static ActorInstance makeActorInstance(const PreparedActorSprite& sprite,
+                                         const std::array<double, 3>& occlPos,
+                                         std::array<std::uint8_t, 3> tint, SpriteMode mode,
+                                         bool carried, double strength) {
     const auto& f = sprite.frame;
-    if (left >= right || top >= bottom || !f.width || !f.height) return;
+    return {
+        {float(sprite.worldPosition[0]), float(sprite.worldPosition[1]),
+         float(sprite.worldPosition[2]), float(sprite.postScale)},
+        {float(f.width), float(f.height), float(f.unknown0), float(f.unknown1)},
+        {float(f.uLeft), float(f.uTop), float(f.uRight), float(f.uBottom)},
+        {float(f.left), float(f.top), float(f.right), float(f.bottom)},
+        {sprite.mirrored ? 1.0f : 0.0f, sprite.inverted ? 1.0f : 0.0f,
+         carried ? 1.0f : 0.0f, float(int(mode))},
+        {float(tint[0]), float(tint[1]), float(tint[2]), float(strength)},
+        {float(sprite.antiGravCos), float(occlPos[0]), float(occlPos[1]), float(occlPos[2])},
+    };
+  }
+
+  void uploadActorInstances(std::span<const ActorInstance> instances, GLuint buffer, GLuint vao,
+                            std::size_t& capacity) {
+    if (instances.empty()) return;
+    static_assert(std::is_trivially_copyable_v<ActorInstance>);
+    const auto bytes = instances.size() * sizeof(ActorInstance);
+    gl_.BindVertexArray(vao);
+    gl_.BindBuffer(GL_ARRAY_BUFFER, buffer);
+    if (instances.size() > capacity) {
+      capacity = std::bit_ceil(std::max<std::size_t>(instances.size(), 256));
+      gl_.BufferData(GL_ARRAY_BUFFER, capacity * sizeof(ActorInstance), nullptr, GL_DYNAMIC_DRAW);
+    }
+    gl_.BufferSubData(GL_ARRAY_BUFFER, 0, bytes, instances.data());
+    profile::glGeometryUpload(profile::ActorGeometry, bytes);
+  }
+
+  void drawActorBatch(GLint first, GLsizei count, GLuint tex, bool blended, GLenum depthFunction,
+                      bool depthTest, bool requireVisibility, GLuint buffer, GLuint vao) {
     gl_.UseProgram(spriteProgram_);
-    gl_.BindVertexArray(emptyVao_);
-    if (mode == SpriteMode::DrowningProbe) {
+    viewport();
+    if (!depthTest) {
       gl_.Disable(GL_DEPTH_TEST);
     } else {
       gl_.Enable(GL_DEPTH_TEST);
       gl_.DepthMask(GL_TRUE);
       gl_.DepthFunc(depthFunction);
     }
-    blend(mode == SpriteMode::Drowning || mode == SpriteMode::Bubble);
-    gl_.Viewport(left, height_ - bottom, right - left, bottom - top);
+    blend(blended);
+    gl_.Uniform1i(sprite_.visibility, requireVisibility ? 1 : 0);
     gl_.ActiveTexture(GL_TEXTURE0);
-    const auto& sheet = sprite.sheet();
-    if (sprite.texture) {
-      gl_.BindTexture(GL_TEXTURE_2D,
-          texture(sprite.texture, sheet.width, sheet.height, true, sheet.rgba.data()));
-    } else {
-      textureImage(images_[StreamAtlas], sheet.width, sheet.height, GL_RGBA8, GL_RGBA,
-                   GL_UNSIGNED_BYTE, sheet.rgba.data());
-      profile::glGeometryUpload(profile::SpriteStream, sheet.rgba.size());
-    }
-    const auto plane = ActorOcclusionPlane(camera, position).coefficients();
-    gl_.Uniform4f(sprite_.plane, float(plane[0]), float(plane[1]), float(plane[2]), float(plane[3]));
-    gl_.Uniform4f(sprite_.placement, float(rect.left), float(rect.top), float(rect.right), float(rect.bottom));
-    gl_.Uniform4f(sprite_.uv, float(f.uLeft), float(f.uTop), float(f.uRight), float(f.uBottom));
-    gl_.Uniform4i(sprite_.frame, f.left, f.top, f.right, f.bottom);
-    gl_.Uniform4i(sprite_.state, sprite.mirrored, sprite.inverted, carried, int(mode));
-    gl_.Uniform4f(sprite_.tintStrength, tint[0], tint[1], tint[2], float(strength));
-    gl_.Uniform1f(sprite_.origin, float(actorPhysicalDepth(rect, width_)));
-    gl_.DrawArrays(GL_TRIANGLES, 0, 3);
+    gl_.BindTexture(GL_TEXTURE_2D, tex);
+    gl_.BindVertexArray(vao);
+    gl_.BindBuffer(GL_ARRAY_BUFFER, buffer);
+    const auto base = std::size_t(first) * sizeof(ActorInstance);
+    for (GLuint i = 0; i < 7; ++i)
+      gl_.VertexAttribPointer(i, 4, GL_FLOAT, GL_FALSE, sizeof(ActorInstance),
+                              reinterpret_cast<const void*>(base + i * sizeof(std::array<float, 4>)));
+    gl_.DrawArraysInstanced(GL_TRIANGLES, 0, 6, count);
     profile::glDraw();
-  }
-
-  void drawBrick(std::span<const PreparedRasterTriangle> triangles) {
-    gl_.BindFramebuffer(GL_FRAMEBUFFER, targets_[Brick]);
-    gl_.ActiveTexture(GL_TEXTURE0);
-    gl_.DepthMask(GL_TRUE);
-    gl_.ClearBufferfv(GL_DEPTH, 0, kClear.data());
-    reset(effect_);
-    for (const auto& t : triangles) append(effect_, opaqueRasterDraw(t, true), false);
-    upload(effect_, GL_STREAM_DRAW);
-    drawGeometry(effect_);
-    gl_.BindFramebuffer(GL_FRAMEBUFFER, targets_[Actors]);
-    bind(1, images_[SceneDepth]);
   }
 
   using Actor = TubeScene::PreparedActors::Actor;
 
-  static bool needsDrowningProbe(const Actor& actor) {
-    return actor.drowning && (!actor.bubbles.empty() || actor.body.worldPosition != actor.drowningPosition ||
-                              !actor.attachment.empty());
+  void drawBrick(const Actor& actor) {
+    gl_.BindFramebuffer(GL_FRAMEBUFFER, targets_[Brick]);
+    gl_.ActiveTexture(GL_TEXTURE0);
+    gl_.DepthMask(GL_TRUE);
+    gl_.ClearBufferfv(GL_DEPTH, 0, kClear.data());
+    if (actor.residentBrick) {
+      const auto& b = *actor.residentBrick;
+      const auto& f = actor.body.frame;
+      BrickUniforms ub{};
+      for (int i = 0; i < 8; ++i)
+        ub.corners[i] = {float(b.corners[i][0]), float(b.corners[i][1]), float(b.corners[i][2]), 0.0f};
+      ub.packWorld = {float(b.packWorld[0]), float(b.packWorld[1]), float(b.packWorld[2]), float(b.travel)};
+      ub.actorWorld = {float(actor.body.worldPosition[0]), float(actor.body.worldPosition[1]),
+                       float(actor.body.worldPosition[2]), float(actor.body.antiGravCos)};
+      ub.actorFrame = {float(f.width), float(f.height), float(f.unknown0), float(f.unknown1)};
+      ub.actorFlags = {actor.body.mirrored ? 1.0f : 0.0f, actor.body.inverted ? 1.0f : 0.0f,
+                       float(b.packAnchorUv[0]), float(b.packAnchorUv[1])};
+      ub.tintAndLift = {float(b.tint[0]), float(b.tint[1]), float(b.tint[2]), float(b.lift)};
+      ub.uvBox = {float(b.uvBox[0]), float(b.uvBox[1]), float(b.uvBox[2]), float(b.uvBox[3])};
+      ub.verticalDir = {float(b.verticalDir), 0.0f, 0.0f, 0.0f};
+      gl_.BindBuffer(GL_UNIFORM_BUFFER, brickBuffer_);
+      gl_.BufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(ub), &ub);
+      profile::glGeometryUpload(profile::ActorGeometry, sizeof(ub));
+      beginMesh(brickProgram_, brickMesh_);
+      gl_.BindBufferBase(GL_UNIFORM_BUFFER, 0, cameraBuffer_);
+      gl_.BindBufferBase(GL_UNIFORM_BUFFER, 1, brickBuffer_);
+      const GLuint image = b.texture
+          ? texture(b.texture, b.texture->width, b.texture->height, false, b.texture->rgb.data())
+          : images_[White];
+      gl_.BindTexture(GL_TEXTURE_2D, image);
+      gl_.BindSampler(0, samplers_[1]);
+      gl_.DepthFunc(GL_LESS);
+      gl_.DepthMask(GL_TRUE);
+      blend(false);
+      gl_.Uniform1i(brickMesh_.textureAlpha, 1);
+      gl_.Uniform1f(brickMesh_.alpha, -1.0f);
+      gl_.BindVertexArray(emptyVao_);
+      gl_.DrawArrays(GL_TRIANGLES, 0, 36);
+      profile::glDraw();
+      gl_.BindSampler(0, 0);
+    } else {
+      reset(effect_);
+      for (const auto& t : actor.attachment) append(effect_, opaqueRasterDraw(t, true), false);
+      upload(effect_, GL_STREAM_DRAW);
+      drawGeometry(effect_);
+    }
+    gl_.BindFramebuffer(GL_FRAMEBUFFER, targets_[Actors]);
+    bind(1, images_[SceneDepth]);
   }
 
-  bool probeDrowning(const CameraBasis& camera, const Actor& actor) {
+  static bool needsDrowningProbe(const Actor& actor) {
+    return actor.drowning && (!actor.bubbles.empty() || actor.body.worldPosition != actor.drowningPosition ||
+                              actor.hasAttachment || !actor.attachment.empty());
+  }
+
+  bool probeDrowning(const Actor& actor, GLint probeInstance, GLuint tex) {
     const auto [left, top, right, bottom] = spriteBox(actor.bounds);
     if (left >= right || top >= bottom) return false;
-    if (!actor.attachment.empty()) drawBrick(actor.attachment);
+    if (actor.hasAttachment || !actor.attachment.empty()) drawBrick(actor);
     gl_.BindFramebuffer(GL_FRAMEBUFFER, targets_[Probe]);
     gl_.Enable(GL_SCISSOR_TEST);
     gl_.Scissor(left, height_ - bottom, right - left, bottom - top);
     constexpr std::array<float, 4> zero{};
     gl_.ClearBufferfv(GL_COLOR, 0, zero.data());
     gl_.Disable(GL_SCISSOR_TEST);
-    drawSprite(camera, actor.body, actor.bounds, actor.body.worldPosition, actor.body.tint,
-               SpriteMode::DrowningProbe, !actor.attachment.empty());
+    drawActorBatch(probeInstance, 1, tex, false, GL_LEQUAL, false, false,
+                   actorInstanceBuffer_, actorInstanceVao_);
 
     gl_.BindFramebuffer(GL_FRAMEBUFFER, targets_[Visibility]);
     gl_.UseProgram(visibilityProgram_);
@@ -1580,8 +1867,6 @@ class HardwareScene final : public HardwareLevelScene {
     bind(0, images_[ProbeCoverage]);
     gl_.DrawArrays(GL_TRIANGLES, 0, 3);
     profile::glDraw();
-    gl_.UseProgram(spriteProgram_);
-    gl_.Uniform1i(sprite_.visibility, 1);
     gl_.BindFramebuffer(GL_FRAMEBUFFER, targets_[Actors]);
     return true;
   }
@@ -1589,23 +1874,77 @@ class HardwareScene final : public HardwareLevelScene {
   void drawActors(const CameraBasis& camera, const TubeScene::PreparedActors& actors, bool fluid) {
     startActors();
     spriteInputs(camera, actors.footprint, fluid);
+    gl_.BindBufferBase(GL_UNIFORM_BUFFER, 0, cameraBuffer_);
+    struct Step {
+      enum class Kind { Batch, Brick, Probe } kind;
+      std::size_t actorIndex = 0;
+      GLint first = 0;
+      GLsizei count = 0;
+      GLuint tex = 0;
+      bool blended = false;
+      bool requireVisibility = false;
+    };
+    actorInstances_.clear();
+    std::vector<Step> steps;
+    steps.reserve(actors.draws.size());
+    const auto pushBatch = [&](const PreparedActorSprite& sprite, const std::array<double, 3>& occlPos,
+                               std::array<std::uint8_t, 3> tint, SpriteMode mode, bool carried,
+                               double strength, bool requireVisibility) {
+      const auto& f = sprite.frame;
+      if (!f.width || !f.height) return;
+      const GLuint tex = spriteTextureHandle(sprite);
+      const bool blended = mode == SpriteMode::Drowning || mode == SpriteMode::Bubble;
+      const GLint idx = GLint(actorInstances_.size());
+      actorInstances_.push_back(makeActorInstance(sprite, occlPos, tint, mode, carried, strength));
+      if (!carried && !steps.empty() && steps.back().kind == Step::Kind::Batch &&
+          steps.back().tex == tex && steps.back().blended == blended &&
+          steps.back().requireVisibility == requireVisibility) {
+        ++steps.back().count;
+      } else {
+        steps.push_back({Step::Kind::Batch, 0, idx, 1, tex, blended, requireVisibility});
+      }
+    };
     // Preparation puts larger owners first at equal body-plane depth. The
     // later body can overwrite the tie, even when a swimmer shares its plane.
-    for (const auto& actor : actors.draws) {
+    for (std::size_t ai = 0; ai < actors.draws.size(); ++ai) {
+      const auto& actor = actors.draws[ai];
       const auto& body = actor.body;
+      const bool hasBrick = actor.hasAttachment || !actor.attachment.empty();
       if (actor.drowning) {
         const bool probe = needsDrowningProbe(actor);
-        if (probe && !probeDrowning(camera, actor)) continue;
+        if (probe) {
+          const auto [left, top, right, bottom] = spriteBox(actor.bounds);
+          if (left >= right || top >= bottom || !body.frame.width || !body.frame.height) continue;
+          const GLuint tex = spriteTextureHandle(body);
+          const GLint probeIdx = GLint(actorInstances_.size());
+          actorInstances_.push_back(makeActorInstance(body, body.worldPosition, body.tint,
+                                                      SpriteMode::DrowningProbe, hasBrick, 1.0));
+          steps.push_back({Step::Kind::Probe, ai, probeIdx, 1, tex, false, false});
+        }
         const auto grey = actor.drowningGrey;
-        drawSprite(camera, body, body.placement, actor.drowningPosition, {grey, grey, grey}, SpriteMode::Drowning);
+        pushBatch(body, actor.drowningPosition, {grey, grey, grey}, SpriteMode::Drowning, false, 1.0, probe);
         for (const auto& bubble : actor.bubbles)
-          drawSprite(camera, bubble.sprite, bubble.sprite.placement, {}, {255, 255, 255},
-                     SpriteMode::Bubble, false, bubble.strength);
-        if (probe) gl_.Uniform1i(sprite_.visibility, 0);
+          pushBatch(bubble.sprite, bubble.sprite.worldPosition, {255, 255, 255}, SpriteMode::Bubble,
+                    false, bubble.strength, probe);
       } else {
-        if (!actor.attachment.empty()) drawBrick(actor.attachment);
-        drawSprite(camera, body, actor.bounds, body.worldPosition, body.tint, SpriteMode::Body,
-                   !actor.attachment.empty());
+        if (hasBrick) steps.push_back({Step::Kind::Brick, ai});
+        pushBatch(body, body.worldPosition, body.tint, SpriteMode::Body, hasBrick, 1.0, false);
+      }
+    }
+    if (actorInstances_.empty()) return;
+    uploadActorInstances(actorInstances_, actorInstanceBuffer_, actorInstanceVao_, actorInstanceCapacity_);
+    for (const auto& step : steps) {
+      switch (step.kind) {
+        case Step::Kind::Brick:
+          drawBrick(actors.draws[step.actorIndex]);
+          break;
+        case Step::Kind::Probe:
+          probeDrowning(actors.draws[step.actorIndex], step.first, step.tex);
+          break;
+        case Step::Kind::Batch:
+          drawActorBatch(step.first, step.count, step.tex, step.blended, GL_LEQUAL, true, step.requireVisibility,
+                         actorInstanceBuffer_, actorInstanceVao_);
+          break;
       }
     }
   }
@@ -1623,6 +1962,8 @@ class HardwareScene final : public HardwareLevelScene {
     warm.footprint = frame.actors.footprint;
     auto& actor = warm.draws.emplace_back(*visible);
     actor.attachment.clear();
+    actor.residentBrick.reset();
+    actor.hasAttachment = false;
     actor.drowning = true;
     actor.drowningPosition = actor.body.worldPosition;
     actor.bubbles.push_back({actor.body, 0.0});
@@ -1634,25 +1975,47 @@ class HardwareScene final : public HardwareLevelScene {
   void drawParticles(const CameraBasis& camera, const TubeScene::PreparedParticles& particles) {
     startActors();
     spriteInputs(camera, particles.footprint, false);
+    gl_.BindBufferBase(GL_UNIFORM_BUFFER, 0, cameraBuffer_);
     const auto draws = std::span(particles.draws);
+    struct ParticleBatch { GLint first; GLsizei count; GLuint tex; };
+    actorInstances_.clear();
+    std::vector<std::variant<ParticleBatch, std::pair<std::size_t, std::size_t>>> steps;
     for (std::size_t i = 0; i < draws.size();) {
       if (const auto* sprite = std::get_if<TubeScene::PreparedParticles::Sprite>(&draws[i])) {
         using Depth = TubeScene::PreparedParticles::Sprite::Depth;
         const auto mode = sprite->depth == Depth::Origin ? SpriteMode::Origin :
                           sprite->depth == Depth::AxePlane ? SpriteMode::Axe : SpriteMode::Body;
         const auto& body = sprite->sprite;
-        // These have higher owners than the bodies already in the target.
-        drawSprite(camera, body, body.placement, body.worldPosition, body.tint, mode, false, 1.0, GL_LESS);
+        if (body.frame.width && body.frame.height) {
+          const GLuint tex = spriteTextureHandle(body);
+          const GLint idx = GLint(actorInstances_.size());
+          actorInstances_.push_back(makeActorInstance(body, body.worldPosition, body.tint, mode, false, 1.0));
+          if (!steps.empty() && std::holds_alternative<ParticleBatch>(steps.back()) &&
+              std::get<ParticleBatch>(steps.back()).tex == tex) {
+            ++std::get<ParticleBatch>(steps.back()).count;
+          } else {
+            steps.push_back(ParticleBatch{idx, 1, tex});
+          }
+        }
         ++i;
       } else {
+        const std::size_t start = i;
+        while (i < draws.size() && std::holds_alternative<PreparedRasterTriangle>(draws[i])) ++i;
+        steps.push_back(std::pair{start, i});
+      }
+    }
+    if (!actorInstances_.empty())
+      uploadActorInstances(actorInstances_, particleInstanceBuffer_, particleInstanceVao_, particleInstanceCapacity_);
+    for (const auto& step : steps) {
+      if (const auto* batch = std::get_if<ParticleBatch>(&step)) {
+        drawActorBatch(batch->first, batch->count, batch->tex, false, GL_LESS, true, false,
+                       particleInstanceBuffer_, particleInstanceVao_);
+      } else {
+        const auto [start, end] = std::get<std::pair<std::size_t, std::size_t>>(step);
         reset(effect_);
         gl_.ActiveTexture(GL_TEXTURE0);
-        while (i < draws.size()) {
-          const auto* triangle = std::get_if<PreparedRasterTriangle>(&draws[i]);
-          if (!triangle) break;
-          append(effect_, opaqueRasterDraw(*triangle, true), false);
-          ++i;
-        }
+        for (std::size_t j = start; j < end; ++j)
+          append(effect_, opaqueRasterDraw(std::get<PreparedRasterTriangle>(draws[j]), true), false);
         upload(effect_, GL_STREAM_DRAW);
         drawGeometry(effect_, images_[SceneDepth]);
       }
@@ -1707,6 +2070,18 @@ class HardwareScene final : public HardwareLevelScene {
   std::vector<SpriteInstance> spriteInstances_, spriteInstanceData_;
   GLuint spriteInstanceProgram_ = 0, spriteInstanceBuffer_ = 0, spriteInstanceVao_ = 0;
   std::size_t spriteInstanceCapacity_ = 0;
+  GLuint fluidProgram_ = 0, fluidStateTexture_ = 0;
+  MeshUniforms fluidMesh_{};
+  Geometry fluidGeometry_;
+  std::vector<float> fluidStateData_;
+  bool fluidPrepared_ = false;
+  std::vector<ActorInstance> actorInstances_;
+  GLuint actorInstanceBuffer_ = 0, actorInstanceVao_ = 0;
+  std::size_t actorInstanceCapacity_ = 0;
+  GLuint particleInstanceBuffer_ = 0, particleInstanceVao_ = 0;
+  std::size_t particleInstanceCapacity_ = 0;
+  GLuint brickProgram_ = 0, brickBuffer_ = 0;
+  MeshUniforms brickMesh_{};
   std::vector<SecondaryStep> secondarySteps_;
   bool secondaryResident_ = false;
   std::vector<GLuint> secondaryIndices_;
@@ -1733,7 +2108,7 @@ class HardwareScene final : public HardwareLevelScene {
   bool drawValidated_ = false;
   MeshUniforms mesh_{}, residentMesh_{}, spriteInstance_{};
   struct {
-    GLint state, frame, placement, uv, plane, tintStrength, depth, origin, height, rings, patchFluid, visibility;
+    GLint viewport, depth, height, rings, patchFluid, visibility;
     GLint eye, rayOrigin, rayDx, rayDy;
   } sprite_{};
 };

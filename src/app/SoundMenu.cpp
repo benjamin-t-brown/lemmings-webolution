@@ -174,7 +174,7 @@ std::optional<SoundMenu::Hit> SoundMenu::pointerHit(int x, int y, int baseY,
       }
     }
     const int direction = hasMeter(i) ? -1 : 0; // volume label activation decreases a bus
-    if (viewport.portrait() || i == KeyboardShortcuts) {
+    if (viewport.portrait() || i == KeyboardShortcuts || i == Accept) {
       const auto box = shell::menuPlateBounds(row.left, row.top, row.right - row.left, {});
       if (shell::menuPanelAt(std::span(&box, 1), x, y) == 0) return Hit{i, direction};
     } else if (row.left <= x && x < row.right && row.top <= y && y < row.top + shell::kLineHeight) {

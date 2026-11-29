@@ -136,6 +136,24 @@ int main() {
         check(!sound->hit(gapX, lineY, 100, {}, {}, viewport), "arrow gap has no click action");
       }
     }
+
+    const auto& [left, top, right, bottom] =
+        prepared.rows[SoundMenu::Accept].label.rows[0].border.bounds;
+    const int middleX = (left + right) / 2;
+    const int middleY = (top + bottom) / 2;
+    for (const auto& [x, y] : {std::pair{left, middleY}, {right - 1, middleY},
+                              {middleX, top}, {middleX, bottom - 1}}) {
+      check(sound->hoverRowAt(x, y, 100, {}, {}, viewport) == SoundMenu::Accept,
+            "painted Accept edge takes hover focus");
+      const auto hit = sound->hit(x, y, 100, {}, {}, viewport);
+      check(hit && hit->row == SoundMenu::Accept && hit->direction == 0,
+            "painted Accept edge activates the row");
+    }
+    for (const auto& [x, y] : {std::pair{left - 1, middleY}, {right, middleY},
+                              {middleX, top - 1}, {middleX, bottom}}) {
+      check(!sound->hoverRowAt(x, y, 100, {}, {}, viewport) &&
+            !sound->hit(x, y, 100, {}, {}, viewport), "one pixel outside the Accept plate misses");
+    }
   }
 
   int phase = 0;
@@ -170,10 +188,14 @@ int main() {
         check(meter[segmentsAfterFrontendClick - 1].colour == std::array<std::uint8_t, 3>{0, 255, 0} &&
               meter[segmentsAfterFrontendClick].colour == std::array<std::uint8_t, 3>{255, 0, 0},
               "one frontend arrow click adds a Music meter segment");
-        key(SDL_SCANCODE_ESCAPE, SDLK_ESCAPE);
+        key(SDL_SCANCODE_UP, SDLK_UP); // Music wraps to Accept.
+        key(SDL_SCANCODE_RETURN, SDLK_RETURN);
         break;
       }
       case 6:
+        check(session.screen() == Screen::Menu, "Return on Accept leaves frontend Options");
+        key(SDL_SCANCODE_RETURN, SDLK_RETURN);
+        break;
       case 7: key(SDL_SCANCODE_RETURN, SDLK_RETURN); break;
       case 8: click(206, 204); break;
       default: check(false, "unexpected frontend frame"); push(SDL_Event{.type = SDL_QUIT}); break;
@@ -244,9 +266,10 @@ int main() {
         break;
       case 12:
         check(pauseMenuCounter && frame.frontendConstructionCounter == *pauseMenuCounter + 5 &&
-              frame.cursorX == 272 && frame.cursorY == 170 &&
-              musicMeterHasSegments(frame.image, segmentsAfterFrontendClick + 1),
+              frame.cursorX == 272 && frame.cursorY == 170,
               "one queued click reopens Options after leaving it in the same event batch");
+        check(musicMeterHasSegments(frame.image, segmentsAfterFrontendClick),
+              "Escape discards the in-level preview and restores the last accepted volume");
         push(SDL_Event{.type = SDL_QUIT});
         break;
     }

@@ -42724,7 +42724,7 @@
     {
       "id": "teleport-spin-out-001",
       "title": "Lemmings spin out of the arrival portal, not only into the departure portal",
-      "status": "ready",
+      "status": "done",
       "depends_on": [
         "counter-panel-flush-001"
       ],
@@ -42739,7 +42739,350 @@
         "In the clone a lemming arriving at the partner pad shows the arrival spin before it walks on, shown by the changed call path from World::stepTeleporting through the animation clip choice and by clone frame sequences of an arrival on Lock In (M16_MG_1) and The Lone Ranger (MM_TELE_003) under build/teleport-spin-out-001/.",
         "Pairing, the departure spin and delay, teleport sounds, the arrival pad latch, the hover partner and the teleport occlusion behaviour are unchanged, and a source test covers the arrival state sequence, shown by the diff and the report.",
         "The native and Emscripten builds compile, the smoke profile passes, the replay results for the teleport levels are reported, and the report ends with a what-to-check note."
-      ]
+      ],
+      "loop_attempts": 1,
+      "run_id": "20261129T170159-52396-741ee8e0",
+      "started": "2026-11-29T17:01:59.492620+00:00",
+      "finished": "2026-11-29T17:17:57.179903+00:00",
+      "last_run": "build/agent-runs/20261129T170159-52396-741ee8e0",
+      "review": {
+        "decision": "accept",
+        "reason": "All four acceptance criteria are supported. The retained frames show the partner-pad cartwheel before walking on both levels in software and OpenGL. The 600 ms stationary spin is a provisional clone choice. Native and Emscripten builds succeeded, and supervisor verification passed 95 smoke tests and 84 recovery tests. Both Lone Ranger replay divergences are documented. The actor behind the missed death at step 11381 remains unidentified. Human playtest acceptance is pending.",
+        "checks": [
+          {
+            "criterion": "The report states what the original does on teleport arrival from the type 0x28 and 0x2c handlers, with addresses and the retained or new static evidence, and labels each provisional choice.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/teleport-spin-out-001/static-rea.json",
+                "detail": "The Ghidra record matches the registered reference SHA-256. The vtables at 0x4B0C1C and 0x4B0CE8 point to updates at 0x41A20C and 0x41B5DC. The former counts four forward clip wraps before attaching type 0x2C, whose update zeroes the remaining time. The pad copies the partner pose at 0x435156, starts a fresh type 0x28 with the partner's clip at 0x43528C, advances the actor outward at 0x434FAE\u20130x43508D, and restores Walker at 0x434F7E. The skill path rejects type 0x28 at 0x45A0E9\u20130x45A111."
+              },
+              {
+                "path": "docs/scratch/teleport-spin-out-001.md",
+                "detail": "The report separates the original's forward cartwheel and four-wrap end condition from the nominal 1.92-second estimate. It labels the clone's fixed partner position and radial lane, 600 ms duration, and reused forward playback and tick schedule as provisional."
+              }
+            ]
+          },
+          {
+            "criterion": "In the clone a lemming arriving at the partner pad shows the arrival spin before it walks on, shown by the changed call path from World::stepTeleporting through the animation clip choice and by clone frame sequences of an arrival on Lock In (M16_MG_1) and The Lone Ranger (MM_TELE_003) under build/teleport-spin-out-001/.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/sim/World.cpp",
+                "detail": "World::stepTeleporting enters TeleportArrival at the partner. World::step holds the pose through three 5 Hz ticks and then restores Walker."
+              },
+              {
+                "path": "src/app/LemmingAnim.cpp",
+                "detail": "The animation tracker resets its clock on the state transition and selects cartwheel for TeleportArrival. TubeScene consumes that pose through the shared actor preparation used by both renderers."
+              },
+              {
+                "path": "build/teleport-spin-out-001/frames/arrival-detail.png",
+                "detail": "The four rows show visibly changing cartwheel poses at the arrival pads on Lock In and The Lone Ranger, followed by walking poses. Each level has software and OpenGL rows."
+              },
+              {
+                "path": "build/teleport-spin-out-001/frames/M16_MG_1/software/sequence.csv",
+                "detail": "Actor 1 stays at (149,27) with successive cartwheel entries through +500 ms, switches to walk at +600 ms, and has advanced to X=150 by +800 ms."
+              },
+              {
+                "path": "build/teleport-spin-out-001/frames/MM_TELE_003/gl/sequence.csv",
+                "detail": "Actor 0 stays at (241,31) with successive cartwheel entries through +500 ms, switches to walk at +600 ms, and advances to X=240 on the next sample."
+              }
+            ]
+          },
+          {
+            "criterion": "Pairing, the departure spin and delay, teleport sounds, the arrival pad latch, the hover partner and the teleport occlusion behaviour are unchanged, and a source test covers the arrival state sequence, shown by the diff and the report.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/agent-runs/loop-4138c88b26d448acad5758e9deb970cc/0002-review-04ff31/before-diff.txt",
+                "detail": "The diff preserves the four-count departure rule, departure cartwheel, serialized destination, and existing pad latch and gadget event calls. It contains no changes to pairing, teleport audio dispatch, hover bindings, or occlusion code. The sweep detects the new arrival state at the same relocation point and retains the transit, facing, latch and re-entry checks."
+              },
+              {
+                "path": "src/__test__/test_teleport_arrival.cpp",
+                "detail": "The test covers departure timing, one event at each pad, immediate destination latching, stationary arrival frames, blocked skill assignment, return to Walker and departure from the pad without re-entry."
+              },
+              {
+                "path": "build/teleport-spin-out-001/arrival-unit.log",
+                "detail": "The retained execution of the dedicated arrival source test exited successfully."
+              },
+              {
+                "path": "docs/scratch/teleport-spin-out-001.md",
+                "detail": "The report explains the preserved call paths and why the sweep clears an orphaned rat-victim flag when it copies the actor into a fresh test world. The fixture retains the actor's pad latches and the two-actor re-entry assertion."
+              }
+            ]
+          },
+          {
+            "criterion": "The native and Emscripten builds compile, the smoke profile passes, the replay results for the teleport levels are reported, and the report ends with a what-to-check note.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/agent-runs/20261129T170159-52396-741ee8e0/verification.log",
+                "detail": "The supervisor built the native smoke_tests target using the registered MinGW toolchain. All 95 smoke tests passed, including the level and teleport sweeps, and all 84 recovery tests passed."
+              },
+              {
+                "path": "build/teleport-spin-out-001/emscripten-build.log",
+                "detail": "The Emscripten webolution target compiled the changed simulation and animation sources, linked webolution.js, and exited with code 0."
+              },
+              {
+                "path": "build/teleport-spin-out-001/replays.tsv",
+                "detail": "The two active Lone Ranger recordings diverged at step 11381 on the death count and step 5399 on the assignment position. The Lock In H5 recording reproduced its recorded return to the map at step 69056 with 0/11 saved."
+              },
+              {
+                "path": "docs/scratch/teleport-spin-out-001.md",
+                "detail": "The report records both replay divergences and the limit on attributing the missed death. It ends by asking the playtester to watch the partner pad on either named level for a second cartwheel, followed by walking in the same facing without re-entry."
+              }
+            ]
+          }
+        ]
+      },
+      "accepted_at": "2026-11-29T17:20:42.082281+00:00",
+      "accepted_verification": {
+        "log": "build\\agent-runs\\20261129T170159-52396-741ee8e0\\verification.log",
+        "verified_content": "3198364d81ab578158ebb3d792fe310deef8b12e171eb3ad1f07a80bfbe2ead1"
+      }
+    },
+    {
+      "id": "options-accept-hitbox-001",
+      "title": "Make the entire Options Accept button respond to hover and one click",
+      "scope": "Playable v1 step: resume play after changing Options. Use ordinary startup, Play Current Game, Just Climb (MM_CLIMB_002, node 0), Escape, Options, then Accept Changes And Exit. Check the main-menu Options caller as well. Both callers reach handleSoundOptionsInput, which passes the displayed logical pointer to FrontendSession::hoverSound or FrontendSession::click and then SoundMenu::pointerHit. SoundMenu::prepare draws Accept with shell::prepareMenuRows and shell::menuPlateBounds. The landscape Accept branch instead checks the text rectangle, so points on the painted side padding miss both hover and click. Use the shared painted bounds for this action in both callers. Keep the existing volume arrow, label and meter behavior, keyboard focus, portrait hit target, and caller return actions. Keep persistence on the existing clone-owned SoundSettings.dat path. Any verification uses a private save root and silent audio. Preserve the SavedGame.dat codec and completion flags. Difficulty is routine. Recommended model is Sonnet because the mismatch and correction are confined to one shared C++ hit test.",
+      "runtime_change": "In landscape Options, the painted padding beside Accept Changes And Exit currently leaves the row unhighlighted and ignores a click. After the change, moving onto that padding highlights the button and one click accepts pending settings and returns to the caller.",
+      "production_files": [
+        "src/app/SoundMenu.cpp"
+      ],
+      "acceptance": [
+        "On the Just Climb map-entry route, open Escape \u2192 Options and place the pointer inside the visible Accept plate but outside its label width. The plate highlights, and one click returns to the level menu. The same edge click in main-menu Options returns to the main menu. Points immediately beyond the plate miss.",
+        "Accept applies a changed volume through the existing settings path, and restart from the same private save root restores the accepted value. Cancel retains the prior value. The private SavedGame.dat and its completion flags are unchanged by Options. The installed and normal user saves are untouched.",
+        "The existing menu-pointer coverage continues to pass for the volume rows, their arrows and meter bands. Extend its legacy hit-test checks to cover both sides of the Accept plate and adjacent misses. Preserve keyboard activation and the existing portrait plate behavior.",
+        "The supervisor smoke profile passes. Record the source-traced mismatch and the corrected route in the task report. Human acceptance is the next playtest.",
+        "Production implementation changes in src/app/SoundMenu.cpp deliver this runtime behavior: In landscape Options, the painted padding beside Accept Changes And Exit currently leaves the row unhighlighted and ignores a click. After the change, moving onto that padding highlights the button and one click accepts pending settings and returns to the caller.. Independent review must trace the real call path and before/after behavior; test-only changes, dead code, comments or build registration alone do not satisfy this criterion."
+      ],
+      "depends_on": [
+        "menu-pointer-001",
+        "options-menu-001"
+      ],
+      "requires_original_execution": false,
+      "verification": "smoke",
+      "status": "done",
+      "planning_required": false,
+      "loop_attempts": 2,
+      "run_id": "20261129T173213-52396-5eaf2d5c",
+      "started": "2026-11-29T17:32:13.785452+00:00",
+      "finished": "2026-11-29T17:36:32.549333+00:00",
+      "last_run": "build/agent-runs/20261129T173213-52396-5eaf2d5c",
+      "review_feedback": {
+        "decision": "revise",
+        "reason": "The Accept hitbox fix is correctly wired in both Options callers, and supervisor smoke passed. The Cancel criterion remains unmet. Escape commits edits, and the Options UI has no action that reaches the existing discard path. A revision needs to make Cancel reachable while preserving Return activation of Accept.",
+        "checks": [
+          {
+            "criterion": "On the Just Climb map-entry route, open Escape \u2192 Options and place the pointer inside the visible Accept plate but outside its label width. The plate highlights, and one click returns to the level menu. The same edge click in main-menu Options returns to the main menu. Points immediately beyond the plate miss.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/app/main.cpp",
+                "detail": "The Just Climb level loop opens Sound Options from the level dialog, forwards the logical pointer to the shared handler, and rebuilds the level menu with Resume focused when that handler returns to Dialog."
+              },
+              {
+                "path": "src/app/FrontendWindow.cpp",
+                "detail": "The main-menu loop updates the same session pointer and calls the shared handler. Motion routes to hoverSound and one left-button press routes to click."
+              },
+              {
+                "path": "src/shell/Frontend.cpp",
+                "detail": "Returning from Options chooses Dialog for the level caller and Menu for the main-menu caller."
+              },
+              {
+                "path": "src/app/SoundMenu.cpp",
+                "detail": "Source inspection confirms the two painted side edges take focus and activate Accept. The half-open bounds reject the next pixel beyond either edge. Focus selects the red fill. The live interaction remains for human playtest."
+              }
+            ]
+          },
+          {
+            "criterion": "Accept applies a changed volume through the existing settings path, and restart from the same private save root restores the accepted value. Cancel retains the prior value. The private SavedGame.dat and its completion flags are unchanged by Options. The installed and normal user saves are untouched.",
+            "passed": false,
+            "evidence": [
+              {
+                "path": "src/app/FrontendSession.cpp",
+                "detail": "Volume changes preview through the playback callback. Accept commits the edited settings through the separate sound sink, leaving SavedGame.dat and the completion flags unchanged. The discard branch restores the accepted values, but both Accept and Options Escape call closeSoundOptions(true)."
+              },
+              {
+                "path": "src/app/SoundMenu.h",
+                "detail": "The Options row list ends with Accept and exposes no Cancel row. The shared SDL handler routes Escape to the committing action."
+              },
+              {
+                "path": "src/app/main.cpp",
+                "detail": "Startup reloads SoundSettings.dat from the same LocalAppData root and applies the loaded volume to playback. The progress store is configured separately."
+              },
+              {
+                "path": "build/options-menu-001/final-focused-checks.log",
+                "detail": "The earlier sidecar check reopened both volumes and preserved all 1,504 private progress bytes. It establishes the storage behavior independently of the new Accept edge, which has no retained restart observation."
+              }
+            ]
+          },
+          {
+            "criterion": "The existing menu-pointer coverage continues to pass for the volume rows, their arrows and meter bands. Extend its legacy hit-test checks to cover both sides of the Accept plate and adjacent misses. Preserve keyboard activation and the existing portrait plate behavior.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/__test__/test_menupointer.cpp",
+                "detail": "The legacy test retains its existing volume assertions and adds hover and click checks on all four Accept edges and the adjacent misses in both layouts."
+              },
+              {
+                "path": "src/app/SoundMenu.cpp",
+                "detail": "The added Accept condition leaves the volume branches and the existing portrait plate branch intact. Return still activates Accept through the existing session handler."
+              },
+              {
+                "path": "build/menu-pointer-001/review-revision/menupointer-test.log",
+                "detail": "The existing pointer regression passed before this patch. The extended translation unit passed the retained syntax check, and execution of the updated legacy test is deferred to milestone sign-off."
+              },
+              {
+                "path": "build/options-accept-hitbox-001/syntax-check.log",
+                "detail": "The registered MinGW-w64 compiler reported exit zero for both edited C++ files."
+              }
+            ]
+          },
+          {
+            "criterion": "The supervisor smoke profile passes. Record the source-traced mismatch and the corrected route in the task report. Human acceptance is the next playtest.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/agent-runs/20261129T172433-52396-d7916faa/verification.log",
+                "detail": "All 95 main smoke tests passed, including the level sweep and its report. All 84 recovery tests passed."
+              },
+              {
+                "path": "docs/scratch/options-accept-hitbox-001.md",
+                "detail": "The report identifies Playtest 31 H1, records the text-rectangle and painted-plate mismatch, traces both corrected callers, and gives the next human playtest steps."
+              }
+            ]
+          },
+          {
+            "criterion": "Production implementation changes in src/app/SoundMenu.cpp deliver this runtime behavior: In landscape Options, the painted padding beside Accept Changes And Exit currently leaves the row unhighlighted and ignores a click. After the change, moving onto that padding highlights the button and one click accepts pending settings and returns to the caller.. Independent review must trace the real call path and before/after behavior; test-only changes, dead code, comments or build registration alone do not satisfy this criterion.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/agent-runs/loop-4138c88b26d448acad5758e9deb970cc/0005-review-ed0b38/before-diff.txt",
+                "detail": "The production hunk adds Accept to the shared plate branch. Previously, landscape Accept fell through to the text rectangle, excluding 19 painted pixels on each side."
+              },
+              {
+                "path": "src/shell/MenuRender.cpp",
+                "detail": "prepareMenuRows paints the border using menuPlateBounds. The same bounds helper now supplies the hit rectangle, and menuPanelAt uses the renderer's half-open edge convention."
+              },
+              {
+                "path": "src/app/FrontendSession.cpp",
+                "detail": "The live motion path uses hoverRowAt to change the focus consumed by rendering. The live click path uses hit to focus Accept and dispatches its zero-direction result through pressReturn and closeSoundOptions(true), committing settings and returning to the caller."
+              }
+            ]
+          }
+        ]
+      },
+      "last_failure": "The Accept hitbox fix is correctly wired in both Options callers, and supervisor smoke passed. The Cancel criterion remains unmet. Escape commits edits, and the Options UI has no action that reaches the existing discard path. A revision needs to make Cancel reachable while preserving Return activation of Accept.",
+      "review": {
+        "decision": "accept",
+        "reason": "Both Options callers use the painted Accept bounds. Escape now restores the last accepted settings, and Return on Accept still commits them. The revised supervisor smoke run passed. Live edge clicks and restart from a private save root remain for human playtest. The expanded legacy test is scheduled for milestone sign-off.",
+        "checks": [
+          {
+            "criterion": "On the Just Climb map-entry route, open Escape \u2192 Options and place the pointer inside the visible Accept plate but outside its label width. The plate highlights, and one click returns to the level menu. The same edge click in main-menu Options returns to the main menu. Points immediately beyond the plate miss.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/app/main.cpp",
+                "detail": "On the Just Climb route, the level loop opens Options from the Escape menu, updates the logical pointer before dispatch, and rebuilds the level menu with Resume focused when Options returns to Dialog."
+              },
+              {
+                "path": "src/app/FrontendWindow.cpp",
+                "detail": "The main-menu loop uses the same Options handler. Motion sends the displayed pointer to hoverSound, and one left-button press sends it to click."
+              },
+              {
+                "path": "src/app/FrontendSession.cpp",
+                "detail": "Hover applies the hit row as render focus. A click sets the same row as focus and dispatches Accept through pressReturn. The shell returns to Menu or Dialog according to the caller. The shared half-open bounds reject the first pixel outside each plate edge. This is a source trace of both routes."
+              }
+            ]
+          },
+          {
+            "criterion": "Accept applies a changed volume through the existing settings path, and restart from the same private save root restores the accepted value. Cancel retains the prior value. The private SavedGame.dat and its completion flags are unchanged by Options. The installed and normal user saves are untouched.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/app/FrontendSession.cpp",
+                "detail": "Volume adjustments preview the edited gains. Accept copies the edited settings into acceptedSound_ and writes changed settings to the sound sink. Escape now reaches closeSoundOptions(false), which restores the accepted settings and playback gains before any write. Neither action writes progress or changes completion flags."
+              },
+              {
+                "path": "src/app/main.cpp",
+                "detail": "Startup loads SoundSettings.dat under the configured LocalAppData root and applies both gains before configuring the session. The progress store is configured separately."
+              },
+              {
+                "path": "src/save/SaveStore.cpp",
+                "detail": "Windows reads LOCALAPPDATA from the process environment, so a private root isolates both files from the normal user save. The file sink rejects paths inside the game installation."
+              },
+              {
+                "path": "build/options-menu-001/final-focused-checks.log",
+                "detail": "The retained sidecar test reopened both volumes and compared all 1,504 bytes of the private progress fixture. This verifies the shared storage path. A live restart after clicking the revised edge remains for playtest. This review opened no user saves."
+              }
+            ]
+          },
+          {
+            "criterion": "The existing menu-pointer coverage continues to pass for the volume rows, their arrows and meter bands. Extend its legacy hit-test checks to cover both sides of the Accept plate and adjacent misses. Preserve keyboard activation and the existing portrait plate behavior.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/__test__/test_menupointer.cpp",
+                "detail": "The test retains the volume, arrow, and meter assertions and adds hover and click checks at all four painted Accept edges and the adjacent exterior pixels in both orientations. The existing frontend route commits with Return and checks that Escape discards the in-level preview."
+              },
+              {
+                "path": "src/app/SoundMenu.cpp",
+                "detail": "The volume hover and arrow branches run before the changed condition. Portrait Accept already used the plate branch and still does."
+              },
+              {
+                "path": "build/menu-pointer-001/review-revision/menupointer-test.log",
+                "detail": "The retained legacy run passed before this change."
+              },
+              {
+                "path": "build/options-accept-hitbox-001/revision-syntax-check.log",
+                "detail": "The revised test and both production translation units passed the C++23 syntax check. Execution of the expanded legacy test remains deferred to milestone sign-off."
+              }
+            ]
+          },
+          {
+            "criterion": "The supervisor smoke profile passes. Record the source-traced mismatch and the corrected route in the task report. Human acceptance is the next playtest.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/agent-runs/20261129T173213-52396-5eaf2d5c/verification.log",
+                "detail": "The revision passed all 95 main smoke tests, including the installed-level sweep and its report, and all 84 recovery tests."
+              },
+              {
+                "path": "docs/scratch/options-accept-hitbox-001.md",
+                "detail": "The report ties the mismatch to Playtest 31 H1, explains why painted padding missed, traces both corrected callers, and records the next human playtest for edge interaction, Escape, and restart. The supervisor log supplies the result that was pending when the report was written."
+              }
+            ]
+          },
+          {
+            "criterion": "Production implementation changes in src/app/SoundMenu.cpp deliver this runtime behavior: In landscape Options, the painted padding beside Accept Changes And Exit currently leaves the row unhighlighted and ignores a click. After the change, moving onto that padding highlights the button and one click accepts pending settings and returns to the caller.. Independent review must trace the real call path and before/after behavior; test-only changes, dead code, comments or build registration alone do not satisfy this criterion.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/agent-runs/loop-4138c88b26d448acad5758e9deb970cc/0007-review-77cf91/before-diff.txt",
+                "detail": "The production hunk adds Accept to the plate-bounds branch. Previously, landscape Accept fell through to the text rectangle and excluded 19 painted pixels on each side."
+              },
+              {
+                "path": "src/shell/MenuRender.cpp",
+                "detail": "The painter and the revised hit test use menuPlateBounds. Drawing and hit testing both include the left and top edges and exclude the right and bottom edges."
+              },
+              {
+                "path": "src/app/SoundMenu.cpp",
+                "detail": "Both hoverRowAt and hit call the changed pointerHit. A hit on the painted padding resolves to Accept with direction zero. Rendering uses the resulting focus to select the red fill."
+              },
+              {
+                "path": "src/app/FrontendSession.cpp",
+                "detail": "The live click handler sets focus to the hit row and dispatches direction zero through pressReturn. Accept reaches closeSoundOptions(true), commits the pending settings, and returns to the calling menu."
+              }
+            ]
+          }
+        ]
+      },
+      "accepted_at": "2026-11-29T17:38:27.662807+00:00",
+      "accepted_verification": {
+        "log": "build\\agent-runs\\20261129T173213-52396-5eaf2d5c\\verification.log",
+        "verified_content": "dae05c7dfa8e812e18711626d75c4f6871dcd63594f7f499a228e66c22ad2591"
+      }
     }
   ]
 }

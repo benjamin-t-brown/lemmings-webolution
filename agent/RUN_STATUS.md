@@ -12,18 +12,9 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 - rat-hit-sound-002: **blocked** — A lemming punched off by a rat plays the original's sound, not Ohno
 - gl-presenter-web-001: **blocked** — OpenGL phase 2b: WebGL2 presenter, Start-page renderer choice and software fallback
 - gl-perf-001: **blocked** — OpenGL performance: native GL frame cost far below software, no per-frame GPU stalls
-- teleport-spin-out-001: **ready** — Lemmings spin out of the arrival portal, not only into the departure portal
 
 ## Recently completed queue entries
 
-- web-gl-only-001: Web build always uses WebGL2: remove the Start page renderer choice
-  Accepted: 2026-11-29T08:16:20.093475+00:00
-  Verification evidence: `build/agent-runs/20261129T075822-66672-beae128d/verification.log`
-  Verification evidence: `build\agent-runs\20261129T075822-66672-beae128d\verification.log`
-- main-export-gl-001: Main export includes the OpenGL, WebGL2 and menu logo sources and builds standalone
-  Accepted: 2026-11-29T08:25:56.667499+00:00
-  Verification evidence: `build/agent-runs/20261129T081620-67420-552226ca/verification.log`
-  Verification evidence: `build\agent-runs\20261129T081620-67420-552226ca\verification.log`
 - menu-pointer-001: Menus highlight the button under the cursor and take one click: in-level menu, Options page
   Accepted: 2026-11-29T09:06:16.251022+00:00
   Verification evidence: `build/agent-runs/20261129T085506-65272-d5deb472/verification.log`
@@ -36,14 +27,22 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
   Accepted: 2026-11-29T16:34:36.187145+00:00
   Verification evidence: `build/agent-runs/20261129T161802-66784-9691e16e/verification.log`
   Verification evidence: `build\agent-runs\20261129T161802-66784-9691e16e\verification.log`
+- teleport-spin-out-001: Lemmings spin out of the arrival portal, not only into the departure portal
+  Accepted: 2026-11-29T17:20:42.082281+00:00
+  Verification evidence: `build/agent-runs/20261129T170159-52396-741ee8e0/verification.log`
+  Verification evidence: `build\agent-runs\20261129T170159-52396-741ee8e0\verification.log`
+- options-accept-hitbox-001: Make the entire Options Accept button respond to hover and one click
+  Accepted: 2026-11-29T17:38:27.662807+00:00
+  Verification evidence: `build/agent-runs/20261129T173213-52396-5eaf2d5c/verification.log`
+  Verification evidence: `build\agent-runs\20261129T173213-52396-5eaf2d5c\verification.log`
 
 ## Latest loop
 
-- Result: `build/agent-runs/loop-d188b0c7ce2f46a4b17666bac5b7a93d/result.json`
+- Result: `build/agent-runs/loop-4138c88b26d448acad5758e9deb970cc/result.json`
 - Status: **blocked**
-- Duration: 0h 18m 31s
-- Completed in this invocation: counter-panel-flush-001
-- Reason: No authorized production task is ready. The accepted menu, portrait hatch-control, and quota-counter fixes cover Playtest 31 H1–H4. The Lock In recording reproduces a return to the map with 0/11 saved and identifies no additional gameplay defect. Playtest 30 reached E17_KF_1 through the ordinary map route, with a best result of 1/45 across five attempts and no reproducible failed action. The next playable-v1 dependency is a human playtest on that route. A win followed by a restart and a check th
+- Duration: 0h 37m 54s
+- Completed in this invocation: teleport-spin-out-001, options-accept-hitbox-001
+- Reason: The accepted Playtest 31 fixes leave no ready production task or planning placeholder. Playtest 30 reached node 40, E17_KF_1, through the ordinary map route. All five attempts ended without a win, with a best result of 1/45, and the retained recordings identify no reproducible failed action that supports a specific code change. The next milestone dependency is a human playtest on that route. A win followed by a restart with the same private clone save should leave node 40 marked complete in Play
 
 ## Documentation handoff
 

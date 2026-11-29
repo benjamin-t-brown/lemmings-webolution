@@ -85,7 +85,7 @@ void sweep(const AssetLibrary& lib, const fs::path& out) {
           }
           if (v.entered >= 0) {
             maxTransit = std::max(maxTransit, now - v.entered);
-            if (v.previous == State::Teleporting && a.state == State::Walker) {
+            if (v.previous == State::Teleporting && a.state == State::TeleportArrival) {
               ++arrivals; event("arrive");
               for (std::size_t j = 0; j < setup->teleports.size(); ++j)
                 if (inside(w, setup->teleports[j], a)) v.destination = static_cast<int>(j);
@@ -114,7 +114,7 @@ void sweep(const AssetLibrary& lib, const fs::path& out) {
       // World's common update tail also increments the frame counter.
       for (int t=0;t<6 && trial.lemmings()[0].state==State::Teleporting;++t) trial.advanceElapsedMs(200);
       const Lemming arrival=trial.lemmings()[0];
-      check(arrival.state==State::Walker && arrival.x==trial.terrain().wrapX(pad.destX) && arrival.y==pad.destY && arrival.facing==face,
+      check(arrival.state==State::TeleportArrival && arrival.x==trial.terrain().wrapX(pad.destX) && arrival.y==pad.destY && arrival.facing==face,
             name+" reaches serialized partner and preserves facing");
       int destination=-1, containing=0;
       for (std::size_t j=0;j<setup->teleports.size();++j) if (inside(trial,setup->teleports[j],arrival)) {destination=static_cast<int>(j);++containing;}
@@ -135,13 +135,17 @@ void sweep(const AssetLibrary& lib, const fs::path& out) {
         Lemming returning = trial.lemmings()[0];
         returning.x = arrival.x; returning.y = arrival.y;
         returning.state = State::Walker; returning.frame = 0;
+        // The fresh world has no rat attack holding this actor. Keep its
+        // pad latches so the return still checks that leaving rearmed it.
+        returning.ratVictim = false;
         LevelSetup again = *setup; again.totalLemmings = 0; again.saveTarget = 0;
         World revisit(std::move(again)); revisit.place(returning);
         Lemming newcomer; newcomer.x = arrival.x; newcomer.y = arrival.y;
         newcomer.state = State::Walker; newcomer.facing = face;
         revisit.place(newcomer); revisit.advanceElapsedMs(200);
         check(revisit.lemmings()[0].state == State::Teleporting && revisit.lemmings()[1].state == State::Teleporting,
-              name + " rearms a departed actor and keeps visits independent");
+              name + " rearms a departed actor and keeps visits independent, source " + std::to_string(i) +
+              " facing " + std::to_string(static_cast<int>(face)));
       }
     }
   }
@@ -158,7 +162,7 @@ void trace(const AssetLibrary& lib,const fs::path& out) {
     const auto& a=w.lemmings()[0];
     csv << w.tickCount()<<','<<w.levelClockMs()<<','<<a.x<<','<<a.y<<','<<stateName(a.state)<<','<<a.frame<<','<<static_cast<int>(a.facing)<<'\n';
     if(entered<0 && a.state==State::Teleporting) entered=t;
-    if(previous==State::Teleporting && a.state==State::Walker) {
+    if(previous==State::Teleporting && a.state==State::TeleportArrival) {
       ++arrivals;
       if(dest<0) for(std::size_t j=0;j<setup->teleports.size();++j) if(inside(w,setup->teleports[j],a)) dest=static_cast<int>(j);
     }
@@ -183,7 +187,7 @@ void appIdle(const fs::path& game,const std::string& level,const fs::path& out) 
     if(!w.lemmings().empty()) {
       const auto& a=w.lemmings()[0];
       if(!seenEntry && a.state==State::Teleporting) {check(writePng(out/(level+"-entry.png"),f.image).has_value(),"entry image");seenEntry=true;}
-      if(!seenArrival && previous==State::Teleporting && a.state==State::Walker) {
+      if(!seenArrival && previous==State::Teleporting && a.state==State::TeleportArrival) {
         check(writePng(out/(level+"-arrival.png"),f.image).has_value(),"arrival image");seenArrival=true;
         for(std::size_t j=0;j<w.setup().teleports.size();++j)if(inside(w,w.setup().teleports[j],a))dest=static_cast<int>(j);
       }

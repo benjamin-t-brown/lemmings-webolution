@@ -1301,6 +1301,10 @@ add_executable(test_world src/__test__/test_world.cpp)
 target_link_libraries(test_world PRIVATE webolution_objects)
 add_test(NAME world COMMAND test_world)
 
+add_executable(test_teleport_arrival src/__test__/test_teleport_arrival.cpp)
+target_link_libraries(test_teleport_arrival PRIVATE webolution_objects)
+add_test(NAME teleport_arrival COMMAND test_teleport_arrival)
+
 add_executable(test_climber_ceiling src/__test__/test_climber_ceiling.cpp)
 target_link_libraries(test_climber_ceiling PRIVATE webolution_objects)
 add_test(NAME climber_ceiling COMMAND test_climber_ceiling)

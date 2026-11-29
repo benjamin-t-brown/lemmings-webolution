@@ -2072,14 +2072,13 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
   };
   bool menuDismissedThisFrame = false;
   const auto openMenu = [&] {
-    if (persistentFrontend &&
+    if (!persistentFrontend ||
         persistentFrontend->openLevelMenu() != shell::Outcome::Handled) return;
     levelMenu->open();
     if (!runtimeSim.paused()) runtimeSim.togglePause();
     uiClick(); // Provisional pause feedback.
     resetMenuInput();
-    // Do not route queued touches into the menu before its first frame.
-    if (levelLayout.portrait()) menuDismissedThisFrame = true;
+    persistentFrontend->setPointer(pointerX, pointerY, levelLayout);
   };
   const auto activateMenu = [&](app::LevelMenuAction action) {
     switch (action) {
@@ -2142,6 +2141,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     layoutAwaitingFrame = true;
     pointerX = width / 2;
     pointerY = height / 2;
+    if (menuOpen()) persistentFrontend->setPointer(pointerX, pointerY, levelLayout);
     pointerInWindow = !levelLayout.portrait();
     touchMenuPresented = touchZoomPresented = false;
   };
@@ -2171,6 +2171,8 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
 #endif
     bool displayChanged = false;
     const auto routeEvent = [&](const SDL_Event& event, bool fromTouch = false) {
+      const bool pointerEvent = event.type == SDL_MOUSEMOTION ||
+          event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP;
       // A hold can span Escape or a page change, including its consumed event batch.
       if (persistentFrontend) app::updateFrontendCursorInput(*persistentFrontend, event);
       if (event.type == SDL_QUIT) { disposition = LegDisposition::Exit; running = false; return; }
@@ -2187,19 +2189,23 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
         if (!touchHold) runtimeSim.setFastForward(false);
       } else if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_ENTER) {
         pointerInWindow = true;
-      } else if (menuDismissedThisFrame) {
-        // SOURCE event-batch ownership: a dismissal must not let already-queued
-        // menu clicks/keys fall through into gameplay. Still service close/focus.
+      } else if (menuDismissedThisFrame && !(menuOpen() && pointerEvent)) {
+        // The active dialog can handle pointer events after Options returns.
+        // Keep queued keys suppressed and prevent menu input reaching gameplay.
         return;
       } else if (menuOpen()) {
         // Own ALL input while the menu is open, including misses, unsupported
         // rows and gameplay keys. No skill assignment, zoom or relative grab.
         if (!focused) return;
-        if (event.type == SDL_MOUSEMOTION) {
-          pointerX = event.motion.x; pointerY = event.motion.y;
-        } else if (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP) {
-          pointerX = event.button.x; pointerY = event.button.y;
+        if (app::updateFrontendPointer(*persistentFrontend, event, levelLayout)) {
+          pointerX = persistentFrontend->pointerX();
+          pointerY = persistentFrontend->pointerY();
+          if (!fromTouch) {
+            pointerInWindow = true;
+            touchCursor.reset();
+          }
         }
+        const int menuX = persistentFrontend->pointerX(), menuY = persistentFrontend->pointerY();
         if (persistentFrontend->screen() == shell::Screen::KeyboardShortcuts) {
           app::handleSoundOptionsInput(*persistentFrontend, event, presentation, levelLayout);
         } else if (event.type == SDL_KEYDOWN && !event.key.repeat &&
@@ -2216,9 +2222,9 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
             menuDismissedThisFrame = true;
           }
         } else if (event.type == SDL_MOUSEMOTION) {
-          levelMenu->hover(pointerX, pointerY, levelLayout);
+          levelMenu->hover(menuX, menuY, levelLayout);
         } else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT) {
-          activateMenu(levelMenu->actionAt(pointerX, pointerY, levelLayout));
+          activateMenu(levelMenu->actionAt(menuX, menuY, levelLayout));
         } else if (event.type == SDL_KEYDOWN && !event.key.repeat) {
           const auto key = event.key.keysym.scancode;
           if (key == SDL_SCANCODE_ESCAPE) activateMenu(app::LevelMenuAction::Resume);
@@ -2372,7 +2378,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     const auto routeTouch = [&](const app::TouchAction& action, Uint32 timestamp,
                                 std::optional<std::size_t> downActor = std::nullopt) {
       using Kind = app::TouchActionKind;
-      if (action.kind == Kind::None || menuDismissedThisFrame) return;
+      if (action.kind == Kind::None || (menuDismissedThisFrame && !menuOpen())) return;
       if (action.kind == Kind::Tap) {
         if (!menuOpen()) {
           const int x = app::touchPixel(action.point.x), y = app::touchPixel(action.point.y);
@@ -2511,7 +2517,8 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
         continue;
       }
 #endif
-      if (layoutAwaitingFrame && (app::isFingerEvent(event.type) || event.type == SDL_MOUSEMOTION ||
+      // Gameplay picking needs the new scene. Menu plates are laid out directly from the viewport.
+      if (layoutAwaitingFrame && !menuOpen() && (app::isFingerEvent(event.type) || event.type == SDL_MOUSEMOTION ||
           event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP || event.type == SDL_MOUSEWHEEL))
         continue;
       displayChanged |= event.type == SDL_WINDOWEVENT &&
@@ -2519,7 +2526,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
       const auto screen = persistentFrontend ? persistentFrontend->screen() : shell::Screen::Level;
       if (app::isFingerEvent(event.type)) {
         const auto point = presentation.touchCoordinates(event.tfinger);
-        if (!point || !focused || menuDismissedThisFrame) continue;
+        if (!point || !focused || (menuDismissedThisFrame && !menuOpen())) continue;
         const app::TouchId id{event.tfinger.touchId, event.tfinger.fingerId};
         const int x = app::touchPixel(point->x), y = app::touchPixel(point->y);
         const bool touchDown = event.type == SDL_FINGERDOWN;
@@ -2679,7 +2686,8 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     if (args.profileMotion) elapsed = 1.0 / 60.0;
     if (runOptions.frameSeconds > 0) elapsed = runOptions.frameSeconds;
     const bool ownedClock = args.frames > 0 || runOptions.frameSeconds > 0;
-    const auto [cursorX, cursorY] = scenePointer();
+    const auto [cursorX, cursorY] = menuOpen()
+        ? std::pair{persistentFrontend->pointerX(), persistentFrontend->pointerY()} : scenePointer();
     if (panelIconAnimation) {
       const int hover = focused && !menuOpen() && !cameraDragging() ?
           app::runtimeSkillPanelIndex(cursorX, cursorY, levelLayout) : -1;

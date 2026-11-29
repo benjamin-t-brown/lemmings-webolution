@@ -749,6 +749,19 @@ if(WEBOLUTION_HAVE_SDL2 AND NOT EMSCRIPTEN)
   elseif(TARGET PkgConfig::SDL2)
     target_link_libraries(test_levelmenuwindow PRIVATE PkgConfig::SDL2)
   endif()
+
+  add_executable(test_menupointer src/__test__/test_menupointer.cpp)
+  target_link_libraries(test_menupointer PRIVATE webolution_app webolution_app_nomain webolution_objects)
+  if(TARGET SDL2::SDL2)
+    target_link_libraries(test_menupointer PRIVATE SDL2::SDL2)
+  else()
+    target_link_libraries(test_menupointer PRIVATE PkgConfig::SDL2)
+  endif()
+  if(DEFINED WEBOLUTION_GAME_DIR)
+    add_test(NAME menupointer COMMAND test_menupointer)
+    set_tests_properties(menupointer PROPERTIES
+      ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy;WEBOLUTION_GAME_DIR=${WEBOLUTION_GAME_DIR}")
+  endif()
   if(DEFINED WEBOLUTION_GAME_DIR)
     add_test(NAME frontend_menu COMMAND ${CMAKE_COMMAND}
       "-DAPP=$<TARGET_FILE:webolution>" "-DDUMP=$<TARGET_FILE:FrontendRenderDump>"

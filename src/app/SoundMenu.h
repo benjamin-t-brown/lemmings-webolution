@@ -28,6 +28,8 @@ class SoundMenu {
   };
   std::optional<Hit> hit(int x, int y, int baseY, save::SoundSettings settings,
                           const WindowScaleMenu& window, LevelLayout viewport = {}) const;
+  std::optional<int> hoverRowAt(int x, int y, int baseY, save::SoundSettings settings,
+                                const WindowScaleMenu& window, LevelLayout viewport = {}) const;
   Image render(const Image& backdrop, const Image& font, int baseY, int focus,
                 save::SoundSettings settings, const WindowScaleMenu& window,
                 LevelLayout viewport = {}) const;
@@ -52,6 +54,9 @@ class SoundMenu {
   static bool shortcutsBackAt(int x, int y, LevelLayout viewport = {});
 
  private:
+  std::optional<Hit> pointerHit(int x, int y, int baseY, save::SoundSettings settings,
+                                const WindowScaleMenu& window, LevelLayout viewport,
+                                bool includeHoverBand) const;
   std::array<std::string, RowCount> labels(save::SoundSettings settings,
                                             const WindowScaleMenu& window, LevelLayout viewport) const;
   std::array<std::string, RowCount> labels_;

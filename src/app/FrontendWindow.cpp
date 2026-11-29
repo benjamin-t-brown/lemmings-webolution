@@ -68,13 +68,23 @@ void updateFrontendCursorInput(FrontendSession& session, const SDL_Event& event)
   }
 }
 
+bool updateFrontendPointer(FrontendSession& session, const SDL_Event& event, LevelLayout viewport) {
+  if (event.type == SDL_MOUSEMOTION)
+    session.setPointer(event.motion.x, event.motion.y, viewport);
+  else if (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP)
+    session.setPointer(event.button.x, event.button.y, viewport);
+  else
+    return false;
+  return true;
+}
+
 void handleSoundOptionsInput(FrontendSession& session, const SDL_Event& event,
                               const SdlWindow& presentation, LevelLayout viewport) {
   session.setWindowScaleMenu(presentation.windowScaleMenu());
   if (event.type == SDL_MOUSEMOTION) {
-    session.hoverSound(event.motion.x, event.motion.y, viewport);
+    session.hoverSound(session.pointerX(), session.pointerY(), viewport);
   } else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT) {
-    session.click(event.button.x, event.button.y, viewport);
+    session.click(session.pointerX(), session.pointerY(), viewport);
   } else if (event.type == SDL_KEYDOWN) {
     const auto key = event.key.keysym.sym;
     if (key == SDLK_LEFT || key == SDLK_RIGHT) session.adjustSound(key == SDLK_LEFT ? -1 : 1, viewport);
@@ -153,9 +163,7 @@ std::expected<std::optional<std::string>, std::string> runFrontendWindow(
   const auto routeEvent = [&](const SDL_Event& event) {
     updateFrontendCursorInput(session, event);
     if (!session.focused()) return;
-    if (event.type == SDL_MOUSEMOTION) session.setPointer(event.motion.x, event.motion.y, viewport);
-    if (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP)
-      session.setPointer(event.button.x, event.button.y, viewport);
+    updateFrontendPointer(session, event, viewport);
     if (session.screen() == shell::Screen::SoundOptions ||
         session.screen() == shell::Screen::KeyboardShortcuts) {
       handleSoundOptionsInput(session, event, presentation, viewport);

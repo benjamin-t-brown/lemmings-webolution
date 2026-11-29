@@ -622,8 +622,8 @@ bool FrontendSession::adjustSound(int direction, LevelLayout viewport) {
 
 void FrontendSession::hoverSound(int x, int y, LevelLayout viewport) {
   if (screen() == shell::Screen::SoundOptions)
-    if (auto hit = soundMenu_.hit(x, y, soundBaseY(), editingSound_, windowScaleMenu_, viewport))
-      state_.setHighlight(hit->row);
+    if (auto row = soundMenu_.hoverRowAt(x, y, soundBaseY(), editingSound_, windowScaleMenu_, viewport))
+      state_.setHighlight(*row);
 }
 
 Image FrontendSession::renderSoundOptions(const Image& backdrop, LevelLayout viewport) const {

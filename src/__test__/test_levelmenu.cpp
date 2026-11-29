@@ -81,11 +81,11 @@ int main() {
   check(menu.isOpen() && menu.focusedIndex() == 0 &&
         menu.focusedAction() == LevelMenuAction::Resume,
         "open focuses Resume");
-  // Content rectangles are (L,T,R,B) and exclude their edges.
+  // The painted plates use half-open (L,T,R,B) bounds, including padding.
   const std::array<std::array<int, 4>, 5> rects{{
-      {{281, 100, 360, 129}}, {{271, 129, 369, 158}},
-      {{282, 158, 359, 187}}, {{249, 187, 391, 216}},
-      {{300, 216, 341, 245}},
+      {{262, 101, 379, 128}}, {{252, 130, 388, 157}},
+      {{263, 159, 378, 186}}, {{230, 188, 410, 215}},
+      {{281, 217, 360, 244}},
   }};
   const std::array<LevelMenuAction, 5> actions{{
       LevelMenuAction::Resume, LevelMenuAction::Retry,
@@ -93,12 +93,13 @@ int main() {
   }};
   for (std::size_t i = 0; i < rects.size(); ++i) {
     const auto& r = rects[i];
-    check(menu.actionAt(r[0] + 1, r[1] + 1) == actions[i], "content interior maps to row action");
-    check(menu.actionAt(r[0], r[1] + 1) == LevelMenuAction::None &&
-          menu.actionAt(r[2], r[1] + 1) == LevelMenuAction::None &&
-          menu.actionAt(r[0] + 1, r[1]) == LevelMenuAction::None &&
-          menu.actionAt(r[0] + 1, r[3]) == LevelMenuAction::None,
-          "content rectangle edges are strict");
+    check(menu.actionAt(r[0], r[1]) == actions[i] &&
+          menu.actionAt(r[2] - 1, r[3] - 1) == actions[i], "painted corners map to row action");
+    check(menu.actionAt(r[0] - 1, r[1]) == LevelMenuAction::None &&
+          menu.actionAt(r[2], r[1]) == LevelMenuAction::None &&
+          menu.actionAt(r[0], r[1] - 1) == LevelMenuAction::None &&
+          menu.actionAt(r[0], r[3]) == LevelMenuAction::None,
+          "pixels just outside the painted plate miss");
   }
   check(menu.actionAt(320, 245) == LevelMenuAction::None &&
         menu.actionAt(320, 259) == LevelMenuAction::None,
@@ -120,7 +121,7 @@ int main() {
   check(menu.focusedIndex() == 1 && menu.actionAt(320, 75) == LevelMenuAction::None &&
         !menu.touchButtonAt(320, 75), "heading is outside row and touch plate input");
   check(menu.touchButtonAt(320, 20), "touch Menu plate retains its own hit area");
-  menu.hover(252, 141); // panel edge, but outside the text/content hit rectangle
+  menu.hover(251, 141);
   check(menu.focusedIndex() == 1 && menu.focusedAction() == LevelMenuAction::Retry,
         "miss preserves prior focus");
   menu.hover(320, 170);
@@ -180,7 +181,7 @@ int main() {
         !wrapped->touchButtonAt(320, 105), "second heading line is also outside input");
   for (std::size_t i = 0; i < rects.size(); ++i) {
     const auto& r = rects[i];
-    check(wrapped->actionAt(r[0] + 1, r[1] + 32) == actions[i],
+    check(wrapped->actionAt(r[0], r[1] + 31) == actions[i],
           "wrapped title shifts each row hit down by one line");
   }
   params.baseY = 131;

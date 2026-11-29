@@ -42261,7 +42261,7 @@
     {
       "id": "menu-pointer-001",
       "title": "Menus highlight the button under the cursor and take one click: in-level menu, Options page",
-      "status": "ready",
+      "status": "done",
       "depends_on": [
         "web-gl-only-001"
       ],
@@ -42276,7 +42276,198 @@
         "After the fix, in the level menu and its Options page opened from Just Climb, and in the frontend main menu and Options page, the hit-test position equals the drawn cursor position, hover highlights the button under the cursor, and a single click inside a button activates it, shown by the after trace and by a fast regression test of the pointer routing.",
         "On the Options page a cursor anywhere in a row band, between its arrows and over its meter line, highlights that row while click actions are unchanged, shown by a fast regression test of the SoundMenu hover regions and the report.",
         "The native and Emscripten builds compile, all promoted playtest replays still reproduce, the smoke profile passes, and the report ends with a what-to-check note."
-      ]
+      ],
+      "loop_attempts": 2,
+      "run_id": "20261129T085506-65272-d5deb472",
+      "started": "2026-11-29T08:55:07.379662+00:00",
+      "finished": "2026-11-29T09:04:04.846852+00:00",
+      "last_run": "build/agent-runs/20261129T085506-65272-d5deb472",
+      "review_feedback": {
+        "decision": "revise",
+        "reason": "The traces explain H1, and both builds, all 32 promoted replays, and the supervisor smoke profile passed. The level menu still discards queued pointer events when returning from Options, and the SoundMenu change expands the volume label\u2019s click target. The after trace and regression also need a successful single click on a button inside Just Climb Options.",
+        "checks": [
+          {
+            "criterion": "The report names the cause of H1, shown by a trace under build/ of the user recording or a scripted reproduction through the production event path that lists, for each pointer motion and click while a level menu or its Options page is open, the drawn cursor position, the position the menu hit test receives and the hit result, before and after the fix.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "docs/scratch/menu-pointer-001.md",
+                "detail": "The report identifies the narrower text hit box and the stale touch cursor override. It explains that the Playtest 31 recording contains no pointer coordinates, so the final point can only be classified for the scripted scene, where it lands on the Music meter."
+              },
+              {
+                "path": "build/menu-pointer-001/trace-driver.cpp",
+                "detail": "The driver queues SDL events through the production application and enters Just Climb from the frontend map."
+              },
+              {
+                "path": "build/menu-pointer-001/before.log",
+                "detail": "Hover and click at (272,170) miss the painted Options plate. After a touch tap, the cursor stays at (560,360) while the Options hit test receives (320,168) and moves focus to SFX."
+              },
+              {
+                "path": "build/menu-pointer-001/after.log",
+                "detail": "The same plate point hits Options and opens the page with one click. The subsequent logged Options motion and click positions agree with the cursor coordinates."
+              }
+            ]
+          },
+          {
+            "criterion": "After the fix, in the level menu and its Options page opened from Just Climb, and in the frontend main menu and Options page, the hit-test position equals the drawn cursor position, hover highlights the button under the cursor, and a single click inside a button activates it, shown by the after trace and by a fast regression test of the pointer routing.",
+            "passed": false,
+            "evidence": [
+              {
+                "path": "src/app/main.cpp",
+                "detail": "At line 2220, returning from in-level Options to the active level dialog sets menuDismissedThisFrame. The early return at line 2190 then discards subsequent motion and button events in that SDL event batch. Narrow the guard to protect gameplay while allowing pointer routing in the active dialog."
+              },
+              {
+                "path": "build/menu-pointer-001/after.log",
+                "detail": "Both menus open Options on one click, and a frontend Options arrow click is handled. The in-level Options click samples are a blank touch and a meter click, both intentional misses. Add a successful in-level Options button click to the trace."
+              },
+              {
+                "path": "src/__test__/test_menupointer.cpp",
+                "detail": "The regression asserts an actual volume change for a frontend arrow click. In Just Climb Options it checks hover and a meter click only. Extend the production event sequence to assert one actionable click and cover pointer routing when returning to the dialog."
+              },
+              {
+                "path": "build/menu-pointer-001/menupointer-test.log",
+                "detail": "The existing native regression passed in 0.71 seconds. The report records browser runtime as unverified."
+              }
+            ]
+          },
+          {
+            "criterion": "On the Options page a cursor anywhere in a row band, between its arrows and over its meter line, highlights that row while click actions are unchanged, shown by a fast regression test of the SoundMenu hover regions and the report.",
+            "passed": false,
+            "evidence": [
+              {
+                "path": "src/app/SoundMenu.cpp",
+                "detail": "The hover band covers the arrow span and meter. At line 178 the shared picker also accepts painted label padding in click mode. In landscape, a point one pixel to the right of a volume label\u2019s text edge at label height previously missed and now decreases the bus. Keep the extra area hover-only and test that boundary."
+              },
+              {
+                "path": "src/__test__/test_menupointer.cpp",
+                "detail": "The test covers both volume rows in landscape and portrait, including arrow edges, meter segments, and click directions. Its gap sample starts beyond the painted border, so it does not detect the new click action inside the padding."
+              },
+              {
+                "path": "docs/scratch/menu-pointer-001.md",
+                "detail": "The report labels the row band provisional and acknowledges that Options label hit tests now include the painted plates."
+              }
+            ]
+          },
+          {
+            "criterion": "The native and Emscripten builds compile, all promoted playtest replays still reproduce, the smoke profile passes, and the report ends with a what-to-check note.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/menu-pointer-001/native-build.log",
+                "detail": "The native smoke target and pointer regression built successfully, including the webolution executable."
+              },
+              {
+                "path": "build/menu-pointer-001/emscripten-build.log",
+                "detail": "The final incremental Emscripten build compiled main.cpp and linked webolution.js with exit code 0."
+              },
+              {
+                "path": "build/menu-pointer-001/replays.tsv",
+                "detail": "The listed recordings match all 32 tracked promoted .replay files. Each returned exit code 0 and PASS, including the recorded return to map."
+              },
+              {
+                "path": "build/agent-runs/20261129T083414-65272-e5b47397/verification.log",
+                "detail": "Supervisor verification passed all 95 smoke tests, including the installed-level sweep, and all 84 recovery tests."
+              },
+              {
+                "path": "docs/scratch/menu-pointer-001.md",
+                "detail": "The report ends with a what-to-check note giving the Just Climb route, the hover and click actions, and the expected results for native and web."
+              }
+            ]
+          }
+        ]
+      },
+      "last_failure": "The traces explain H1, and both builds, all 32 promoted replays, and the supervisor smoke profile passed. The level menu still discards queued pointer events when returning from Options, and the SoundMenu change expands the volume label\u2019s click target. The after trace and regression also need a successful single click on a button inside Just Climb Options.",
+      "review": {
+        "decision": "accept",
+        "reason": "All four criteria are supported by the retained evidence. The revised trace and regression show one-click activation in Just Climb Options and immediate pointer routing when returning to the level dialog. Browser runtime and the physical cursor position in the user recording remain unverified.",
+        "checks": [
+          {
+            "criterion": "The report names the cause of H1, shown by a trace under build/ of the user recording or a scripted reproduction through the production event path that lists, for each pointer motion and click while a level menu or its Options page is open, the drawn cursor position, the position the menu hit test receives and the hit result, before and after the fix.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "docs/scratch/menu-pointer-001.md",
+                "detail": "The report identifies the narrower level-menu text hit box and the stale touch cursor override. It explains why the user recording cannot locate the final cursor and identifies the final scripted hover at (232,137) as the first Music meter segment."
+              },
+              {
+                "path": "build/menu-pointer-001/before.log",
+                "detail": "In the production SDL path, motion and click at (272,170) miss the painted Options plate. A later motion after a touch tap leaves the cursor drawn at (560,360) while the hit test receives (320,168) and focuses SFX."
+              },
+              {
+                "path": "build/menu-pointer-001/review-revision/after.log",
+                "detail": "The revised trace records the cursor, hit coordinates, and result for the menu motions and clicks. The plate point now hits Options, and the post-touch motion renders the cursor at the same (320,168) position that focuses SFX."
+              }
+            ]
+          },
+          {
+            "criterion": "After the fix, in the level menu and its Options page opened from Just Climb, and in the frontend main menu and Options page, the hit-test position equals the drawn cursor position, hover highlights the button under the cursor, and a single click inside a button activates it, shown by the after trace and by a fast regression test of the pointer routing.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/menu-pointer-001/review-revision/after.log",
+                "detail": "The frontend main menu highlights Options and opens it on one click at (320,421). The frontend Options arrow click reaches six lit Music segments. In Just Climb, the dialog highlights and opens Options at (272,170), and one click at the drawn cursor position (371,101) adds the seventh segment. The trace also shows queued hover and click reaching the dialog immediately after Escape."
+              },
+              {
+                "path": "src/__test__/test_menupointer.cpp",
+                "detail": "The regression queues SDL events through the production application, starts Just Climb from the map, and asserts cursor positions, hover highlights, page transitions, and a single volume step in each Options caller. It also checks motion and click handling in the same event batch as Escape from in-level Options."
+              },
+              {
+                "path": "build/menu-pointer-001/review-revision/menupointer-test.log",
+                "detail": "The native pointer regression passed in 0.84 seconds with dummy SDL video and audio."
+              }
+            ]
+          },
+          {
+            "criterion": "On the Options page a cursor anywhere in a row band, between its arrows and over its meter line, highlights that row while click actions are unchanged, shown by a fast regression test of the SoundMenu hover regions and the report.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/app/SoundMenu.cpp",
+                "detail": "Only hover enables the continuous band across both arrows and through the meter. Clicks use the arrow widgets and the pre-task label bounds, with a left arrow or volume label decreasing the bus and a right arrow increasing it."
+              },
+              {
+                "path": "src/__test__/test_menupointer.cpp",
+                "detail": "The passing regression covers both volume rows in landscape and portrait, including the aligned arrows, the gap, the first and last meter segments, and the click directions. It asserts that meter clicks, landscape label padding, and the landscape arrow gap have no click action."
+              },
+              {
+                "path": "docs/scratch/menu-pointer-001.md",
+                "detail": "The report labels the row-wide hover rule provisional and identifies the gap and meter positions that now take Music focus."
+              }
+            ]
+          },
+          {
+            "criterion": "The native and Emscripten builds compile, all promoted playtest replays still reproduce, the smoke profile passes, and the report ends with a what-to-check note.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/menu-pointer-001/review-revision/native-build.log",
+                "detail": "The registered native build completed the smoke targets and linked the game and pointer regression executables."
+              },
+              {
+                "path": "build/menu-pointer-001/review-revision/emscripten-build.log",
+                "detail": "Emscripten compiled the changed application sources and linked webolution.js with exit code 0."
+              },
+              {
+                "path": "build/menu-pointer-001/review-revision/replays.tsv",
+                "detail": "All 32 tracked promoted recordings have matching log entries with exit code 0 and PASS, including the Just Climb win at step 1252 and the Playtest 29 return to map."
+              },
+              {
+                "path": "build/agent-runs/20261129T085506-65272-d5deb472/verification.log",
+                "detail": "The current supervisor run passed all 95 smoke tests, including the installed-level sweep, and all 84 recovery tests."
+              },
+              {
+                "path": "docs/scratch/menu-pointer-001.md",
+                "detail": "The report ends with a what-to-check note covering the Just Climb route, the expected hover and click results, immediate input after Escape, and the frontend Options checks on native and web."
+              }
+            ]
+          }
+        ]
+      },
+      "accepted_at": "2026-11-29T09:06:16.251022+00:00",
+      "accepted_verification": {
+        "log": "build\\agent-runs\\20261129T085506-65272-d5deb472\\verification.log",
+        "verified_content": "d270faec7e2367b6e3d1e011235fa51f58332d5300767ea0f9ce625321b6c388"
+      }
     }
   ]
 }

@@ -4,12 +4,16 @@
 #include "shell/HudText.h"
 #include "shell/MenuRender.h"
 
+#include <algorithm>
+
 namespace webo::app {
 namespace {
 
+constexpr int kLeftArrowOffset = 36, kRightArrowOffset = 20; // 48A99B
+
 struct Row {
   int left, right, top;
-  int arrowX(int side) const { return side == 0 ? left - 36 : right + 20; } // 48A99B
+  std::array<int, 2> arrowX;
 };
 
 bool hasMeter(int row) {
@@ -42,6 +46,10 @@ constexpr int kBackY = 447;
 constexpr int kPortraitSoundRowStep = 33;
 constexpr int kPortraitShortcutsHeight = 304;
 
+int rowStep(LevelLayout viewport) {
+  return viewport.portrait() ? kPortraitSoundRowStep : shell::kLineHeight;
+}
+
 int shortcutsTop(LevelLayout viewport) {
   return viewport.portrait() ? (viewport.height() - kPortraitShortcutsHeight) / 2 : 5;
 }
@@ -58,15 +66,21 @@ std::array<Row, SoundMenu::RowCount> layout(
     const std::array<std::string, SoundMenu::RowCount>& labels, int baseY, LevelLayout viewport) {
   const auto& cells = shell::fontCells();
   std::array<Row, SoundMenu::RowCount> rows{};
-  const int rowStep = viewport.portrait() ? kPortraitSoundRowStep : shell::kLineHeight;
+  const int step = rowStep(viewport);
   constexpr int meterRows = 2;
-  int top = viewport.portrait() ? (viewport.height() - (SoundMenu::RowCount + meterRows) * rowStep) / 2 : baseY;
+  int top = viewport.portrait() ? (viewport.height() - (SoundMenu::RowCount + meterRows) * step) / 2 : baseY;
   for (int i = 0; i < SoundMenu::RowCount; ++i) {
     const int left = shell::labelLeft(labels[i], cells, viewport.width());
-    rows[i] = {left, left + shell::textWidth(labels[i], cells), top};
+    const int right = left + shell::textWidth(labels[i], cells);
+    rows[i] = {left, right, top, {left - kLeftArrowOffset, right + kRightArrowOffset}};
     // 48E5B4 reserves a line under each volume label for its meter.
-    top += (hasMeter(i) ? 2 : 1) * rowStep;
+    top += (hasMeter(i) ? 2 : 1) * step;
   }
+  auto& music = rows[SoundMenu::Music];
+  auto& sfx = rows[SoundMenu::Sfx];
+  const std::array volumeArrows{std::min(music.arrowX[0], sfx.arrowX[0]),
+                               std::max(music.arrowX[1], sfx.arrowX[1])};
+  music.arrowX = sfx.arrowX = volumeArrows;
   return rows;
 }
 
@@ -127,15 +141,34 @@ std::array<std::string, SoundMenu::RowCount> SoundMenu::labels(
 std::optional<SoundMenu::Hit> SoundMenu::hit(int x, int y, int baseY,
                                            save::SoundSettings settings,
                                            const WindowScaleMenu& window, LevelLayout viewport) const {
+  return pointerHit(x, y, baseY, settings, window, viewport, false);
+}
+
+std::optional<int> SoundMenu::hoverRowAt(int x, int y, int baseY, save::SoundSettings settings,
+                                        const WindowScaleMenu& window, LevelLayout viewport) const {
+  if (const auto hit = pointerHit(x, y, baseY, settings, window, viewport, true)) return hit->row;
+  return std::nullopt;
+}
+
+std::optional<SoundMenu::Hit> SoundMenu::pointerHit(int x, int y, int baseY,
+    save::SoundSettings settings, const WindowScaleMenu& window, LevelLayout viewport,
+    bool includeHoverBand) const {
   const auto rows = layout(labels(settings, window, viewport), baseY, viewport);
+  const int arrowPad = viewport.portrait() ? 6 : 0;
   for (int i = 0; i < RowCount; ++i) {
     if (!rowEnabled(i, viewport)) continue;
     const auto& row = rows[i];
+    if (includeHoverBand && hasMeter(i) && row.top <= y && y < row.top + 2 * rowStep(viewport)) {
+      // Provisional clone hover: cover the arrow span and every meter segment.
+      const auto meter = shell::prepareVolumeMeter(viewport.width(), 0, 0);
+      const int left = std::min(row.arrowX[0] - arrowPad, meter.front().bounds[0]);
+      const int right = std::max(row.arrowX[1] + arrows_[1].width + arrowPad, meter.back().bounds[2]);
+      if (left <= x && x < right) return Hit{i, 0};
+    }
     if (hasArrows(i)) {
-      const int pad = viewport.portrait() ? 6 : 0;
       for (int side = 0; side < 2; ++side) {
-        const int start = row.arrowX(side);
-        if (start - pad <= x && x < start + arrows_[side].width + pad &&
+        const int start = row.arrowX[side];
+        if (start - arrowPad <= x && x < start + arrows_[side].width + arrowPad &&
             row.top <= y && y < row.top + arrows_[side].height)
           return Hit{i, side == 0 ? -1 : 1};
       }
@@ -176,7 +209,7 @@ SoundMenu::Prepared SoundMenu::prepare(const Image& font, int baseY, int focus,
     if (enabled && hasArrows(i)) {
       for (int side = 0; side < 2; ++side) {
         const auto& art = arrows_[side];
-        draw.arrows.push_back({&art, {row.arrowX(side), row.top, 0, 0, art.width, art.height}});
+        draw.arrows.push_back({&art, {row.arrowX[side], row.top, 0, 0, art.width, art.height}});
       }
     }
     if (hasMeter(i))

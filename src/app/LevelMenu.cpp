@@ -22,14 +22,6 @@ LevelButton portraitMenuRow(int baseY, int row, std::string_view label) {
   return portraitTextButton(label, baseY + row * kPortraitRowStep, kPortraitRowHeight);
 }
 
-bool containsStrict(int x, int y, int baseY, std::size_t row, std::string_view label) {
-  const auto& cells = shell::fontCells();
-  const int width = shell::textWidth(label, cells);
-  const int left = shell::labelLeft(label, cells, kGameWidth);
-  const int top = baseY + static_cast<int>(row) * shell::kLineHeight;
-  return left < x && x < left + width && top < y && y < top + shell::kLineHeight;
-}
-
 // Use the same literal glyph advances as drawHud, including a literal '^'.
 std::pair<std::size_t, int> fitTitleLine(std::string_view title, int maxWidth) {
   const auto& cells = shell::fontCells();
@@ -135,10 +127,18 @@ int LevelMenu::rowAt(int x, int y, LevelLayout layout) const {
   if (!open_) return -1;
   const int baseY = layout.portrait() ? portraitMenuTop(layout) + portraitTitle_.rowBaseY
                                       : landscapeTitle_.rowBaseY;
-  for (int i = 0; i < static_cast<int>(kRows.size()); ++i)
-    if (layout.portrait() ? portraitMenuRow(baseY, i, labels_[i]).contains(x, y)
-                          : containsStrict(x, y, baseY, i, labels_[i]))
-      return i;
+  const auto& cells = shell::fontCells();
+  const shell::MenuParams params{.baseY = baseY};
+  for (int i = 0; i < static_cast<int>(kRows.size()); ++i) {
+    const auto& label = labels_[i];
+    if (layout.portrait()) {
+      if (portraitMenuRow(baseY, i, label).contains(x, y)) return i;
+    } else {
+      const auto plate = shell::menuPlateBounds(shell::labelLeft(label, cells, params.xWord),
+          baseY + i * params.rowStep, shell::textWidth(label, cells), params);
+      if (shell::menuPanelAt(std::span(&plate, 1), x, y) == 0) return i;
+    }
+  }
   return -1;
 }
 

@@ -43087,7 +43087,7 @@
     {
       "id": "options-escape-keeps-001",
       "title": "Escape on the Options page keeps the changes, as before",
-      "status": "ready",
+      "status": "done",
       "depends_on": [
         "options-accept-hitbox-001"
       ],
@@ -43101,7 +43101,93 @@
         "Escape on the Options page commits the changed settings and returns to the caller in both the main-menu and in-level callers, shown by the changed call path in FrontendSession::pressEscape and by src/__test__/test_menupointer.cpp expecting the reopened Options to keep the changed Music level after Escape.",
         "The Accept plate hit test, Return on Accept, volume controls, keyboard focus, portrait targets and caller return actions are unchanged, shown by the diff and the retained Accept edge checks.",
         "The native and Emscripten builds compile, the smoke profile passes, and the report ends with a what-to-check note."
-      ]
+      ],
+      "loop_attempts": 1,
+      "run_id": "20261129T174849-9208-188b526b",
+      "started": "2026-11-29T17:48:50.202844+00:00",
+      "finished": "2026-11-29T17:55:21.818942+00:00",
+      "last_run": "build/agent-runs/20261129T174849-9208-188b526b",
+      "review": {
+        "checks": [
+          {
+            "criterion": "Escape on the Options page commits the changed settings and returns to the caller in both the main-menu and in-level callers, shown by the changed call path in FrontendSession::pressEscape and by src/__test__/test_menupointer.cpp expecting the reopened Options to keep the changed Music level after Escape.",
+            "evidence": [
+              {
+                "detail": "Lines 519-522 restore FrontendSession::pressEscape() to call closeSoundOptions(true) when screen() == shell::Screen::SoundOptions; lines 572-595 show closeSoundOptions(true) calls finishSoundEdit(true) (committing editingSound_ to acceptedSound_, refreshing map if unlockAllLevels changed, and writing SoundSettings.dat via soundFile_) followed by state_.returnFromSoundOptions().",
+                "path": "src/app/FrontendSession.cpp"
+              },
+              {
+                "detail": "Lines 81-97 (handleSoundOptionsInput) dispatch non-repeat SDLK_ESCAPE to session.pressEscape(), called from runFrontendWindow at lines 167-169 for main-menu Options.",
+                "path": "src/app/FrontendWindow.cpp"
+              },
+              {
+                "detail": "Lines 2221-2226 route in-level SoundOptions input through app::handleSoundOptionsInput and call levelMenu->open() when screen() returns to shell::Screen::Dialog.",
+                "path": "src/app/main.cpp"
+              },
+              {
+                "detail": "Phases 5-6 (lines 185-197) press Escape after adding a frontend Music segment and assert Screen::Menu; phases 9-12 (lines 250-272) add an in-level Music segment, press Escape, reopen Options, press Escape, reopen Options in the same event batch, and assert musicMeterHasSegments(frame.image, segmentsAfterFrontendClick + 1).",
+                "path": "src/__test__/test_menupointer.cpp"
+              },
+              {
+                "detail": "Legacy test menupointer passed (1/1 in 1.11 sec).",
+                "path": "build/options-escape-keeps-001/menupointer-test.log"
+              }
+            ],
+            "passed": true
+          },
+          {
+            "criterion": "The Accept plate hit test, Return on Accept, volume controls, keyboard focus, portrait targets and caller return actions are unchanged, shown by the diff and the retained Accept edge checks.",
+            "evidence": [
+              {
+                "detail": "Diff touches only FrontendSession::pressEscape (1 line), test_menupointer.cpp (phases 5-6 and 12), and agent status files; SoundMenu.cpp, FrontendWindow.cpp, main.cpp, and other FrontendSession methods have no diffs.",
+                "path": "build/agent-runs/loop-7417764cea8a4270a2d29bee618b7434/0002-review-3b2062/before-diff.txt"
+              },
+              {
+                "detail": "Lines 177-179 retain the Accept plate hit-test branch (viewport.portrait() || i == KeyboardShortcuts || i == Accept), volume arrow/label hit logic, and portrait targets unchanged.",
+                "path": "src/app/SoundMenu.cpp"
+              },
+              {
+                "detail": "Lines 500-511 (pressReturn), 524-532 (moveMenuFocus), 597-621 (adjustSound), and 623-627 (hoverSound) are unchanged.",
+                "path": "src/app/FrontendSession.cpp"
+              },
+              {
+                "detail": "Lines 140-156 retain all Accept plate edge hover/hit checks and 1-pixel outside miss checks across both landscape and portrait viewports, passing in menupointer-test.log.",
+                "path": "src/__test__/test_menupointer.cpp"
+              }
+            ],
+            "passed": true
+          },
+          {
+            "criterion": "The native and Emscripten builds compile, the smoke profile passes, and the report ends with a what-to-check note.",
+            "evidence": [
+              {
+                "detail": "Native build compiled webolution.exe, test_menupointer.exe, and all smoke test targets cleanly under MinGW-w64 GCC.",
+                "path": "build/options-escape-keeps-001/native-build.log"
+              },
+              {
+                "detail": "Emscripten compiled FrontendSession.cpp.o and linked webolution.js (exit 0).",
+                "path": "build/options-escape-keeps-001/emscripten-build.log"
+              },
+              {
+                "detail": "Supervisor smoke verification built smoke_tests and passed 95/95 main smoke tests (30.74 s), 84/84 recovery tests (23.21 s), and git diff --check.",
+                "path": "build/agent-runs/20261129T174849-9208-188b526b/verification.log"
+              },
+              {
+                "detail": "Line 21 ends the report with a What to check note specifying level (Just Climb MM_CLIMB_002), action (change Music on main-menu and in-level Options, press Escape, reopen Options), and expected result (returns to caller, extra Music segment kept and persisted across restart without altering SavedGame.dat).",
+                "path": "docs/scratch/options-escape-keeps-001.md"
+              }
+            ],
+            "passed": true
+          }
+        ],
+        "decision": "accept",
+        "reason": "FrontendSession::pressEscape now calls closeSoundOptions(true), restoring Escape-commits behavior on SoundOptions for both main-menu and in-level callers while leaving Accept hit testing, Return on Accept, volume controls, keyboard focus, portrait targets, and caller return paths untouched. test_menupointer.cpp restores Escape expectations and retains Accept edge checks, native and Emscripten builds compile, supervisor smoke verification passes (95/95 main, 84/84 recovery), and docs/scratch/options-escape-keeps-001.md ends with a what-to-check note."
+      },
+      "accepted_at": "2026-11-29T17:56:17.195475+00:00",
+      "accepted_verification": {
+        "log": "build\\agent-runs\\20261129T174849-9208-188b526b\\verification.log",
+        "verified_content": "10b8488fef64340b805ffa064f10d1efdcec6141091f03e8d87e0cee21b2d9f9"
+      }
     }
   ]
 }

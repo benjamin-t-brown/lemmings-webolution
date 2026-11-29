@@ -188,12 +188,11 @@ int main() {
         check(meter[segmentsAfterFrontendClick - 1].colour == std::array<std::uint8_t, 3>{0, 255, 0} &&
               meter[segmentsAfterFrontendClick].colour == std::array<std::uint8_t, 3>{255, 0, 0},
               "one frontend arrow click adds a Music meter segment");
-        key(SDL_SCANCODE_UP, SDLK_UP); // Music wraps to Accept.
-        key(SDL_SCANCODE_RETURN, SDLK_RETURN);
+        key(SDL_SCANCODE_ESCAPE, SDLK_ESCAPE);
         break;
       }
       case 6:
-        check(session.screen() == Screen::Menu, "Return on Accept leaves frontend Options");
+        check(session.screen() == Screen::Menu, "Escape leaves frontend Options");
         key(SDL_SCANCODE_RETURN, SDLK_RETURN);
         break;
       case 7: key(SDL_SCANCODE_RETURN, SDLK_RETURN); break;
@@ -266,10 +265,9 @@ int main() {
         break;
       case 12:
         check(pauseMenuCounter && frame.frontendConstructionCounter == *pauseMenuCounter + 5 &&
-              frame.cursorX == 272 && frame.cursorY == 170,
+              frame.cursorX == 272 && frame.cursorY == 170 &&
+              musicMeterHasSegments(frame.image, segmentsAfterFrontendClick + 1),
               "one queued click reopens Options after leaving it in the same event batch");
-        check(musicMeterHasSegments(frame.image, segmentsAfterFrontendClick),
-              "Escape discards the in-level preview and restores the last accepted volume");
         push(SDL_Event{.type = SDL_QUIT});
         break;
     }

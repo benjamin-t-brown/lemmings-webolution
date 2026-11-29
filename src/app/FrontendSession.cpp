@@ -517,7 +517,7 @@ shell::Outcome FrontendSession::pressReturn(LevelLayout viewport) {
 }
 
 shell::Outcome FrontendSession::pressEscape() {
-  if (screen() == shell::Screen::SoundOptions) return closeSoundOptions(false);
+  if (screen() == shell::Screen::SoundOptions) return closeSoundOptions(true);
   return state_.press(shell::Key::Esc);
 }
 

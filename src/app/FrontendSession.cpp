@@ -1,4 +1,6 @@
 #include "app/FrontendSession.h"
+#include "app/MenuLogo.h"
+#include "app/PreparedLevelLayers.h"
 
 #include "app/EnglishStrings.h"
 #include "shell/HudText.h"
@@ -7,6 +9,7 @@
 
 #include <string_view>
 #include <cctype>
+#include <cmath>
 #include <algorithm>
 #include <cstdio>
 #include <vector>
@@ -58,6 +61,71 @@ Image portraitSplash(const Image& original, LevelLayout viewport, const Portrait
   return frame;
 }
 
+struct PortraitMapLayout {
+  int titleY = -1;
+  int hoverTop = -1;
+  int mapTop = 0;
+  int mapWidth = kPortraitWidth;
+  int mapHeight = 293;
+  int touchTarget = 48;
+  LevelButton footerButton{};
+};
+
+PortraitMapLayout portraitMapLayout(LevelLayout viewport, std::string_view footerLabel) {
+  const int mapWidth = viewport.width();
+  const int mapHeight = (mapWidth * kGameHeight + kGameWidth / 2) / kGameWidth;
+  const int buttonH = viewport.minTouchTarget(48);
+  const int touchTarget = viewport.minTouchTarget(48);
+  constexpr int titleH = shell::kLineHeight, titleGap = 8, hoverH = 91, hoverGap = 12, footerGap = 20;
+  constexpr int fullH = titleH + titleGap + hoverH + hoverGap;
+  int titleY = -1, hoverTop = -1, mapTop = 0, footerY = 0;
+  if (viewport.height() >= fullH + mapHeight + footerGap + buttonH) {
+    const int totalH = fullH + mapHeight + footerGap + buttonH;
+    titleY = (viewport.height() - totalH) / 2;
+    hoverTop = titleY + titleH + titleGap;
+    mapTop = hoverTop + hoverH + hoverGap;
+    footerY = mapTop + mapHeight + footerGap;
+  } else {
+    footerY = std::max(mapHeight + 8, viewport.height() - buttonH - 8);
+    mapTop = std::max(0, (footerY - mapHeight) / 2);
+    if (mapTop >= titleH + 8) titleY = 4;
+    if (mapTop >= hoverH + 8) hoverTop = mapTop - hoverH - 4;
+  }
+  return {titleY, hoverTop, mapTop, mapWidth, mapHeight, touchTarget,
+          portraitTextButton(footerLabel, footerY, buttonH)};
+}
+
+Image portraitScaledMap(const Image& source, LevelLayout viewport, int top, int width, int height) {
+  Image frame{viewport.width(), viewport.height(), AlphaMode::Opaque, {}};
+  frame.rgba.resize(frame.pixelCount() * 4);
+  for (std::size_t i = 3; i < frame.rgba.size(); i += 4) frame.rgba[i] = 255;
+  for (int y = 0; y < height && top + y < frame.height; ++y) {
+    if (top + y < 0) continue;
+    const double fy = std::clamp((y + 0.5) * source.height / height - 0.5, 0.0, double(source.height - 1));
+    const int y0 = static_cast<int>(fy);
+    const int y1 = std::min(y0 + 1, source.height - 1);
+    const double wy = fy - y0;
+    for (int x = 0; x < width && x < frame.width; ++x) {
+      const double fx = std::clamp((x + 0.5) * source.width / width - 0.5, 0.0, double(source.width - 1));
+      const int x0 = static_cast<int>(fx);
+      const int x1 = std::min(x0 + 1, source.width - 1);
+      const double wx = fx - x0;
+      const auto* p00 = source.rgba.data() + (std::size_t(y0) * source.width + x0) * 4;
+      const auto* p10 = source.rgba.data() + (std::size_t(y0) * source.width + x1) * 4;
+      const auto* p01 = source.rgba.data() + (std::size_t(y1) * source.width + x0) * 4;
+      const auto* p11 = source.rgba.data() + (std::size_t(y1) * source.width + x1) * 4;
+      auto* dst = frame.rgba.data() + (std::size_t(top + y) * frame.width + x) * 4;
+      for (int c = 0; c < 3; ++c) {
+        const double topRow = p00[c] * (1.0 - wx) + p10[c] * wx;
+        const double botRow = p01[c] * (1.0 - wx) + p11[c] * wx;
+        dst[c] = static_cast<std::uint8_t>(std::lround(topRow * (1.0 - wy) + botRow * wy));
+      }
+      dst[3] = 255;
+    }
+  }
+  return frame;
+}
+
 } // namespace
 
 std::expected<FrontendSession, std::string> FrontendSession::create(
@@ -98,6 +166,7 @@ std::expected<FrontendSession, std::string> FrontendSession::create(
   if (logo->width != 640 || logo->height != 480 ||
       background->width != 640 || background->height != 480 || strings->size() <= 129)
     return std::unexpected("frontend requires native-size backgrounds and UK strings through 129");
+  rewriteMenuLogo(*logo);
 
   FrontendSession result;
   auto sound = SoundMenu::load(library, *strings);
@@ -190,6 +259,7 @@ void FrontendSession::refreshMap() {
   footer.baseY = 440;
   const std::array<std::string, 1> labels{mapFooterLabel_};
   mapImage_ = shell::renderMainMenu(map_.image(), font_, labels, footer, shell::fontCells());
+  ++mapRevision_;
 }
 
 shell::Outcome FrontendSession::confirmChoice(bool yes) {
@@ -216,6 +286,7 @@ const Image& FrontendSession::image() const {
         params.highlight = menuFocus();
         menu_ = shell::renderMainMenu(menuBackdrop_, font_, menuLabels_, params, shell::fontCells());
         menuImageHighlight_ = menuFocus();
+        ++menuRevision_;
       }
       return menu_;
     case shell::Screen::Confirm:
@@ -231,6 +302,7 @@ const Image& FrontendSession::image() const {
             {question, shell::labelLeft(question, shell::fontCells(), 640), 250, {255, 0, 0}}}};
         shell::drawHud(confirm_, font_, heading, shell::fontCells());
         confirmImageFocus_ = menuFocus();
+        ++confirmRevision_;
       }
       return confirm_;
     case shell::Screen::Language: return languageImage_;
@@ -255,16 +327,54 @@ std::span<const std::string> FrontendSession::portraitMenuLabels() const {
   }
 }
 
+void FrontendSession::ensurePortraitMenuBackdrop(
+    LevelLayout viewport, int rowCount, bool confirming, shell::Screen backdropScreen) const {
+  if (portraitBackdrop_.width == viewport.width() && portraitBackdrop_.height == viewport.height() &&
+      portraitBackdropScreen_ == backdropScreen)
+    return;
+  const auto layout = portraitMenuLayout(viewport, rowCount, confirming);
+  portraitBackdrop_ = portraitSplash(confirming ? confirmBackdrop_ : menuBackdrop_, viewport, layout);
+  portraitBackdropScreen_ = backdropScreen;
+  ++portraitBackdropRevision_;
+}
+
 Image FrontendSession::composePortraitMenu(LevelLayout viewport) const {
+  if (screen() == shell::Screen::Results && results_)
+    return results_->portraitImage(viewport, menuFocus());
+  if (screen() == shell::Screen::Map) {
+    const auto layout = portraitMapLayout(viewport, mapFooterLabel_);
+    if (portraitBackdrop_.width != viewport.width() ||
+        portraitBackdrop_.height != viewport.height() ||
+        portraitBackdropScreen_ != shell::Screen::Map ||
+        portraitMapRevision_ != mapRevision_) {
+      portraitBackdrop_ = portraitScaledMap(map_.image(), viewport, layout.mapTop,
+                                            layout.mapWidth, layout.mapHeight);
+      portraitBackdropScreen_ = shell::Screen::Map;
+      portraitMapRevision_ = mapRevision_;
+      ++portraitBackdropRevision_;
+    }
+    Image frame = portraitBackdrop_;
+    const auto& cells = shell::fontCells();
+    if (layout.titleY >= 0) {
+      constexpr std::string_view heading = "Level Select";
+      const int tx = shell::labelLeft(heading, cells, viewport.width());
+      const std::array<shell::HudLine, 2> title{{
+          {std::string(heading), tx + 2, layout.titleY + 2, {0, 0, 0}},
+          {std::string(heading), tx, layout.titleY, {255, 216, 120}},
+      }};
+      shell::drawHud(frame, font_, title, cells);
+    }
+    auto params = portraitButtonParams(layout.footerButton, mapFooterLabel_);
+    params.highlight = 0;
+    shell::drawMenuRows(frame, font_, std::span(&mapFooterLabel_, 1), params, cells);
+    return frame;
+  }
   const auto labels = portraitMenuLabels();
   const bool confirming = screen() == shell::Screen::Confirm;
   const auto backdropScreen = labels.empty() ? shell::Screen::Menu : screen();
-  const auto layout = portraitMenuLayout(
-      viewport, static_cast<int>(labels.empty() ? menuLabels_.size() : labels.size()), confirming);
-  if (portraitBackdrop_.height != viewport.height() || portraitBackdropScreen_ != backdropScreen) {
-    portraitBackdrop_ = portraitSplash(confirming ? confirmBackdrop_ : menuBackdrop_, viewport, layout);
-    portraitBackdropScreen_ = backdropScreen;
-  }
+  const int rowCount = static_cast<int>(labels.empty() ? menuLabels_.size() : labels.size());
+  const auto layout = portraitMenuLayout(viewport, rowCount, confirming);
+  ensurePortraitMenuBackdrop(viewport, rowCount, confirming, backdropScreen);
   if (screen() == shell::Screen::KeyboardShortcuts)
     return renderKeyboardShortcuts(portraitBackdrop_, viewport);
   Image frame = portraitBackdrop_;
@@ -286,17 +396,94 @@ Image FrontendSession::composePortraitMenu(LevelLayout viewport) const {
   return frame;
 }
 
+std::optional<std::size_t> FrontendSession::pickMapNode(int x, int y, LevelLayout viewport) const {
+  if (!viewport.portrait()) return map_.pickNode(x, y);
+  const auto layout = portraitMapLayout(viewport, mapFooterLabel_);
+  return map_.pickPortraitNode(x, y, 0, layout.mapTop, layout.mapWidth,
+                               layout.mapHeight, layout.touchTarget);
+}
+
 Image FrontendSession::composeFrame(LevelLayout viewport) const {
   Image composed = viewport.portrait() ? composePortraitMenu(viewport) : image();
   if (screen() == shell::Screen::Map && focused_) {
     // 49B2F6 shows the indexed-mask tooltip for state2/3. Compose over the base
     // map each frame. Provisional clone policy hides it while unfocused.
-    if (const auto node = map_.pickNode(pointerX_, pointerY_)) {
-      map_.drawHover(composed,font_,*node);
+    if (const auto node = pickMapNode(pointerX_, pointerY_, viewport)) {
+      if (viewport.portrait()) {
+        const auto layout = portraitMapLayout(viewport, mapFooterLabel_);
+        map_.drawPortraitHover(composed, font_, *node, layout.hoverTop, viewport.width());
+      } else {
+        map_.drawHover(composed, font_, *node);
+      }
     }
   }
   cursor_.draw(composed, cursorState(), pointerX_, pointerY_);
   return composed;
+}
+
+PreparedPage FrontendSession::prepareFrame(PreparedLevelLayers& layers, LevelLayout viewport) const {
+  const auto page = screen();
+  if (viewport.portrait()) {
+    if (page == shell::Screen::SoundOptions) {
+      ensurePortraitMenuBackdrop(viewport, static_cast<int>(menuLabels_.size()), false, shell::Screen::Menu);
+      layers.draws.emplace_back(shell::CaptionParams{.rect = {0, 0, viewport.width(), viewport.height()}, .alpha = 170});
+      layers.draws.emplace_back(prepareSoundOptions(viewport));
+      if (const auto icon = cursor_.prepare(cursorState(), pointerX_, pointerY_))
+        layers.draws.emplace_back(*icon);
+      return {&portraitBackdrop_, page, portraitBackdropRevision_};
+    }
+    const bool focusUsed = page == shell::Screen::Menu || page == shell::Screen::Confirm ||
+                           page == shell::Screen::Results;
+    if (portraitPage_.rgba.empty() || portraitPageScreen_ != page ||
+        portraitPageWidth_ != viewport.width() || portraitPageHeight_ != viewport.height() ||
+        (focusUsed && portraitPageFocus_ != menuFocus()) ||
+        (page == shell::Screen::Results && portraitPageResultsRev_ != resultsRevision_) ||
+        (page == shell::Screen::Map && portraitPageMapRev_ != mapRevision_)) {
+      portraitPage_ = composePortraitMenu(viewport);
+      portraitPageScreen_ = page;
+      portraitPageWidth_ = viewport.width();
+      portraitPageHeight_ = viewport.height();
+      portraitPageFocus_ = menuFocus();
+      portraitPageResultsRev_ = resultsRevision_;
+      portraitPageMapRev_ = mapRevision_;
+      ++portraitPageRevision_;
+    }
+    if (page == shell::Screen::Map && focused_) {
+      if (const auto node = pickMapNode(pointerX_, pointerY_, viewport)) {
+        const auto layout = portraitMapLayout(viewport, mapFooterLabel_);
+        if (const auto hover = map_.layoutPortraitHover(*node, layout.hoverTop, viewport.width())) {
+          layers.appendText(font_, hover->lines);
+          layers.draws.emplace_back(PreparedIconRegion{&map_.hoverClock(), hover->clockPlacement});
+        }
+      }
+    }
+    if (const auto icon = cursor_.prepare(cursorState(), pointerX_, pointerY_))
+      layers.draws.emplace_back(*icon);
+    return {&portraitPage_, page, portraitPageRevision_};
+  }
+  const auto& base = page == shell::Screen::SoundOptions ? menuBackdrop_ : image();
+  std::uint64_t revision = 0;
+  switch (page) {
+    case shell::Screen::Menu: revision = menuRevision_; break;
+    case shell::Screen::Confirm: revision = confirmRevision_; break;
+    case shell::Screen::Results: revision = resultsRevision_ * 4 + (menuFocus() + 1); break;
+    case shell::Screen::SoundOptions:
+      layers.draws.emplace_back(prepareSoundOptions());
+      break;
+    case shell::Screen::Map:
+      revision = mapRevision_;
+      if (focused_) if (const auto node = map_.pickNode(pointerX_, pointerY_)) {
+        if (const auto lines = map_.layoutHover(*node)) {
+          layers.appendText(font_, *lines);
+          layers.draws.emplace_back(PreparedIconRegion{&map_.hoverClock(), {0,60,0,0,28,31}});
+        }
+      }
+      break;
+    default: break;
+  }
+  if (const auto icon = cursor_.prepare(cursorState(), pointerX_, pointerY_))
+    layers.draws.emplace_back(*icon);
+  return {&base, page, revision};
 }
 
 shell::Outcome FrontendSession::pressReturn(LevelLayout viewport) {
@@ -435,19 +622,31 @@ bool FrontendSession::adjustSound(int direction, LevelLayout viewport) {
 
 void FrontendSession::hoverSound(int x, int y, LevelLayout viewport) {
   if (screen() == shell::Screen::SoundOptions)
-    if (auto hit = soundMenu_.hit(x, y, soundBaseY(), editingSound_, windowScaleMenu_, viewport))
-      state_.setHighlight(hit->row);
+    if (auto row = soundMenu_.hoverRowAt(x, y, soundBaseY(), editingSound_, windowScaleMenu_, viewport))
+      state_.setHighlight(*row);
 }
 
 Image FrontendSession::renderSoundOptions(const Image& backdrop, LevelLayout viewport) const {
-  return soundMenu_.render(backdrop, font_, soundBaseY(), menuFocus(), editingSound_, windowScaleMenu_, viewport);
+  Image frame = backdrop;
+  prepareSoundOptions(viewport).draw(frame);
+  return frame;
+}
+
+SoundMenu::Prepared FrontendSession::prepareSoundOptions(LevelLayout viewport) const {
+  return soundMenu_.prepare(font_, soundBaseY(), menuFocus(), editingSound_, windowScaleMenu_, viewport);
 }
 
 Image FrontendSession::renderKeyboardShortcuts(const Image& backdrop, LevelLayout viewport) const {
   return SoundMenu::renderShortcuts(backdrop, font_, viewport);
 }
 
+SoundMenu::PreparedShortcuts FrontendSession::prepareKeyboardShortcuts(LevelLayout viewport) const {
+  return SoundMenu::prepareShortcuts(font_, viewport);
+}
+
 int FrontendSession::menuRowAt(int x, int y, LevelLayout viewport) const {
+  if (screen() == shell::Screen::Results)
+    return results_ ? results_->rowAt(x, y, viewport) : -1;
   if (viewport.portrait()) {
     const auto labels = portraitMenuLabels();
     if (labels.empty()) return -1;
@@ -461,7 +660,6 @@ int FrontendSession::menuRowAt(int x, int y, LevelLayout viewport) const {
     case shell::Screen::Menu: return shell::menuPanelAt(menuBoxes_, x, y);
     case shell::Screen::Confirm: return shell::menuPanelAt(confirmBoxes_, x, y);
     case shell::Screen::Language: return shell::menuPanelAt(languageBoxes_, x, y);
-    case shell::Screen::Results: return results_->rowAt(x, y);
     default: return -1;
   }
 }
@@ -494,11 +692,16 @@ bool FrontendSession::click(int x, int y, LevelLayout viewport) {
     const int row = menuRowAt(x, y, viewport);
     return row >= 0 && confirmChoice(row == 0) == shell::Outcome::Handled;
   }
-  if (screen() == shell::Screen::Map && x >= mapFooterBox_[0] && x < mapFooterBox_[2] &&
-      y >= mapFooterBox_[1] && y < mapFooterBox_[3])
-    return state_.activateMapFooter() == shell::Outcome::Handled;
+  if (screen() == shell::Screen::Map) {
+    const bool footerHit = viewport.portrait()
+        ? portraitMapLayout(viewport, mapFooterLabel_).footerButton.contains(x, y)
+        : (x >= mapFooterBox_[0] && x < mapFooterBox_[2] &&
+           y >= mapFooterBox_[1] && y < mapFooterBox_[3]);
+    if (footerHit) return state_.activateMapFooter() == shell::Outcome::Handled;
+    return clickMap(x, y, viewport);
+  }
   if (screen() == shell::Screen::Results && results_) {
-    switch (results_->actionAt(x, y)) {
+    switch (results_->actionAt(x, y, viewport)) {
       case ResultAction::Continue:
         selectedNode_.reset();
         return state_.activateResultsContinue() == shell::Outcome::Handled;
@@ -517,7 +720,7 @@ bool FrontendSession::click(int x, int y, LevelLayout viewport) {
       case ResultAction::None: return false;
     }
   }
-  return clickMap(x, y);
+  return clickMap(x, y, viewport);
 }
 
 std::expected<void, std::string> FrontendSession::completeLevel(
@@ -541,6 +744,7 @@ std::expected<void, std::string> FrontendSession::completeLevel(
   if (state_.showResults(outcome.success) != shell::Outcome::Handled)
     return std::unexpected("cannot present result outside a level");
   results_ = std::move(*results);
+  ++resultsRevision_;
   outcome_ = outcome;
   outcome_->level = *selectedLevel_;
   selectedLevel_.reset();
@@ -581,9 +785,9 @@ bool FrontendSession::abandonLevelToMap() {
   return true;
 }
 
-bool FrontendSession::clickMap(int x, int y) {
+bool FrontendSession::clickMap(int x, int y, LevelLayout viewport) {
   if (screen() != shell::Screen::Map) return false;
-  const auto node = map_.pickNode(x, y);
+  const auto node = pickMapNode(x, y, viewport);
   if (!node) return false;
   const auto level = map_.levelForNode(*node);
   if (!level) return false;

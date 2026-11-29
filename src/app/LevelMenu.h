@@ -35,8 +35,12 @@ class LevelMenu {
   LevelMenuAction focusedAction() const;
   int focusedIndex() const { return focusedIndex_; }
   void draw(Image& frame, LevelLayout layout = {}) const;
+  const Image& font() const { return font_; }
+  std::vector<shell::HudLine> titleLines(LevelLayout layout = {}) const;
+  shell::PreparedMenuRows prepareRows(LevelLayout layout = {}) const;
   bool touchButtonAt(int x, int y, bool portrait = false) const;
   void drawTouchButton(Image& frame, bool portrait = false) const;
+  shell::PreparedMenuRows prepareTouchButton(bool portrait = false) const;
 
  private:
   struct Row {

@@ -87,9 +87,10 @@ SkillPanelRect skillPanelRect(const webo::SpriteFrame& f, double x, double y, in
   return {left, top, left + f.width * scale, top + f.height * scale};
 }
 
-namespace {
-
-void drawIconRect(Image& dest, const Image& sheet, const SpriteFrame& f, SkillPanelRect r) {
+static void drawPreparedSkillIcon(Image& dest, const PreparedSkillIcon& draw) {
+  const auto& sheet = *draw.texture;
+  const auto& f = draw.frame;
+  const auto& r = draw.rect;
   if (dest.empty() || sheet.empty() || f.width == 0 || f.height == 0) return;
   const int x0 = std::max(0, static_cast<int>(std::ceil(r.left)));
   const int x1 = std::min(dest.width, static_cast<int>(std::ceil(r.right)));
@@ -119,44 +120,51 @@ void drawIconRect(Image& dest, const Image& sheet, const SpriteFrame& f, SkillPa
   }
 }
 
-void drawPortraitIcon(Image& dest, const Image& sheet, const SpriteFrame& frame, std::size_t index,
-                      LevelLayout layout) {
+void drawSkillPanelIcon(Image& dest, const Image& sheet, const SpriteFrame& frame,
+                        double x, double y, int scaleDelta) {
+  drawPreparedSkillIcon(dest, {&sheet, frame, skillPanelRect(frame, x, y, scaleDelta)});
+}
+
+static SkillPanelRect portraitIconRect(const SpriteFrame& frame, std::size_t index, LevelLayout layout) {
   constexpr double scales[] = {0.81, 0.59, 1.0, 0.76, 0.79, 0.78, 0.68, 0.85, 1.2, 1.25};
   const auto plate = skillPlate(static_cast<int>(index), layout);
   const double x = plate.x + (index >= 8 ? 23 : 29), y = plate.y + plate.height / 2.0;
   const double halfWidth = frame.width * scales[index] / 2;
   const double halfHeight = frame.height * scales[index] / 2;
-  drawIconRect(dest, sheet, frame, {x - halfWidth, y - halfHeight, x + halfWidth, y + halfHeight});
+  return {x - halfWidth, y - halfHeight, x + halfWidth, y + halfHeight};
 }
 
-void drawPanelCount(Image& dest, const Image& font, int count, int left, int top,
-                    int digitWidth = 6, int digitHeight = 14) {
+static void appendPanelCount(std::vector<shell::HudGlyph>& digits, int count, int left, int top,
+                             int digitWidth = 6, int digitHeight = 14) {
   if (count == 0) return; // Native skips text for zero stock.
-  const int digits[] = {count / 10, count % 10};
+  const int text[2] = {count / 10, count % 10};
   for (int d = 0; d < 2; ++d) {
-    for (int y = 0; y < digitHeight; ++y) for (int x = 0; x < digitWidth; ++x) {
-      const int sx = digits[d] * 6 + x * 6 / digitWidth, sy = y * 14 / digitHeight;
-      const int dx = left + d * digitWidth + x, dy = top + y;
-      if (sx < 0 || sx >= font.width || sy >= font.height ||
-          dx < 0 || dx >= dest.width || dy < 0 || dy >= dest.height) continue;
-      const auto* src = font.rgba.data() + (static_cast<std::size_t>(sy) * font.width + sx) * 4;
-      auto* dst = dest.rgba.data() + (static_cast<std::size_t>(dy) * dest.width + dx) * 4;
-      const int a = src[3];
-      for (int c = 0; c < 3; ++c) dst[c] = static_cast<std::uint8_t>((dst[c] * (255 - a) + 255 * a + 127) / 255);
+    shell::HudGlyph digit{{text[d] * 6, 0, 6}, left + d * digitWidth, top, {255, 255, 255}, 14, std::nullopt};
+    if (digitWidth != 6 || digitHeight != 14) {
+      digit.scaledWidth = digitWidth;
+      digit.scaledHeight = digitHeight;
     }
+    digits.push_back(digit);
   }
 }
 
-}  // namespace
-
-void drawSkillPanelIcon(Image& dest, const Image& sheet, const SpriteFrame& frame,
-                        double x, double y, int scaleDelta) {
-  drawIconRect(dest, sheet, frame, skillPanelRect(frame, x, y, scaleDelta));
+static std::vector<shell::HudGlyph> prepareSkillPanelCounts(const std::array<int, 9>& counts,
+                                                            LevelLayout layout = {}) {
+  std::vector<shell::HudGlyph> digits;
+  if (layout.portrait()) {
+    for (int i = 0; i < 8; ++i) {
+      const auto plate = skillPlate(i, layout);
+      appendPanelCount(digits, counts[static_cast<std::size_t>(i)], plate.x + 57, plate.y + 15, 8, 18);
+    }
+  } else {
+    for (int i = 0; i < 9; ++i)
+      appendPanelCount(digits, counts[static_cast<std::size_t>(i)], 66, 20 + 40 * i);
+  }
+  return digits;
 }
 
 void drawSkillPanelCounts(Image& dest, const Image& font, const std::array<int, 9>& counts) {
-  for (int i = 0; i < 9; ++i)
-    drawPanelCount(dest, font, counts[static_cast<std::size_t>(i)], 66, 20 + 40 * i);
+  shell::drawHudGlyphs(dest, font, prepareSkillPanelCounts(counts));
 }
 
 Image resizeSkillPlatePatch(const Image& source) {
@@ -181,24 +189,35 @@ Image resizeSkillPlatePatch(const Image& source) {
 
 namespace {
 
+constexpr int skillPlateTextureWidth = 128;
+constexpr int skillPlateTextureHeight = 32;
+
+PreparedSkillPanel::Plate prepareSkillPanelPlate(const Image& texture, int index, LevelLayout layout = {}) {
+  const auto bounds = skillPlate(index, layout);
+  return {&texture, bounds.x, bounds.y, bounds.width, bounds.height};
+}
+
 // Provisional horizontal linear sampling uses s = x * 128 / 72 with
 // integer texel centres. Nearest uses min(127, (x * 128 + 36) / 72).
 // D3D request 2 denotes LINEAR in d3dtypes.h. Y stays on the source row.
-void drawSkillPanelPlateQuad(Image& dest, const Image& plate, LevelButton bounds) {
-  const auto [left, top, width, height] = bounds;
-  for (int y = 0; y < height && top + y < dest.height; ++y) for (int x = 0; x < width && left + x < dest.width; ++x) {
-    const int sy = y * 32 / height;
-    const int numer = x * 128;
-    const int sx0 = std::min(127, numer / width);
-    const int sx1 = std::min(127, sx0 + 1);
-    const int rem = numer % width;
-    const int w0 = width - rem;
-    const auto* t0 = plate.rgba.data() + (static_cast<std::size_t>(sy) * 128 + sx0) * 4;
-    const auto* t1 = plate.rgba.data() + (static_cast<std::size_t>(sy) * 128 + sx1) * 4;
+void drawSkillPanelPlateQuad(Image& dest, const PreparedSkillPanel::Plate& draw) {
+  const auto& plate = *draw.texture;
+  const int width = std::min(draw.width, dest.width - draw.left);
+  const int height = std::min(draw.height, dest.height - draw.top);
+  for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
+    const int sy = y * skillPlateTextureHeight / draw.height;
+    const int numer = x * skillPlateTextureWidth;
+    const int sx0 = std::min(skillPlateTextureWidth - 1, numer / draw.width);
+    const int sx1 = std::min(skillPlateTextureWidth - 1, sx0 + 1);
+    const int rem = numer % draw.width;
+    const int w0 = draw.width - rem;
+    const auto* row = plate.rgba.data() + static_cast<std::size_t>(sy) * skillPlateTextureWidth * 4;
+    const auto* t0 = row + sx0 * 4;
+    const auto* t1 = row + sx1 * 4;
     unsigned sample[4];
     for (int c = 0; c < 4; ++c)
-      sample[c] = static_cast<unsigned>((t0[c] * w0 + t1[c] * rem) / width);
-    auto* d = dest.rgba.data() + (static_cast<std::size_t>(top + y) * dest.width + left + x) * 4;
+      sample[c] = static_cast<unsigned>((t0[c] * w0 + t1[c] * rem) / draw.width);
+    auto* d = dest.rgba.data() + (static_cast<std::size_t>(draw.top + y) * dest.width + draw.left + x) * 4;
     const unsigned a = sample[3];
     for (int c = 0; c < 3; ++c)
       d[c] = static_cast<std::uint8_t>((sample[c] * a + d[c] * (255 - a)) / 255);
@@ -209,12 +228,12 @@ void drawSkillPanelPlateQuad(Image& dest, const Image& plate, LevelButton bounds
 
 void drawSkillPanelPlates(Image& dest, const Image& plate) {
   for (int i = 0; i < 10; ++i)
-    drawSkillPanelPlateQuad(dest, plate, skillPlate(i));
+    drawSkillPanelPlateQuad(dest, prepareSkillPanelPlate(plate, i));
 }
 
 // The headless overlay starts enabled at index 0, rectangle 18,12,90,44.
 void drawSkillPanelSelectedPlate(Image& dest, const Image& plate) {
-  drawSkillPanelPlateQuad(dest, plate, skillPlate(0));
+  drawSkillPanelPlateQuad(dest, prepareSkillPanelPlate(plate, 0));
 }
 
 std::expected<RetailSkillPanel, std::string> RetailSkillPanel::create(
@@ -324,11 +343,17 @@ std::expected<SkillPanelIconAnimation, std::string> SkillPanelIconAnimation::cre
 }
 
 void SkillPanelIconAnimation::drawIcon(Image& dest, std::size_t index, LevelLayout layout) const {
-  if (index >= icons_.size()) return;
+  if (const auto icon = prepareIcon(index, layout)) drawPreparedSkillIcon(dest, *icon);
+}
+
+std::optional<PreparedSkillIcon> SkillPanelIconAnimation::prepareIcon(std::size_t index,
+                                                                      LevelLayout layout) const {
+  if (index >= icons_.size()) return std::nullopt;
   const auto& icon = icons_[index];
   const auto& pose = icon.poses[icon.current];
-  if (layout.portrait()) drawPortraitIcon(dest, textures_[pose.texture], pose.frame, index, layout);
-  else drawSkillPanelIcon(dest, textures_[pose.texture], pose.frame, icon.x, icon.y, icon.scaleDelta);
+  return PreparedSkillIcon{&textures_[pose.texture], pose.frame,
+      layout.portrait() ? portraitIconRect(pose.frame, index, layout)
+                        : skillPanelRect(pose.frame, icon.x, icon.y, icon.scaleDelta)};
 }
 
 void SkillPanelIconAnimation::advanceIcons(double seconds, std::optional<int> selectedIndex, int hoveredIndex) {
@@ -368,25 +393,37 @@ void RetailSkillPanel::draw(Image& dest, const std::array<int, 9>& counts,
 void RetailSkillPanel::draw(Image& dest, const std::array<int, 9>& counts,
                             std::optional<int> selectedIndex, bool fastForward,
                             const SkillPanelIconAnimation* animation, LevelLayout layout) const {
+  prepare(counts, selectedIndex, fastForward, animation, layout).draw(dest);
+}
+
+PreparedSkillPanel RetailSkillPanel::prepare(const std::array<int, 9>& counts,
+    std::optional<int> selectedIndex, bool fastForward, const SkillPanelIconAnimation* animation,
+    LevelLayout layout) const {
+  PreparedSkillPanel prepared{{}, &font_, prepareSkillPanelCounts(counts, layout), {}};
+  prepared.plates.reserve(12);
   for (int i = 0; i < 10; ++i)
-    drawSkillPanelPlateQuad(dest, plate_, skillPlate(i, layout));
+    prepared.plates.push_back(prepareSkillPanelPlate(plate_, i, layout));
   if (selectedIndex && *selectedIndex >= 0 && *selectedIndex < 10)
-    drawSkillPanelPlateQuad(dest, selectedPlate_, skillPlate(*selectedIndex, layout));
-  if (fastForward) drawSkillPanelPlateQuad(dest, selectedPlate_, skillPlate(8, layout));
-  if (layout.portrait()) {
-    for (int i = 0; i < 8; ++i) {
-      const auto plate = skillPlate(i, layout);
-      drawPanelCount(dest, font_, counts[i], plate.x + 57, plate.y + 15, 8, 18);
-    }
-  } else drawSkillPanelCounts(dest, font_, counts);
+    prepared.plates.push_back(prepareSkillPanelPlate(selectedPlate_, *selectedIndex, layout));
+  if (fastForward) prepared.plates.push_back(prepareSkillPanelPlate(selectedPlate_, 8, layout));
+  prepared.icons.reserve(icons_.size());
   for (std::size_t i = 0; i < icons_.size(); ++i) {
-    if (animation && i < 8) animation->drawIcon(dest, i, layout);
-    else {
+    if (animation && i < 8) {
+      if (const auto icon = animation->prepareIcon(i, layout)) prepared.icons.push_back(*icon);
+    } else {
       const auto& icon = icons_[i];
-      if (layout.portrait()) drawPortraitIcon(dest, icon.texture, icon.frame, i, layout);
-      else drawSkillPanelIcon(dest, icon.texture, icon.frame, icon.x, icon.y, icon.scaleDelta);
+      prepared.icons.push_back({&icon.texture, icon.frame,
+          layout.portrait() ? portraitIconRect(icon.frame, i, layout)
+                            : skillPanelRect(icon.frame, icon.x, icon.y, icon.scaleDelta)});
     }
   }
+  return prepared;
+}
+
+void PreparedSkillPanel::draw(Image& dest) const {
+  for (const auto& plate : plates) drawSkillPanelPlateQuad(dest, plate);
+  shell::drawHudGlyphs(dest, *font, digits);
+  for (const auto& icon : icons) drawPreparedSkillIcon(dest, icon);
 }
 
 std::expected<void, std::string> drawRetailSkillPanel(Image& dest, const AssetLibrary& library,

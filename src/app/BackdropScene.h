@@ -5,7 +5,9 @@
 #include "app/SceneBillboardSource.h"
 #include "assets/Sprite.h"
 #include "app/SceneRaster.h"
+#include "app/ResidentPrimary.h"
 #include "app/SceneDispatch.h"
+#include "app/SceneMeshSource.h"
 #include "app/HatchAnimation.h"
 #include "app/HoverFeedback.h"
 #include "app/Pick.h"
@@ -20,6 +22,8 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
+#include <tuple>
 #include <vector>
 #include <functional>
 #include <utility>
@@ -29,6 +33,13 @@ class AssetLibrary;
 namespace sim { struct Crab; struct NamedHazard; struct LevelSetup; struct OccupancySensor; }
 namespace app {
 class Raster;
+
+using ProjectedMeshTriangle = std::array<std::array<double, 3>, 3>;
+struct PreparedHatchQuery {
+  std::size_t index;
+  std::vector<ProjectedMeshTriangle> triangles;
+  PickBox bounds(const CameraBasis&) const;
+};
 // Application-owned animation state for placed scenery.
 struct EntranceExitPresentation {
   struct Entrance { std::size_t root; HatchAnimation animation; };
@@ -160,6 +171,55 @@ class BackdropScene {
   // FluidGate draws base Fluid only with live entities_42acac receiver state.
   // Frame order at 0x441845 is tube, +0x160/+0x164, base Fluid, +0x15C, secondary.
   enum class Stage { Primary, LegacyUnattributed, Secondary, FluidGate, FluidPipe, GadgetEffect, TeleportEffect };
+  struct RootSource;
+  struct PreparedStage {
+    struct Draw {
+      PreparedSceneTriangle triangle;
+      const RootSource* root;
+      std::uint64_t source, ordinal;
+      std::optional<std::size_t> submission;
+      bool nullMaterial = false;
+    };
+    enum class DrawKind { Mesh, Billboard, Sprite, Fluid };
+    // Optional descriptions for comparison. Ranges index the same draws the
+    // software path consumes, including the interleaved Secondary dispatch.
+    struct DrawRange {
+      std::size_t first, end, node;
+      std::string material;
+      DrawKind kind;
+    };
+    struct Candidate {
+      std::size_t beforeDraw;
+      std::uint64_t source, node, block, triangleCount;
+    };
+    Stage stage = Stage::Primary;
+    bool active = false;
+    std::string_view levelId;
+    BackdropStats stats;
+    std::vector<Draw> draws;
+    std::vector<Candidate> candidates;
+    std::vector<DrawRange> ranges;
+    // Resident Secondary: mesh nodes in dispatch order, each issued after `cpuDraws` entries of `draws`.
+    // A step with `sprite` set draws residentSprites[spriteIndex] instead of the node's meshes.
+    struct ResidentStep { std::uint64_t node; std::size_t cpuDraws; bool sprite = false; std::size_t spriteIndex = 0; };
+    std::vector<ResidentStep> residentOrder;
+    // Branch-1 sprites on the resident path: the image rectangle and UV corners only. The GPU places the
+    // quad from the node pose and the camera (see kHardwareSpriteInstanceVertex).
+    struct ResidentSprite {
+      std::uint64_t node = 0;
+      const SceneRgbaImage* texture = nullptr;
+      SceneRasterOptions state{};
+      std::array<float, 4> image{};  // Offset X, offset Y, width, height in pixels
+      std::array<float, 4> uv{};     // U and V corners P0..P3 of the native quad
+    };
+    std::vector<ResidentSprite> residentSprites;
+    bool residentMeshes = false;  // meshes live on the GPU; `draws` holds only billboards and sprites
+
+    void describeRange(std::size_t first, std::size_t node, const std::string& material,
+                       DrawKind kind) {
+      if (first != draws.size()) ranges.push_back({first, draws.size(), node, material, kind});
+    }
+  };
   // Provisional clone fluid depth defaults to LessWriteOn. Original ZENABLE,
   // ZWRITEENABLE, ZFUNC and device ZBIAS are unresolved.
   enum class FluidDepthPolicy { LessWriteOn, LessWriteOff, DepthDisabled };
@@ -172,6 +232,23 @@ class BackdropScene {
     bool animated = false;    // True once an update has animated the deserialized mesh.
     double alphaPhase = 0.0;  // [+0x150], kind 2 only
   };
+  struct FluidReceiverMetrics {
+    double hw1 = 0.0, hw2 = 0.0;
+    std::array<double, 3> c1{}, c2{};
+    double alpha = -1.0;
+  };
+  static FluidReceiverMetrics fluidReceiverMetrics(
+      std::uint32_t kind, const std::array<double, 3>& baseColour, const FluidGateState& state);
+  static void rasterizeResidentStageRegion(Raster& target, const CameraBasis& camera, PickBox box,
+      std::span<const ResidentPrimaryTriangle> triangles, const std::vector<ResidentNode>& nodes,
+      std::span<double> pipeDepth = {});
+  static void rasterizeResidentFluidRegion(Raster& target, const CameraBasis& camera, PickBox box,
+      const ResidentFluid& fluid, std::span<const FluidGateState> states, bool hasState);
+  static void rasterizeResidentSecondaryRegion(Raster& target, const CameraBasis& camera, PickBox box,
+      const ResidentStageMeshes& meshes, const std::vector<ResidentNode>& nodes,
+      const PreparedStage& secondary);
+  static void rasterizeResidentQuadsRegion(Raster& target, const CameraBasis& camera, PickBox box,
+      std::span<const ResidentQuad> quads);
   // Serialized per-receiver parameters of the animated base model (Entity42acac).
   struct FluidRecord {
     std::size_t entityIndex = 0;
@@ -194,6 +271,23 @@ class BackdropScene {
   void renderStage(Raster&, const CameraBasis&, const AssetLibrary&, BackdropStats&, Stage,
                   SceneRasterObserver* observer = nullptr,
                   std::vector<double>* depthOutput = nullptr) const;
+  std::vector<ResidentPrimaryTriangle> prepareResidentPrimary(const AssetLibrary&);
+  // Changes when a root first becomes animated, which moves its meshes out of the
+  // resident Legacy, GadgetEffect, FluidPipe and TeleportEffect set.
+  std::uint64_t meshRevision() const { return meshRevision_; }
+  // Animated roots become node-local triangles; residentStageNodes then poses their nodes.
+  std::vector<ResidentPrimaryTriangle> prepareResidentStageMeshes(
+      const AssetLibrary&, Stage, std::vector<std::array<double, 6>>* nodeBounds = nullptr,
+      ResidentStageMeshes* secondary = nullptr) const;
+  std::vector<ResidentNode> residentStageNodes(Stage, const std::array<double, 3>& eyeWorld) const;
+  ResidentFluid prepareResidentFluid() const;
+  // residentMeshes leaves the meshes of Legacy, GadgetEffect, FluidPipe and
+  // TeleportEffect to prepareResidentStageMeshes and returns only the rest.
+  PreparedStage prepareStage(const CameraBasis&, const AssetLibrary&, Stage,
+                             bool trackHighlights, bool observeCandidates = false,
+                             bool describeDraws = false, bool residentMeshes = false) const;
+  static void drawStage(Raster&, const PreparedStage&, BackdropStats&,
+                        const SceneRasterObserver* = nullptr, std::span<double> depthOutput = {});
   // Dispatches the parsed trees with the supplied inputs.
   void visitBillboards(const BillboardSourceInputs& cameraChain,
                        const std::function<void(const SceneBillboardSource&)>& visitor) const;
@@ -225,12 +319,30 @@ class BackdropScene {
                             bool arrival, int facing, double levelSeconds);
   void animateGadgets(const GadgetPresentation&, double levelSeconds);
   std::vector<HatchHoverTarget> hatchHoverTargets(const CameraBasis&, const Raster&) const;
+  std::vector<PreparedHatchQuery> prepareHatchQueries(const CameraBasis&) const;
+  static std::vector<HatchHoverTarget> hatchHoverTargets(const CameraBasis&, const Raster&,
+      std::span<const PreparedHatchQuery>);
   std::optional<PickBox> exitHoverTarget(const CameraBasis&, const Raster&, int x, int y) const;
+  std::vector<PreparedHatchQuery> prepareExitQueries(const CameraBasis&, int x, int y) const;
+  struct SwitchHover {
+    std::vector<SceneHighlightId> targets;
+    std::vector<std::uint32_t> sensors;
+  };
+  std::optional<SwitchHover> selectSwitchHover(const sim::LevelSetup&,
+      const LeverPresentation*, const PressurePadPresentation*,
+      std::span<const GadgetPresentation::TeleportHoverBinding>, SceneHighlightId pointerOwner,
+      const std::function<bool(std::size_t)>& hitRoot) const;
+  std::optional<PreparedHatchQuery> prepareHoverQuery(const CameraBasis&, std::size_t root, int x, int y) const;
   bool drawSwitchHover(Image&, const CameraBasis&, const Raster&, const sim::LevelSetup&,
                        const LeverPresentation*, const PressurePadPresentation*,
                        std::span<const GadgetPresentation::TeleportHoverBinding>,
                        int pointerX, int pointerY,
                        const std::function<void(const sim::OccupancySensor&)>& drawSensor) const;
+  bool prepareSwitchHover(std::vector<HoverFragment>&, const CameraBasis&, const Raster&, const sim::LevelSetup&,
+                          const LeverPresentation*, const PressurePadPresentation*,
+                          std::span<const GadgetPresentation::TeleportHoverBinding>,
+                          int pointerX, int pointerY,
+                          const std::function<void(const sim::OccupancySensor&)>& appendSensor) const;
   // Overrides Secondary visibility byte +0x110, which 0x45DA0D toggles on
   // "cutme" type-1 nodes. A hidden node suppresses its subtree.
   void setSecondaryHidden(std::function<bool(const SceneNode&)> hidden) { secondaryHidden_ = std::move(hidden); }
@@ -240,6 +352,8 @@ class BackdropScene {
   // Replaces the live receiver snapshot used by Stage::FluidGate (entities_42acac stream order).
   void setFluidState(std::vector<FluidGateState> gates) { fluidState_ = std::move(gates); hasFluidState_ = true; }
   void clearFluidState() { fluidState_.clear(); hasFluidState_ = false; }
+  const std::vector<FluidGateState>& fluidState() const { return fluidState_; }
+  bool hasFluidState() const { return hasFluidState_; }
   void setFluidDepthPolicy(FluidDepthPolicy policy) { fluidPolicy_ = policy; }
   FluidDepthPolicy fluidDepthPolicy() const { return fluidPolicy_; }
   // Stream indices of receivers with animated models.
@@ -263,7 +377,16 @@ class BackdropScene {
   };
   static SceneryTelemetry& telemetry();
  private:
-  struct OwnedRoot { RootSource source; SceneNode node; double projectionBias = 0.0; bool visible = true; };
+  // An animated root has its node state rewritten by a presentation call. Its meshes stay on
+  // the camera producer, and the others become view-independent resident meshes.
+  struct OwnedRoot { RootSource source; SceneNode node; double projectionBias = 0.0; bool visible = true; bool animated = false; };
+  static bool residentStageIncludes(const OwnedRoot&, Stage);
+  void markAnimated(std::size_t root) {
+    auto& owned = roots_.at(root);
+    if (owned.animated) return;
+    owned.animated = true;
+    ++meshRevision_;
+  }
   struct SpriteNode {
     std::string sheetName;  // registry name -> SPRITES\<name>.SPR
     std::size_t clip = 0;
@@ -271,6 +394,13 @@ class BackdropScene {
     mutable SpriteTemporalState state;
   };
   std::vector<OwnedRoot> roots_;
+  std::uint64_t meshRevision_ = 0;
+  struct PrimaryMeshSources {
+    std::vector<SceneMeshRecordSource> records;
+    std::map<std::size_t, std::array<double, 12>> transforms;
+    std::size_t triangleCount = 0;
+  };
+  std::optional<PrimaryMeshSources> primaryMeshSources_;
   struct WaterUvTrack {
     std::vector<GravityPresentation::Key> keys;
     std::size_t materialSlot;
@@ -293,7 +423,10 @@ class BackdropScene {
   std::vector<FluidGateState> fluidState_;
   bool hasFluidState_ = false;
   FluidDepthPolicy fluidPolicy_ = kProvisionalFluidDepthPolicy;
-  void renderFluid(Raster&, const CameraBasis&, BackdropStats&, SceneRasterObserver* observer) const;
+  void prepareFluid(PreparedStage&, const CameraBasis&, bool observeCandidates, bool describeDraws) const;
+  std::expected<const SceneRgbaImage*, std::string> stageTexture(
+      const AssetLibrary&, const std::string& asset, bool alphaFromRgb) const;
+  mutable std::map<std::tuple<const AssetLibrary*, std::string, bool>, SceneRgbaImage> stageTextures_;
   std::string levelId_;
   std::vector<std::string> diagnostics_;
   std::map<std::string, SpriteSheet> sheets_;

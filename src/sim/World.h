@@ -35,12 +35,13 @@ enum class State : std::uint8_t {
   // 0x004154D8, type 0x22, vtable 0x004B0570). Enter plays "drown"
   // (0x004BF130). Entrance_acid identifies a hatch, independent of this hazard.
   Drown,
-  // Pad transit enters type 0x28 (0x004B0C1C, cartwheel), then type 0x2c
-  // (0x004B0CE8). Object step 0x00434B0F relocates to the partner pose.
+  // Departure spin before the pad relocates the actor.
   Teleporting,
   // The cartwheel side effect (0x2b) and reversed fall (0x13) share one
   // clone state until this lemming reaches support in its new gravity.
   AntiGrav,
+  // The partner pad restarts the cartwheel (0x0043528C).
+  TeleportArrival,
 };
 std::string_view stateName(State s);
 
@@ -707,6 +708,7 @@ public:
     // partner's feet cell after the delay, as on MM_TELE_003.
     // teleport_fx.a3d is visual.
     int teleportDelayTicks = 4;  // state+0x18 countdown from push 4
+    int teleportArrivalTicks = 3;  // Provisional: match the clone's 600 ms departure spin.
     // speedup_two_way.a3d (vtable 0x004B1178) uses FUN_00432742 to
     // scan list 0x004C88D0 via 0x00430BA1, filtering facing (+0xbc)
     // and gravity (+0xa0). FUN_00432632 sends (-2,6,1) via FUN_00433B2E

@@ -34,7 +34,8 @@ const char* lemmingClipName(const sim::Lemming& lemming) {
     case State::Digger: return "dig";             // READ: strip 4
     case State::Drown: return "drown";            // The state enters with "drown".
     case State::AntiGrav: return "cartwheel";     // Type 0x2b selects this clip at 41AE28.
-    case State::Teleporting: return "cartwheel";  // The pad state selects "cartwheel".
+    case State::Teleporting:
+    case State::TeleportArrival: return "cartwheel";  // Both pad clips restart on entry.
     case State::Floater: return "umbopen";        // Umbrella opening transitions to "float".
     case State::Blocker: return "block";          // PROVISIONAL: the only blocker-named strip
     case State::Exploder: return "explode";       // actor_flapper handles pre-blast type 0x20.

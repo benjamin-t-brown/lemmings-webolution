@@ -3,6 +3,7 @@
 #include "app/RasterRows.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -27,6 +28,15 @@ Raster::Raster(int width, int height)
 }
 
 void Raster::clear(std::uint8_t r, std::uint8_t g, std::uint8_t b) {
+  if (clip_) {
+    for (int y = clip_->top; y < clip_->bottom; ++y) {
+      const auto p = std::size_t(y) * width_ + clip_->left;
+      const auto end = std::size_t(y) * width_ + clip_->right;
+      std::fill(depth_.begin() + p, depth_.begin() + end, std::numeric_limits<double>::infinity());
+    }
+    actorDepth_.clear();
+    return;
+  }
   if (r == g && r == b) {
     std::fill(color_.rgb.begin(), color_.rgb.end(), r);
   } else {
@@ -68,12 +78,10 @@ void Raster::compositeOpaque(const Raster& layer) {
 void Raster::triangle(const std::array<std::array<double, 4>, 3>& p,
                       const std::array<std::array<double, 2>, 3>& uv, const Texture& texture,
                       const std::array<double, 3>& modulate, std::size_t actorOwner,
-                      SceneAddress address, SceneHighlightId highlight) {
-  profile::Scope profileRaster(profile::active &&
-      (actorOwner != ActorDepth::noOwner || profile::active->cost == profile::BuilderBrick) ?
-      profile::active->cost : profile::TubeRaster);
+                      SceneAddress address, SceneHighlightId highlight, DrawOwners drawOwners) {
   if (texture.width <= 0 || texture.height <= 0 || texture.rgb.empty())
     return;
+  assert(drawOwners.pixels.empty() || drawOwners.pixels.size() == depth_.size());
 
   const auto& a = p[0];
   const auto& b = p[1];
@@ -82,10 +90,15 @@ void Raster::triangle(const std::array<std::array<double, 4>, 3>& p,
   if (std::abs(area) < kDegenerateArea || !std::isfinite(area))
     return;
 
-  const int xmin = std::max(0, static_cast<int>(std::floor(std::min({a[0], b[0], c[0]}))));
-  const int xmax = std::min(width_ - 1, static_cast<int>(std::ceil(std::max({a[0], b[0], c[0]}))));
-  const int ymin = std::max(0, static_cast<int>(std::floor(std::min({a[1], b[1], c[1]}))));
-  const int ymax = std::min(height_ - 1, static_cast<int>(std::ceil(std::max({a[1], b[1], c[1]}))));
+  const auto clip = clip_.value_or(PickBox{0, 0, width_, height_});
+  const int xmin = std::max(clip.left, static_cast<int>(std::floor(std::min({a[0], b[0], c[0]}))));
+  const int xmax = std::min(clip.right - 1, static_cast<int>(std::ceil(std::max({a[0], b[0], c[0]}))));
+  const int ymin = std::max(clip.top, static_cast<int>(std::floor(std::min({a[1], b[1], c[1]}))));
+  const int ymax = std::min(clip.bottom - 1, static_cast<int>(std::ceil(std::max({a[1], b[1], c[1]}))));
+  if (clip_ && (xmin > xmax || ymin > ymax)) return;
+  profile::Scope profileRaster(profile::active &&
+      (actorOwner != ActorDepth::noOwner || profile::active->cost == profile::BuilderBrick) ?
+      profile::active->cost : profile::TubeRaster);
 
   const int tw = texture.width;
   const int th = texture.height;
@@ -93,7 +106,8 @@ void Raster::triangle(const std::array<std::array<double, 4>, 3>& p,
   const double mr = modulate[0], mg = modulate[1], mb = modulate[2];
   const bool wrap = address == SceneAddress::Wrap;
 
-  const auto drawRows = [this, p, uv, &texture, actorOwner, area, xmin, xmax, tw, th, dst, mr, mg, mb, wrap, highlight](int first, int last) {
+  const auto drawRows = [this, p, uv, &texture, actorOwner, area, xmin, xmax, tw, th, dst,
+                         mr, mg, mb, wrap, highlight, drawOwners](int first, int last) {
     const auto& a = p[0]; const auto& b = p[1]; const auto& c = p[2];
     // The normalized coordinate bounds the bilinear taps to [-1, size].
     const auto addressTap = [wrap](int i, int size) {
@@ -120,6 +134,11 @@ void Raster::triangle(const std::array<std::array<double, 4>, 3>& p,
           continue;
         if (actorOwner != ActorDepth::noOwner && !actorDepth_.visible(pos, z, actorOwner))
           continue;
+        if (clip_) {
+          if (actorOwner == ActorDepth::noOwner) depth_[pos] = z;
+          else actorDepth_.submit(pos, z, actorOwner);
+          continue;
+        }
         const double u = (w0 * uv[0][0] * a[3] + w1 * uv[1][0] * b[3] + w2 * uv[2][0] * c[3]) / q;
         const double v = (w0 * uv[0][1] * a[3] + w1 * uv[1][1] * b[3] + w2 * uv[2][1] * c[3]) / q;
 
@@ -159,6 +178,7 @@ void Raster::triangle(const std::array<std::array<double, 4>, 3>& p,
         }
         if (actorOwner == ActorDepth::noOwner) depth_[pos] = z;
         else actorDepth_.submit(pos, z, actorOwner);
+        if (!drawOwners.pixels.empty()) drawOwners.pixels[pos] = drawOwners.id;
         ++count;
       }
     }

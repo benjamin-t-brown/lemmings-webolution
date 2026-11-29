@@ -5,6 +5,7 @@
 #include "app/ResultsScene.h"
 #include "app/RuntimeCursor.h"
 #include "app/SoundMenu.h"
+#include "app/PresentationBackend.h"
 #include "save/SaveStore.h"
 #include "save/SavedGame.h"
 #include "shell/Frontend.h"
@@ -40,6 +41,7 @@ class FrontendSession {
   const Image& image() const;
   // Present the cached base scene with map hover text, then draw the cursor last.
   Image composeFrame(LevelLayout viewport = {}) const;
+  PreparedPage prepareFrame(PreparedLevelLayers&, LevelLayout viewport = {}) const;
   // SDL supplies absolute coordinates. 453C3A..453D23 clamps relative
   // DirectInput deltas to these same inclusive extents.
   void setPointer(int x, int y, LevelLayout viewport = {}) {
@@ -79,9 +81,11 @@ class FrontendSession {
   bool adjustSound(int direction, LevelLayout viewport = {});
   void hoverSound(int x, int y, LevelLayout viewport = {});
   Image renderSoundOptions(const Image& backdrop, LevelLayout viewport = {}) const;
+  SoundMenu::Prepared prepareSoundOptions(LevelLayout viewport = {}) const;
   Image renderKeyboardShortcuts(const Image& backdrop, LevelLayout viewport) const;
+  SoundMenu::PreparedShortcuts prepareKeyboardShortcuts(LevelLayout viewport) const;
   bool click(int x, int y, LevelLayout viewport = {});
-  bool clickMap(int x, int y);
+  bool clickMap(int x, int y, LevelLayout viewport = {});
   const std::optional<std::string>& selectedLevel() const { return selectedLevel_; }
   bool levelIntroEnabled() const { return levelIntroEnabled_; }
   bool startDirectLevel(std::string levelId);
@@ -98,7 +102,10 @@ class FrontendSession {
   shell::Outcome confirmChoice(bool yes);
   void refreshMap();
   std::span<const std::string> portraitMenuLabels() const;
+  void ensurePortraitMenuBackdrop(LevelLayout viewport, int rowCount, bool confirming,
+                                  shell::Screen backdropScreen) const;
   Image composePortraitMenu(LevelLayout viewport) const;
+  std::optional<std::size_t> pickMapNode(int x, int y, LevelLayout viewport) const;
   int menuRowAt(int x, int y, LevelLayout viewport) const;
   shell::Frontend state_;
   SoundMenu soundMenu_;
@@ -117,10 +124,18 @@ class FrontendSession {
   Image menuBackdrop_, confirmBackdrop_;
   mutable Image portraitBackdrop_;
   mutable shell::Screen portraitBackdropScreen_ = shell::Screen::Menu;
+  mutable std::uint64_t portraitMapRevision_ = 0;
+  mutable std::uint64_t portraitBackdropRevision_ = 0;
+  mutable Image portraitPage_;
+  mutable shell::Screen portraitPageScreen_ = shell::Screen::Menu;
+  mutable int portraitPageWidth_ = 0, portraitPageHeight_ = 0, portraitPageFocus_ = -1;
+  mutable std::uint64_t portraitPageResultsRev_ = 0, portraitPageMapRev_ = 0, portraitPageRevision_ = 0;
   mutable Image confirm_;
   Image languageImage_;
   Image mapImage_;
   mutable int confirmImageFocus_ = 0;
+  mutable std::uint64_t menuRevision_ = 0, confirmRevision_ = 0;
+  std::uint64_t mapRevision_ = 0, resultsRevision_ = 0;
   std::vector<std::string> menuLabels_;
   std::array<std::string, 2> confirmLabels_;
   std::array<std::string, 1> languageLabels_;

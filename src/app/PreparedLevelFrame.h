@@ -1,0 +1,533 @@
+#pragma once
+
+#include "app/BackdropScene.h"
+#include "app/FrameProfile.h"
+#include "app/LevelLayout.h"
+#include "app/PreparedLevelLayers.h"
+#include "app/RasterRows.h"
+#include "app/TubeScene.h"
+
+#include <cmath>
+#include <limits>
+#include <memory>
+#include <utility>
+#include <vector>
+
+namespace webo::app {
+
+enum class LevelScenePass {
+  Primary, LegacyUnattributed, Tube, TubeBeforeRoute, EarlyActors, TubeRoute,
+  GadgetEffects, Pipes, Fluid, Secondary, CounterGates, BlueSky, CompleteDrowningDepth,
+  ExplosionMarks, Actors, Particles, TeleportEffects
+};
+
+// Geometry and material handles are valid for the owning level leg. Each
+// pass names its draw payload and the operation on the scene or auxiliary depth.
+struct PreparedLevelScene {
+  CameraBasis camera;
+  LevelLayout layout{};
+  std::vector<LevelScenePass> passes;
+  mutable std::shared_ptr<const BackdropScene::PreparedStage> primary;
+  mutable BackdropScene::PreparedStage legacy, gadgetEffects, pipes, secondary, teleportEffects;
+  mutable BackdropScene::PreparedStage fluid;
+  mutable std::shared_ptr<const TubeScene::PreparedTube> tube;
+  const std::vector<ResidentPrimaryTriangle>* residentPrimary = nullptr;
+  const ResidentFluid* residentFluid = nullptr;
+  std::vector<BackdropScene::FluidGateState> residentFluidStates;
+  bool hasResidentFluidState = false;
+  // Legacy, GadgetEffect, FluidPipe and TeleportEffect meshes in world space.
+  std::array<const ResidentStageMeshes*, 5> residentStages{};
+  // Poses of the animated nodes in each resident stage, rebuilt every frame.
+  std::array<std::vector<ResidentNode>, 5> residentNodes;
+  mutable bool cpuStagesComplete = false;
+  std::optional<TubeScene::ResidentRoute> residentTube;
+  mutable std::function<void(const PreparedLevelScene&, bool includeTube)> prepareCpuGeometry;
+  // Software and queries draw these camera-projected triangles; the hardware path uses the world-space quads
+  // instead and fills the triangles only when ensureCpuGeometry materializes them.
+  mutable std::vector<PreparedSceneTriangle> counterGates, explosionMarks;
+  bool residentQuads = false;
+  std::vector<ResidentQuad> residentCounterGates, residentDecals;
+  TubeScene::PreparedActors actors;
+  std::vector<PreparedHatchQuery> hatchQueries;
+  TubeScene::PreparedParticles particles;
+  bool trackHighlights = false;
+  bool cachePose = false;
+  bool cacheTube = false;
+  bool hasPipes = false;
+  bool hasFluidDrowning = false;
+
+  void ensureCpuGeometry(bool includeTube = true) const {
+    if (!prepareCpuGeometry) return;
+    if (includeTube) {
+      const auto prepare = std::exchange(prepareCpuGeometry, {});
+      prepare(*this, true);
+    } else {
+      prepareCpuGeometry(*this, false);
+    }
+  }
+};
+
+inline std::vector<LevelScenePass> prepareLevelPassOrder(bool drawActors, bool actorsBeforeRoute,
+                                                         bool blueSky, bool fluidDrowning) {
+  using Pass = LevelScenePass;
+  std::vector<Pass> passes;
+  passes.reserve(15);
+  passes.insert(passes.end(), {Pass::Primary, Pass::LegacyUnattributed});
+  if (actorsBeforeRoute) {
+    // The diagnostic actor draw splits the tube at PreparedTube::beforeRoute.
+    passes.insert(passes.end(), {Pass::TubeBeforeRoute, Pass::EarlyActors, Pass::TubeRoute});
+  } else {
+    passes.push_back(Pass::Tube);
+  }
+  passes.insert(passes.end(), {Pass::GadgetEffects, Pass::Pipes, Pass::Fluid,
+                               Pass::Secondary, Pass::CounterGates});
+  if (blueSky) passes.push_back(Pass::BlueSky);
+  if (fluidDrowning) passes.push_back(Pass::CompleteDrowningDepth);
+  passes.push_back(Pass::ExplosionMarks);
+  if (drawActors && !actorsBeforeRoute) passes.push_back(Pass::Actors);
+  passes.insert(passes.end(), {Pass::Particles, Pass::TeleportEffects});
+  return passes;
+}
+
+struct PreparedLevelFrame {
+  PreparedLevelScene scene;
+  PreparedLevelLayers layers;
+};
+
+inline void rasterizeResidentRegion(Raster& target, const PreparedLevelScene& frame, PickBox box,
+                                    std::span<double> pipeDepth, bool includeActors, Image* actorScratch) {
+  BackdropStats stats;
+  const auto& camera = frame.camera;
+  if (frame.residentPrimary)
+    BackdropScene::rasterizeResidentStageRegion(target, camera, box, *frame.residentPrimary, {});
+  else if (frame.primary)
+    BackdropScene::drawStage(target, *frame.primary, stats);
+
+  if (frame.residentStages[0])
+    BackdropScene::rasterizeResidentStageRegion(target, camera, box,
+        frame.residentStages[0]->triangles, frame.residentNodes[0]);
+  else
+    BackdropScene::drawStage(target, frame.legacy, stats);
+
+  if (frame.tube) TubeScene::drawTube(target, *frame.tube);
+  else if (frame.residentTube)
+    frame.residentTube->tube->drawResidentRouteDepth(target, camera, *frame.residentTube);
+
+  if (frame.residentStages[1])
+    BackdropScene::rasterizeResidentStageRegion(target, camera, box,
+        frame.residentStages[1]->triangles, frame.residentNodes[1]);
+  else
+    BackdropScene::drawStage(target, frame.gadgetEffects, stats);
+
+  if (frame.residentStages[2])
+    BackdropScene::rasterizeResidentStageRegion(target, camera, box,
+        frame.residentStages[2]->triangles, frame.residentNodes[2], pipeDepth);
+  else
+    BackdropScene::drawStage(target, frame.pipes, stats, nullptr, pipeDepth);
+
+  if (frame.residentFluid)
+    BackdropScene::rasterizeResidentFluidRegion(target, camera, box, *frame.residentFluid,
+        frame.residentFluidStates, frame.hasResidentFluidState);
+  else
+    BackdropScene::drawStage(target, frame.fluid, stats);
+
+  if (frame.residentStages[4] && frame.secondary.residentMeshes)
+    BackdropScene::rasterizeResidentSecondaryRegion(target, camera, box,
+        *frame.residentStages[4], frame.residentNodes[4], frame.secondary);
+  else
+    BackdropScene::drawStage(target, frame.secondary, stats);
+
+  if (frame.residentQuads)
+    BackdropScene::rasterizeResidentQuadsRegion(target, camera, box, frame.residentCounterGates);
+  else
+    TubeScene::drawSceneTriangles(target, frame.counterGates);
+
+  if (includeActors && !frame.actors.draws.empty()) {
+    for (const auto& actor : frame.actors.draws) {
+      if (actor.hasAttachment && actor.attachment.empty() && actorSpriteIntersects(actor.bounds, box)) {
+        TubeScene::materializeBuilderBricks(camera, frame.actors);
+        break;
+      }
+    }
+    TubeScene::drawActors(target, camera, frame.actors, {}, pipeDepth, actorScratch);
+  }
+}
+
+inline constexpr std::array<std::uint8_t, 3> kBlueSkyRgb{4, 8, 24};
+
+inline void fillBlueSky(Raster& target) {
+  // One Way Ticket fills untouched black after water blends over its clear.
+  auto& rgb = target.mutableFramebuffer().rgb;
+  const auto& depth = target.depthBuffer();
+  for (std::size_t p = 0; p < depth.size(); ++p) {
+    const auto i = 3 * p;
+    if (depth[p] != std::numeric_limits<double>::infinity() ||
+        rgb[i] != 0 || rgb[i+1] != 0 || rgb[i+2] != 0) continue;
+    std::copy(kBlueSkyRgb.begin(), kBlueSkyRgb.end(), rgb.begin() + i);
+  }
+}
+
+inline void patchDrowningDepth(std::span<double> beforeFluid, std::span<const double> afterFluid,
+                               std::span<const double> completedScene) {
+  // Later opaque scenery can occlude the additive swimmer through water.
+  for (std::size_t i = 0; i < completedScene.size(); ++i)
+    if (completedScene[i] != afterFluid[i]) beforeFluid[i] = completedScene[i];
+}
+
+// The software consumer owns its cache and intermediate depth planes. All
+// simulation, clocks, RNG and audio stay outside this object.
+class SoftwareLevelRaster {
+ public:
+  void draw(Raster& target, const PreparedLevelScene& frame, BackdropStats& stats,
+      const SceneRasterObserver* primaryObserver = nullptr,
+      const SceneRasterObserver* secondaryObserver = nullptr, Image* actorScratch = nullptr) {
+    frame.ensureCpuGeometry();
+    const auto& camera = frame.camera;
+    const bool clipped = target.clip().has_value();
+    pipeDepth_.clear();
+    drowningDepth_.clear();
+    using Pass = LevelScenePass;
+    for (const auto pass : frame.passes) {
+      switch (pass) {
+        case Pass::Primary:
+          target.trackSceneHighlights(false);
+          if (!clipped && frame.primary && primary_.draws == frame.primary && !primaryObserver) {
+            target = *primary_.raster;
+            stats = primary_.stats;
+            break;
+          }
+          target.clear(0, 0, 0);
+          if (frame.primary) {
+            BackdropScene::drawStage(target, *frame.primary, stats, primaryObserver);
+            if (!clipped && frame.cachePose && !primaryObserver) {
+              primary_.draws = frame.primary;
+              primary_.raster = target;
+              primary_.stats = stats;
+            }
+          }
+          break;
+        case Pass::LegacyUnattributed:
+          target.trackSceneHighlights(frame.trackHighlights && !clipped);
+          BackdropScene::drawStage(target, frame.legacy, stats);
+          break;
+        case Pass::Tube:
+          drawTubePass(target, frame);
+          break;
+        case Pass::TubeBeforeRoute:
+          target.setDepthEnabled(frame.tube->depthTest);
+          for (const auto& t : std::span(frame.tube->triangles).first(frame.tube->beforeRoute)) t.draw(target);
+          break;
+        case Pass::EarlyActors:
+          TubeScene::drawActors(target, camera, frame.actors);
+          break;
+        case Pass::TubeRoute:
+          for (const auto& t : std::span(frame.tube->triangles).subspan(frame.tube->beforeRoute)) t.draw(target);
+          break;
+        case Pass::GadgetEffects:
+          BackdropScene::drawStage(target, frame.gadgetEffects, stats);
+          break;
+        case Pass::Pipes:
+          if (frame.hasPipes)
+            pipeDepth_.assign(target.depthBuffer().size(), std::numeric_limits<double>::infinity());
+          BackdropScene::drawStage(target, frame.pipes, stats, nullptr, pipeDepth_);
+          break;
+        case Pass::Fluid:
+          if (frame.hasFluidDrowning && !clipped) drowningDepth_ = target.depthBuffer();
+          BackdropScene::drawStage(target, frame.fluid, stats);
+          if (frame.hasFluidDrowning && !clipped) afterFluidDepth_ = target.depthBuffer();
+          break;
+        case Pass::Secondary:
+          BackdropScene::drawStage(target, frame.secondary, stats, secondaryObserver);
+          break;
+        case Pass::CounterGates:
+          TubeScene::drawSceneTriangles(target, frame.counterGates);
+          break;
+        case Pass::BlueSky:
+          if (!clipped) fillBlueSky(target);
+          break;
+        case Pass::CompleteDrowningDepth:
+          patchDrowningDepth(drowningDepth_, afterFluidDepth_, target.depthBuffer());
+          break;
+        case Pass::ExplosionMarks:
+          TubeScene::drawSceneTriangles(target, frame.explosionMarks);
+          break;
+        case Pass::Actors:
+          TubeScene::drawActors(target, camera, frame.actors, drowningDepth_, pipeDepth_, actorScratch);
+          break;
+        case Pass::Particles:
+          TubeScene::drawParticles(target, camera, frame.particles, pipeDepth_);
+          break;
+        case Pass::TeleportEffects:
+          BackdropScene::drawStage(target, frame.teleportEffects, stats);
+          break;
+      }
+    }
+  }
+
+  std::span<const double> drowningDepth() const { return drowningDepth_; }
+  std::span<const double> pipeDepth() const { return pipeDepth_; }
+
+ private:
+  void drawTubePass(Raster& target, const PreparedLevelScene& frame) {
+    const auto& camera = frame.camera;
+    if (!frame.cacheTube || target.clip()) {
+      TubeScene::drawTube(target, *frame.tube);
+    } else if (tube_.draws == frame.tube) {
+      target.compositeOpaque(*tube_.raster);
+    } else if (!frame.cachePose) {
+      drawTubeBatch(target, frame);
+    } else {
+      if (!tube_.raster || tube_.raster->framebuffer().width != camera.width ||
+          tube_.raster->framebuffer().height != camera.height)
+        tube_.raster.emplace(camera.width, camera.height);
+      tube_.raster->trackSceneHighlights(frame.trackHighlights);
+      tube_.raster->clear(0, 0, 0);
+      tube_.raster->resetDrawCounts();
+      drawTubeBatch(*tube_.raster, frame);
+      tube_.draws = frame.tube;
+      target.compositeOpaque(*tube_.raster);
+    }
+  }
+
+  static void drawTubeBatch(Raster& target, const PreparedLevelScene& frame) {
+    detail::RasterCommandBatch batch(frame.camera.height);
+    TubeScene::drawTube(target, *frame.tube);
+    profile::Scope rasterTime(profile::TubeRaster);
+    batch.flush();
+  }
+
+  struct {
+    std::shared_ptr<const BackdropScene::PreparedStage> draws;
+    std::optional<Raster> raster;
+    BackdropStats stats;
+  } primary_;
+  struct {
+    std::shared_ptr<const TubeScene::PreparedTube> draws;
+    std::optional<Raster> raster;
+  } tube_;
+  std::vector<double> pipeDepth_, drowningDepth_, afterFluidDepth_;
+};
+
+// Native GL queries keep the completed frame's prepared inputs. Sample only
+// the projected query rectangle for mesh bounds, in original screen coordinates.
+class NativeLevelQueries {
+ public:
+  void nextFrame() {
+    fullReady_ = false;
+    hatches_.reset();
+  }
+
+  bool prepareActorMark(std::vector<HoverFragment>& fragments, const TubeScene& tube,
+      const PreparedLevelScene& frame, std::size_t actor) {
+    profile::QueryScope time(profile::ActorHighlight);
+    const auto& actors = frame.actors;
+    const auto draw = std::ranges::find(actors.draws, actor, &TubeScene::PreparedActors::Actor::owner);
+    if (!actors.physical || draw == actors.draws.end()) return false;
+    const auto& p = draw->body.placement;
+    const auto bound = [](double value, int limit) {
+      return int(std::clamp(std::ceil(value), 0.0, double(limit)));
+    };
+    const PickBox box{bound(p.left, frame.camera.width), bound(p.top, frame.camera.height),
+                      bound(p.right, frame.camera.width), bound(p.bottom, frame.camera.height)};
+    if (box.left >= box.right || box.top >= box.bottom) return false;
+
+    // A swimmer's body visibility gates its bubbles, which can extend beyond
+    // the sampled rectangle. Preserve the full software pass in that case.
+    const bool swimmerInBox = frame.hasFluidDrowning &&
+        std::ranges::any_of(actors.draws, [&](const auto& candidate) {
+          return candidate.drowning && (actorSpriteIntersects(candidate.bounds, box) ||
+              std::ranges::any_of(candidate.bubbles, [&](const auto& bubble) {
+                return actorSpriteIntersects(bubble.sprite.placement, box);
+              }));
+        });
+    if (fullReady_ || swimmerInBox) {
+      const auto& target = full(frame);
+      return tube.prepareHoveredWalker(fragments, actor, frame.camera, actors, target,
+                                       software_.drowningDepth(), software_.pipeDepth(), &actorScratch_);
+    }
+    auto& target = region(frame, box);
+    detail::ScopedSerialRaster serial(true);
+    if (hasResidentScene(frame)) {
+      target.clear(0, 0, 0);
+      if (frame.hasPipes)
+        pipeDepth_.assign(target.depthBuffer().size(), std::numeric_limits<double>::infinity());
+      else
+        pipeDepth_.clear();
+      rasterizeResidentRegion(target, frame, box, pipeDepth_, true, &actorScratch_);
+      return tube.prepareHoveredWalker(fragments, actor, frame.camera, actors, target,
+                                       {}, pipeDepth_, &actorScratch_);
+    }
+    BackdropStats stats;
+    clippedSoftware_.draw(target, frame, stats, nullptr, nullptr, &actorScratch_);
+    return tube.prepareHoveredWalker(fragments, actor, frame.camera, actors, target,
+                                     clippedSoftware_.drowningDepth(), clippedSoftware_.pipeDepth(), &actorScratch_);
+  }
+
+  const Raster& full(const PreparedLevelScene& frame) {
+    if (!fullReady_) {
+      fit(full_, frame.camera);
+      detail::ScopedSerialRaster serial(true);
+      BackdropStats stats;
+      software_.draw(*full_, frame, stats);
+      fullReady_ = true;
+    }
+    return *full_;
+  }
+
+  std::vector<HatchHoverTarget> bounds(const PreparedLevelScene& frame,
+      std::span<const PreparedHatchQuery> queries, std::optional<std::pair<int, int>> pointer) {
+    std::vector<HatchHoverTarget> targets;
+    for (const auto& query : queries) {
+      const auto box = query.bounds(frame.camera);
+      if (box.left >= box.right || box.top >= box.bottom ||
+          (pointer && !pointerOverSceneBounds(pointer->first, pointer->second,
+                                             box.left, box.top, box.right, box.bottom))) continue;
+      const auto& raster = fullReady_ ? *full_ : depthRegion(frame, box);
+      auto visible = BackdropScene::hatchHoverTargets(frame.camera, raster, std::span(&query, 1));
+      targets.insert(targets.end(), visible.begin(), visible.end());
+    }
+    return targets;
+  }
+
+  std::vector<HatchHoverTarget> hatches(const PreparedLevelScene& frame,
+      std::optional<std::pair<int, int>> pointer) {
+    profile::QueryScope time(profile::HatchQueries);
+    if (!hatches_ && !pointer) hatches_ = bounds(frame, frame.hatchQueries, std::nullopt);
+    if (hatches_) return *hatches_;
+    return bounds(frame, frame.hatchQueries, pointer);
+  }
+
+ private:
+  static void fit(std::optional<Raster>& target, const CameraBasis& camera) {
+    if (!target || target->framebuffer().width != camera.width || target->framebuffer().height != camera.height)
+      target.emplace(camera.width, camera.height);
+  }
+
+  Raster& region(const PreparedLevelScene& frame, PickBox box) {
+    fit(region_, frame.camera);
+    region_->setDepthQueryClip(box);
+    region_->setDepthEnabled(true);
+    return *region_;
+  }
+
+  static bool hasResidentScene(const PreparedLevelScene& frame) {
+    return frame.residentPrimary || frame.residentTube || frame.residentFluid || frame.residentQuads ||
+           std::ranges::any_of(frame.residentStages, [](const auto* m) { return m != nullptr; });
+  }
+
+  const Raster& depthRegion(const PreparedLevelScene& frame, PickBox box) {
+    if (hasResidentScene(frame)) {
+      auto& target = region(frame, box);
+      target.clear(0, 0, 0);
+      rasterizeResidentRegion(target, frame, box, {}, false, nullptr);
+      return target;
+    }
+    frame.ensureCpuGeometry(false);
+    auto& target = region(frame, box);
+    target.clear(0, 0, 0);
+    BackdropStats stats;
+    const auto draw = [&](const BackdropScene::PreparedStage& stage) {
+      BackdropScene::drawStage(target, stage, stats);
+    };
+    if (frame.primary) draw(*frame.primary);
+    draw(frame.legacy);
+    if (frame.tube) TubeScene::drawTube(target, *frame.tube);
+    else if (frame.residentTube)
+      frame.residentTube->tube->drawResidentRouteDepth(target, frame.camera, *frame.residentTube);
+    draw(frame.gadgetEffects);
+    draw(frame.pipes);
+    draw(frame.fluid);
+    draw(frame.secondary);
+    TubeScene::drawSceneTriangles(target, frame.counterGates);
+    return target;
+  }
+
+  std::optional<Raster> region_, full_;
+  std::optional<std::vector<HatchHoverTarget>> hatches_;
+  SoftwareLevelRaster software_, clippedSoftware_;
+  Image actorScratch_;
+  std::vector<double> pipeDepth_;
+  bool fullReady_ = false;
+};
+
+inline Image sceneImage(const Framebuffer& fb) {
+  Image image;
+  image.width = fb.width;
+  image.height = fb.height;
+  image.rgba.resize(static_cast<std::size_t>(fb.width) * fb.height * 4);
+  for (std::size_t i = 0, n = image.pixelCount(); i < n; ++i) {
+    image.rgba[i * 4] = fb.rgb[i * 3];
+    image.rgba[i * 4 + 1] = fb.rgb[i * 3 + 1];
+    image.rgba[i * 4 + 2] = fb.rgb[i * 3 + 2];
+    image.rgba[i * 4 + 3] = 255;
+  }
+  return image;
+}
+
+// Software query token. The leg keeps its target alive and untouched through
+// event dispatch, including when preparation and materialization were deferred.
+class DisplayedFrameQueries {
+ public:
+  using Point = std::function<std::pair<std::size_t, double>(int, int)>;
+  DisplayedFrameQueries(CameraBasis camera, const Raster& raster)
+      : camera_(std::move(camera)), raster_(&raster) {}
+  DisplayedFrameQueries(CameraBasis camera, Point point)
+      : camera_(std::move(camera)), point_(std::move(point)) {}
+
+  void setSceneResults(std::vector<std::optional<ActorSpritePlacement>> actors,
+                       std::vector<HatchHoverTarget> hatches) {
+    actors_ = std::move(actors);
+    hatches_ = std::move(hatches);
+    sceneResultsReady_ = true;
+  }
+  bool sceneResultsReady() const { return sceneResultsReady_; }
+
+  void useSoftwareRaster(const Raster& raster) {
+    raster_ = &raster;
+    point_ = {};
+    sceneResultsReady_ = false;
+    image_ = {};
+  }
+
+  const CameraBasis& camera() const { return camera_; }
+  std::span<const std::optional<ActorSpritePlacement>> actorBoxes() const { return actors_; }
+  std::span<const HatchHoverTarget> hatches() const { return hatches_; }
+  std::size_t actorOwnerAt(int x, int y) const {
+    if (!pointerOverSceneBounds(x, y, 0, 0, camera_.width, camera_.height)) return ActorDepth::noOwner;
+    if (point_) return point_(x, y).first;
+    return raster_->actorDepth().ownerAt(std::size_t(y) * camera_.width + x);
+  }
+  std::optional<double> pointDepth(int x, int y) const {
+    if (x < 0 || y < 0 || x >= camera_.width || y >= camera_.height) return std::nullopt;
+    if (point_) return point_(x, y).second;
+    const auto pixel = std::size_t(y) * camera_.width + x;
+    const auto actor = raster_->actorDepth().depthAt(pixel);
+    return std::isfinite(actor) ? actor : raster_->depthBuffer()[pixel];
+  }
+  const Image& composedImage() const {
+    if (image_.empty() && raster_) {
+      image_ = sceneImage(raster_->framebuffer());
+      if (layers_) layers_->draw(image_, raster_->depthBuffer());
+    }
+    return image_;
+  }
+  void setLayers(const PreparedLevelLayers& layers) {
+    layers_ = &layers;
+    image_ = {};
+  }
+  // Automation holds a reference to this storage before it requests pixels.
+  const Image& imageStorage() const { return image_; }
+  void setImage(Image image) { image_ = std::move(image); }
+
+ private:
+  CameraBasis camera_;
+  const Raster* raster_ = nullptr;
+  Point point_;
+  std::vector<std::optional<ActorSpritePlacement>> actors_;
+  std::vector<HatchHoverTarget> hatches_;
+  bool sceneResultsReady_ = false;
+  const PreparedLevelLayers* layers_ = nullptr;
+  mutable Image image_;
+};
+
+}  // namespace webo::app

@@ -1,10 +1,11 @@
 // Provisional clone ownership shares one window across connected play.
-// Standalone callers own their window. Textures are local to each leg.
+// Standalone callers own their window. SDL textures are local to each leg.
 // Native HWND and device continuity across legs are unresolved.
 #pragma once
 
 #if defined(WEBOLUTION_HAVE_SDL2) && WEBOLUTION_HAVE_SDL2
 #include <SDL.h>
+#include "app/PresentationBackend.h"
 #include "app/SdlShutdown.hpp"
 #include "app/LevelLayout.h"
 #include "app/TouchInput.h"
@@ -13,6 +14,7 @@
 #include "web/Browser.h"
 #endif
 #include <cmath>
+#include <cstdio>
 #include <expected>
 #include <optional>
 #include <string>
@@ -38,8 +40,9 @@ inline int touchPixel(double position) { return static_cast<int>(std::floor(posi
 
 #ifdef __EMSCRIPTEN__
 inline LevelLayout webCanvasLayout(bool allowPortrait) {
-  const int height = web::layoutPortraitCanvas(allowPortrait, kPortraitWidth);
-  return {height ? std::max(kMinPortraitHeight, height) : 0};
+  int cssWidth = 0;
+  const int height = web::layoutPortraitCanvas(allowPortrait, kPortraitWidth, &cssWidth);
+  return {height ? std::max(kMinPortraitHeight, height) : 0, height ? cssWidth : 0};
 }
 #endif
 
@@ -57,8 +60,14 @@ inline SDL_Event touchButton(Uint32 type, TouchPoint point, Uint32 timestamp) {
 class SdlWindow {
  public:
   explicit SdlWindow(int choice = 1, int runOverride = 0,
-                     void (*setIcon)(SDL_Window*) = nullptr)
-      : choice_(choice), runOverride_(runOverride), setIcon_(setIcon) {
+                     void (*setIcon)(SDL_Window*) = nullptr,
+                     RendererChoice requested = RendererChoice::Software,
+                     CreateGlPresenter createGl = nullptr,
+                     const GlFrameComparison* comparison = nullptr,
+                     bool useRequestedProfileScale = false, bool exactGl = false)
+      : choice_(choice), runOverride_(runOverride), setIcon_(setIcon),
+        requested_(requested), createGl_(createGl), comparison_(comparison),
+        useRequestedProfileScale_(useRequestedProfileScale), exactGl_(exactGl) {
 #ifndef __EMSCRIPTEN__
     scale_ = desktopWindowScale(windowScaleChoice(choice, runOverride), 0);
 #endif
@@ -67,12 +76,13 @@ class SdlWindow {
   SdlWindow& operator=(const SdlWindow&) = delete;
   ~SdlWindow() {
     if (renderer_) SDL_DestroyRenderer(renderer_);
-    if (window_) SDL_DestroyWindow(window_);
+    if (gl_) gl_.reset();
+    else if (window_) SDL_DestroyWindow(window_);
     if (initialized_) quitWindowSubsystems();
   }
   std::expected<void, std::string> ensure(
-      const char* title = "Lemmings Webolution " WEBOLUTION_VERSION_STRING) {
-    if (renderer_) return {};
+      const char* title = "Lemmings Webolution " WEBOLUTION_VERSION_STRING, bool show = true) {
+    if (renderer_ || gl_) return {};
     if (choice_ < 0 || choice_ > kMaxFixedWindowScale || runOverride_ < 0 ||
         runOverride_ > kMaxFixedWindowScale)
       return std::unexpected("window scale must be 0, 1, 2 or 3");
@@ -87,35 +97,115 @@ class SdlWindow {
       SDL_EventState(SDL_MOUSEWHEEL, SDL_IGNORE);
 #endif
     }
-    if (!window_) {
 #ifdef __EMSCRIPTEN__
-      constexpr bool desktop = false;
-      const int initialScale = 1;
-      const auto flags = SDL_WINDOW_SHOWN;
+    constexpr bool desktop = false;
+    const int initialScale = 1;
 #else
-      const bool desktop = hasDesktop();
-      const int initialScale = desktop ? 1 : scale_;
-      const auto flags = desktop ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN;
+    const bool desktop = hasDesktop();
+    const int initialScale = desktop ? 1 : scale_;
 #endif
-      window_ = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-          kGameWidth * initialScale, kGameHeight * initialScale, flags);
-      if (!window_) return error("SDL_CreateWindow");
+    const int width = kGameWidth * initialScale, height = kGameHeight * initialScale;
+    const auto configureWindow = [&] {
       if (desktop && setIcon_) setIcon_(window_);
       applyWindowScale();
-      if (desktop) SDL_ShowWindow(window_);
+      if (desktop && show) SDL_ShowWindow(window_);
+    };
+    std::string glFailure;
+    if (requested_ != RendererChoice::Software) {
+      int glScale = initialScale;
+#ifndef __EMSCRIPTEN__
+      if (desktop) {
+        SDL_Rect usable{};
+        if (SDL_GetDisplayUsableBounds(0, &usable) == 0) {
+          // Start at the expected client size. configureWindow checks actual
+          // borders and display placement before the first present.
+          glScale = desktopWindowScale(windowScaleChoice(choice_, runOverride_),
+              largestFittingWindowScale(usable.w, usable.h - 32));
+        }
+        if (useRequestedProfileScale_ && runOverride_) glScale = runOverride_;
+      }
+#endif
+      auto result = createGl_ ? createGl_(title, kGameWidth * glScale, kGameHeight * glScale, desktop || !show) :
+          std::expected<std::unique_ptr<GlPresenter>, std::string>(
+              std::unexpected("OpenGL presentation is unavailable in this build"));
+      if (result) {
+        gl_ = std::move(*result);
+        gl_->setExactPageComposition(exactGl_ || hasGlComparison());
+        window_ = gl_->window();
+        configureWindow();
+        logBackend("gl", gl_->description());
+        return {};
+      }
+      glFailure = std::move(result.error());
+      bool fallback = requested_ == RendererChoice::Auto;
+#ifdef __EMSCRIPTEN__
+      fallback = fallback || createGl_;  // The browser Start choice always allows fallback.
+#endif
+      if (!fallback) {
+        logBackend("none", glFailure);
+        return std::unexpected(std::move(glFailure));
+      }
     }
-    // Scale the final texture on the GPU when available. Headless
-    // drivers use the software fallback. The renderer choice is scale-independent.
-    renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_ACCELERATED);
+    if (!window_) {
+      const auto flags = desktop ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN;
+      window_ = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+                                 width, height, flags);
+      if (!window_) return error("SDL_CreateWindow");
+      configureWindow();
+    }
+    // Explicit software can use SDL's accelerated scaler. After a failed
+    // GL attempt, SDL must also create the window surface without a GPU.
+    if (glFailure.empty()) {
+      renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_ACCELERATED);
+    }
+#ifndef __EMSCRIPTEN__
+    else {
+      SDL_SetHintWithPriority(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0", SDL_HINT_OVERRIDE);
+    }
+#endif
     if (!renderer_) renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_SOFTWARE);
     if (!renderer_) return error("SDL_CreateRenderer");
+    logBackend("software", glFailure);
     return {};
   }
+  SDL_Window* window() const { return window_; }
   SDL_Renderer* renderer() const { return renderer_; }
+  // The presenter retains window ownership across a switch to software.
+  bool usesGl() const { return bool(gl_); }
+  bool gpuActive() const { return gl_ && gl_->gpuActive(); }
+  bool glContextLost() const { return gl_ && gl_->contextLost(); }
+  std::expected<bool, std::string> fallbackToSoftware(std::string_view reason = {}) {
+#ifndef __EMSCRIPTEN__
+    if (requested_ != RendererChoice::Auto) return false;
+#endif
+    if (gl_) return gl_->fallbackToSoftware(reason);
+    return false;
+  }
+  GlPresenter* glCompositor() const {
+    return gl_ && gl_->gpuComposition() ? gl_.get() : nullptr;
+  }
+  bool hasGlComparison() const { return comparison_ && comparison_->checkpoint && comparison_->compare; }
+  bool compareGlFrame(shell::Screen screen, int frame) const {
+    return hasGlComparison() && comparison_->checkpoint(screen, frame);
+  }
+  void reportGlFrame(shell::Screen screen, int frame, const Image& cpu, const Image& gpu) const {
+    comparison_->compare(screen, frame, cpu, gpu);
+  }
+  std::expected<void, std::string> presentGl(
+      const Image& image, shell::Screen screen, int frame, Image* shot = nullptr) {
+    const bool compare = gl_->gpuActive() && comparison_ && comparison_->checkpoint && comparison_->compare &&
+                         comparison_->checkpoint(screen, frame);
+    Image comparisonImage;
+    auto* readback = shot ? shot : (compare ? &comparisonImage : nullptr);
+    if (auto presented = gl_->present(image, readback); !presented) return presented;
+    if (compare && gl_->gpuActive()) comparison_->compare(screen, frame, image, *readback);
+    return {};
+  }
   int scale() const { return scale_; }
 #ifdef __EMSCRIPTEN__
   void setWebViewport(LevelLayout layout) {
     SDL_SetWindowSize(window_, layout.width(), layout.height());
+    if (gl_) gl_->setViewport(layout.width(), layout.height());
   }
 #endif
   void updateWindowScale(std::optional<int> choice, bool displayChanged = false) {
@@ -208,7 +298,10 @@ class SdlWindow {
     web::setCanvasScale(choice);
 #else
     const auto area = desktopArea();
-    scale_ = desktopWindowScale(choice, area ? area->largestScale() : 0);
+    // The profiling protocol measures the real 3x drawable on desktops
+    // whose usable area is slightly shorter than a 1440-pixel client.
+    scale_ = useRequestedProfileScale_ && runOverride_ ? runOverride_ :
+        desktopWindowScale(choice, area ? area->largestScale() : 0);
     const int width = kGameWidth * scale_, height = kGameHeight * scale_;
     int currentWidth, currentHeight;
     SDL_GetWindowSize(window_, &currentWidth, &currentHeight);
@@ -231,13 +324,25 @@ class SdlWindow {
   static std::unexpected<std::string> error(const char* action) {
     return std::unexpected(std::string(action) + ": " + SDL_GetError());
   }
+  void logBackend(const char* actual, const std::string& details) const {
+    const char* requested = requested_ == RendererChoice::Auto ? "auto" :
+                            requested_ == RendererChoice::Gl ? "gl" : "software";
+    std::fprintf(stderr, "renderer: requested=%s actual=%s%s%s\n", requested, actual,
+                 details.empty() ? "" : "; ", details.c_str());
+  }
   bool initialized_ = false;
   bool receivedTouch_ = false;
   int choice_, runOverride_;
   void (*setIcon_)(SDL_Window*);
+  RendererChoice requested_;
+  CreateGlPresenter createGl_;
+  const GlFrameComparison* comparison_;
+  [[maybe_unused]] bool useRequestedProfileScale_;
+  bool exactGl_;
   int scale_ = 1;
   SDL_Window* window_ = nullptr;
   SDL_Renderer* renderer_ = nullptr;
+  std::unique_ptr<GlPresenter> gl_;
 };
 }  // namespace webo::app
 #endif

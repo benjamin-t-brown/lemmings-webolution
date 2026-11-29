@@ -24,6 +24,8 @@ using FrontendWindowObserver = std::function<void(const FrontendSession&, int)>;
 
 // Observe focus and button transitions before dispatching actions on either menu path.
 void updateFrontendCursorInput(FrontendSession& session, const SDL_Event& event);
+// Store the logical pointer shared by menu rendering and hit testing.
+bool updateFrontendPointer(FrontendSession& session, const SDL_Event& event, LevelLayout viewport);
 
 // Shared SDL input adapter while either caller owns sound page 9.
 void handleSoundOptionsInput(FrontendSession& session, const SDL_Event& event,

@@ -1,10 +1,12 @@
 #pragma once
 
 #include "Camera.h"
+#include "Pick.h"
 #include "assets/Bitmap.h"
 #include "assets/Sprite.h"
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <expected>
 #include <string>
@@ -19,7 +21,13 @@ struct ActorSpritePlacement {
   double top = 0.0;
   double right = 0.0;
   double bottom = 0.0;
+  bool operator==(const ActorSpritePlacement&) const = default;
 };
+
+inline bool actorSpriteIntersects(const ActorSpritePlacement& placement, const PickBox& box) {
+  return std::ceil(placement.left) < box.right && std::ceil(placement.right) > box.left &&
+         std::ceil(placement.top) < box.bottom && std::ceil(placement.bottom) > box.top;
+}
 
 // Provisional clone occlusion uses physical view Z. Undo the normalized
 // 0.0003 placement bias so thin walls and floors can hide the actor.

@@ -1,6 +1,7 @@
 #include "app/FrameProfile.h"
 #include "app/RasterRows.h"
 #include "app/FrameConsumption.h"
+#include "app/PreparedLevelFrame.h"
 #include "app/Replay.hpp"
 // Ordinary startup opens the connected frontend. Game data lookup also serves
 // diagnostics and replays, with --game-dir and WEBOLUTION_GAME_DIR taking precedence.
@@ -12,7 +13,7 @@
 // --window-scale  Override the saved presentation scale (1, 2 or 3).
 // --native        Render at 640x480.
 // --shot PNG      Save a single headless frame.
-// --window-shot PNG  Save the final CPU frame when --frames N is reached.
+// --window-shot PNG  Save the final logical frame when --frames N is reached.
 //                  SDL_VIDEODRIVER=dummy supports offscreen presentation.
 // --geom route    Draw 0x43A4EC's INN and three OUT passes. Other geometry
 //                  options expose the wall, surface, PolyList and cellmesh banks.
@@ -41,7 +42,6 @@
 #include "app/FrontendSession.h"
 #include "app/FrontendWindow.h"
 #include "app/BackdropScene.h"
-#include "app/SceneFrame.h"
 #include "app/CameraInput.h"
 #include "app/Pick.h"
 #include "app/RuntimePick.h"
@@ -73,6 +73,7 @@
 #include <cstdlib>
 #include <algorithm>
 #include <chrono>
+#include <charconv>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -92,6 +93,10 @@
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
 #include "app/SdlWindow.hpp"
+#ifdef WEBOLUTION_GL_SCENE
+#include "app/OpaqueSceneComparison.h"
+#include "app/HardwareLevelScene.h"
+#endif
 #ifdef WEBOLUTION_WINDOWS_ICON
 #include "app/WindowsWindowIcon.h"
 #endif
@@ -142,8 +147,18 @@ struct Args {
   fs::path gameDir;
   int frames = 0;
   bool framesSpecified = false;
+  std::optional<std::pair<int, int>> testPointer;
+  enum class ProfileMotion { Rest, Rotate, Fast };
+  std::optional<ProfileMotion> profileMotion;
+  bool invalidProfileInput = false;
   int windowScale = 0;  // omitted: use the saved choice in ordinary play
   bool invalidWindowScale = false;
+  app::RendererChoice renderer = app::RendererChoice::Software;
+  bool invalidRenderer = false;
+  bool glExact = false;
+  fs::path opaqueComparison;
+  std::vector<int> opaqueCheckpoints;
+  bool invalidOpaqueComparison = false;
   bool help = false;
   bool version = false;
   bool map = false;
@@ -173,12 +188,15 @@ struct Args {
 
 Args parseArgs(int argc, char** argv) {
   Args a;
-  // Bare startup, --game-dir, --no-audio, --window-scale and --record default
-  // to the frontend. Other tokens select diagnostics unless --frontend is explicit.
+  bool rendererSpecified = false;
+  // Startup options keep the frontend route. Diagnostics select their own route
+  // unless --frontend is explicit.
   bool defaultFrontend = true;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
-    if (arg != "--game-dir" && arg != "--no-audio" && arg != "--window-scale" && arg != "--record") defaultFrontend = false;
+    if (arg != "--game-dir" && arg != "--no-audio" && arg != "--window-scale" &&
+        arg != "--record" && arg != "--renderer" && arg != "--compare-opaque" &&
+        arg != "--compare-frame" && arg != "--gl-exact") defaultFrontend = false;
     const auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : std::string{}; };
     if (arg == "--help" || arg == "-h") a.help = true;
     else if (arg == "--version") a.version = true;
@@ -193,10 +211,51 @@ Args parseArgs(int argc, char** argv) {
     else if (arg == "--shot") a.shot = next();
     else if (arg == "--window-shot") a.windowShot = next();
     else if (arg == "--frames") { a.framesSpecified = true; a.frames = std::atoi(next().c_str()); }
+    else if (arg == "--pointer") {
+      const auto value = next();
+      const auto split = value.find(',');
+      int x = -1, y = -1;
+      const auto parse = [](std::string_view s, int& n) {
+        const auto result = std::from_chars(s.data(), s.data() + s.size(), n);
+        return result.ec == std::errc{} && result.ptr == s.data() + s.size();
+      };
+      if (split == std::string::npos || !parse(std::string_view(value).substr(0, split), x) ||
+          !parse(std::string_view(value).substr(split + 1), y) || x < 0 || x >= 640 || y < 0 || y >= 480)
+        a.invalidProfileInput = true;
+      else a.testPointer = std::pair{x, y};
+    }
+    else if (arg == "--profile-motion") {
+      const auto value = next();
+      if (value == "rest") a.profileMotion = Args::ProfileMotion::Rest;
+      else if (value == "rotate") a.profileMotion = Args::ProfileMotion::Rotate;
+      else if (value == "fast") a.profileMotion = Args::ProfileMotion::Fast;
+      else a.invalidProfileInput = true;
+    }
     else if (arg == "--window-scale") {
       const auto value = next();
       if (value == "1" || value == "2" || value == "3") a.windowScale = value[0] - '0';
       else a.invalidWindowScale = true;
+    }
+    else if (arg == "--renderer") {
+      rendererSpecified = true;
+      const auto value = next();
+      if (value == "software") a.renderer = app::RendererChoice::Software;
+      else if (value == "gl") a.renderer = app::RendererChoice::Gl;
+      else if (value == "auto") a.renderer = app::RendererChoice::Auto;
+      else a.invalidRenderer = true;
+    }
+    else if (arg == "--gl-exact") a.glExact = true;
+    else if (arg == "--compare-opaque") {
+      a.opaqueComparison = next();
+      a.invalidOpaqueComparison |= a.opaqueComparison.empty();
+    }
+    else if (arg == "--compare-frame") {
+      const auto value = next();
+      int frame = -1;
+      const auto result = std::from_chars(value.data(), value.data() + value.size(), frame);
+      if (result.ec != std::errc{} || result.ptr != value.data() + value.size() || frame < 0)
+        a.invalidOpaqueComparison = true;
+      else a.opaqueCheckpoints.push_back(frame);
     }
     else if (arg == "--camera") a.camera = next();
     else if (arg == "--geom") a.geom = next();
@@ -238,6 +297,17 @@ Args parseArgs(int argc, char** argv) {
     else if (arg == "--c3-write-mask") a.c3WriteMask = next();
     else if (arg == "--c3-write-events") a.c3WriteEvents = next();
   }
+  // Headless and software raster diagnostics default to software.
+  // Windowed play defaults to auto on native GL and in the browser.
+#if defined(WEBOLUTION_NATIVE_GL) || defined(__EMSCRIPTEN__)
+  constexpr auto windowDefault = app::RendererChoice::Auto;
+#else
+  constexpr auto windowDefault = app::RendererChoice::Software;
+#endif
+  if (!rendererSpecified && a.shot.empty() && a.replayFile.empty() &&
+      a.c3WriteMask.empty() && a.c3WriteEvents.empty() &&
+      a.geom == "route" && !a.noDepth && !a.flat)
+    a.renderer = windowDefault;
   a.frontend = a.frontend || defaultFrontend;
   return a;
 }
@@ -246,11 +316,21 @@ void printHelp() {
   std::puts("Lemmings Webolution " WEBOLUTION_VERSION_STRING "\n"
             "webolution [--game-dir PATH] [--frontend | --direct-level | --level ID | --map] [options]\n"
             "--version prints the build version.\n"
-            "No options, or only --game-dir/--no-audio/--window-scale, starts the connected frontend.\n"
+            "No options, or only startup options, starts the frontend.\n"
             "Any other option keeps its diagnostic route unless --frontend is explicit.\n"
             "--direct-level opens the previous MM_CLIMB_002 injected-walker diagnostic.\n"
             "--level ID --sim starts direct play. Escape opens the level menu.\n"
             "--window-scale 1|2|3 overrides the saved Window size for this run.\n"
+            "--renderer software|gl|auto selects window presentation.\n"
+            "--gl-exact selects native OpenGL software-parity drawing.\n"
+#ifdef WEBOLUTION_NATIVE_GL
+            "Native play defaults to auto. Headless and software raster diagnostics default to software.\n"
+#endif
+            "--gl-exact opts into the native OpenGL software-matching renderer.\n"
+            "gl requires native OpenGL 3.3 core. auto tries GL and uses software if GL cannot start or is lost.\n"
+            "--compare-opaque DIR saves native GL and software scene, actor and effect comparisons at level frame 0,\n"
+            "the first terrain edit, F10, and any repeatable --compare-frame N checkpoints.\n"
+            "The window presents the complete software frame.\n"
             "Without a saved Window size, ordinary play uses Auto on desktop or Fill on web.\n"
             "--record DIR records each level attempt as DIR/*.replay (default via Play-Clone.ps1).\n"
             "--replay FILE checks a recording headless at full speed, without opening a save.\n"
@@ -260,6 +340,8 @@ void printHelp() {
             "--shot renders one headless frame; --frames N runs N window frames\n"
             "(use SDL_VIDEODRIVER=dummy for a headless smoke run).\n"
             "--window-shot PNG with --frames N saves the final presented window frame.\n"
+            "--pointer X,Y holds a logical pointer during a bounded level run.\n"
+            "--profile-motion rest|rotate|fast uses a 1/60 second budget with --frames.\n"
             "--sim draws live skill counts; click the first eight plates or use keys 1-8\n"
             "to select a skill. Left/right-click a hatch to slow/speed releases; hold to repeat.\n"
             "Double-click Nuke to end releases and explode the remaining lemmings.\n"
@@ -287,20 +369,6 @@ void printHelp() {
             "device or WAV is reported on stderr and the game continues. --no-audio disables sound.");
 }
 
-Image toImage(const app::Framebuffer& fb) {
-  Image image;
-  image.width = fb.width;
-  image.height = fb.height;
-  image.rgba.resize(static_cast<std::size_t>(fb.width) * fb.height * 4);
-  for (std::size_t i = 0, n = static_cast<std::size_t>(fb.width) * fb.height; i < n; ++i) {
-    image.rgba[i * 4] = fb.rgb[i * 3];
-    image.rgba[i * 4 + 1] = fb.rgb[i * 3 + 1];
-    image.rgba[i * 4 + 2] = fb.rgb[i * 3 + 2];
-    image.rgba[i * 4 + 3] = 255;
-  }
-  return image;
-}
-
 #if WEBOLUTION_HAVE_SDL2
 // Truncate projected rectangles toward zero, as the native box accessors do.
 app::PickBox pickBoxFromPlacement(const app::ActorSpritePlacement& placement) {
@@ -315,20 +383,18 @@ app::PickBox pickBoxFromPlacement(const app::ActorSpritePlacement& placement) {
 // Hover and click share a 32x32 cursor box (0x0045578C) in render pixels;
 // pickBoxOverlaps adjusts it by 4 px per edge. Provisional clone ranking
 // uses nearest displayed body centre after eligibility checks. Ties keep World order.
-std::optional<std::size_t> hoveredActor(const sim::World& world, const app::TubeScene& scene,
-                        const app::SceneOptions& options, const AssetLibrary& library,
-                        const app::CameraBasis& camera, const app::Raster& sceneRaster,
+std::optional<std::size_t> hoveredActor(const sim::World& world,
+                        std::span<const std::optional<app::ActorSpritePlacement>> boxes,
                         int x, int y, sim::Skill skill, bool firstLevelSupport) {
   // SOURCE stock gate shared by both consumers; -1 remains unlimited.
   if (world.setup().skills[static_cast<std::size_t>(skill)] == 0) return std::nullopt;
-  const auto boxes = scene.injectedWalkerScreenBoxes(camera, options, library, sceneRaster);
   std::vector<app::ScreenPickCandidate> candidates;
   std::size_t walker = 0;
   const auto& lemmings = world.lemmings();
   for (std::size_t i = 0; i < lemmings.size(); ++i) {
     if (!lemmings[i].alive())
       continue;
-    if (walker < boxes.size() && boxes[walker] && walker < options.injectedWalkers.size()) {
+    if (walker < boxes.size() && boxes[walker]) {
       const auto& placement = *boxes[walker];
       const auto support = firstLevelSupport ?
           app::firstLevelClimberSupport(lemmings[i], skill, world.terrain()) : std::nullopt;
@@ -371,9 +437,9 @@ bool touchZoomButtonAt(int x, int y, bool zoomed, app::LevelLayout layout) {
   return left <= x && x < right && top <= y && y < bottom;
 }
 
-void drawTouchZoomButton(Image& image, const Image& font, bool zoomed, app::LevelLayout layout) {
+shell::PreparedMenuRows prepareTouchZoomButton(const Image& font, bool zoomed, app::LevelLayout layout) {
   const std::array labels{std::string(touchZoomLabel(zoomed))};
-  shell::drawMenuRows(image, font, labels, touchZoomParams(zoomed, layout), shell::fontCells());
+  return shell::prepareMenuRows(font, labels, touchZoomParams(zoomed, layout), shell::fontCells());
 }
 
 app::CameraParams levelDisplayPose(app::CameraParams pose, app::LevelLayout layout) {
@@ -415,6 +481,14 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
                             [[maybe_unused]] app::SdlWindow* sharedWindow,
                             [[maybe_unused]] audio::CuePlayback* cues,
                             std::optional<app::LevelOutcome>& completed, LegDisposition& disposition) {
+  const auto legStart = app::profile::Clock::now();
+  const char* profilePath = std::getenv("WEBOLUTION_FRAME_PROFILE");
+  [[maybe_unused]] const auto profileStartup = [&](const char* phase) {
+    if (profilePath && *profilePath) {
+      const auto elapsed = std::chrono::duration<double, std::milli>(app::profile::Clock::now() - legStart);
+      std::fprintf(stderr, "profile: %s %.3f ms\n", phase, elapsed.count());
+    }
+  };
   // Direct play shares the menu session. Map play owns the intro and results.
   const bool mapPlay = persistentFrontend && args.frontend;
 #ifdef __EMSCRIPTEN__
@@ -452,6 +526,20 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
 
   TextureCacheScope textureCache(*library);
 
+#ifdef WEBOLUTION_NATIVE_GL
+  const auto capturePage = [&](const app::PreparedPage& page, const app::PreparedLevelLayers& layers)
+      -> std::expected<Image, std::string> {
+    if (auto ready = sharedWindow->ensure("Lemmings Webolution screenshot", false); !ready)
+      return std::unexpected(ready.error());
+    auto& gl = *sharedWindow->glCompositor();
+    if (auto composed = gl.composeGl({}, page, layers); !composed)
+      return std::unexpected(composed.error());
+    Image image;
+    if (auto sampled = gl.readGl(image); !sampled) return std::unexpected(sampled.error());
+    return image;
+  };
+#endif
+
   // Frontend selection feeds the retail-level loader below.
   if (args.frontend) {
     std::optional<app::FrontendSession> localFrontend;
@@ -463,7 +551,18 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
       frontend = &*localFrontend;
     }
     if (!args.shot.empty()) {
-      if (auto written = writePng(args.shot, frontend->composeFrame()); !written) {
+      Image image;
+#ifdef WEBOLUTION_NATIVE_GL
+      if (args.renderer == app::RendererChoice::Gl) {
+        app::PreparedLevelLayers layers;
+        const auto page = frontend->prepareFrame(layers);
+        auto captured = capturePage(page, layers);
+        if (!captured) { std::fprintf(stderr, "frontend screenshot: %s\n", captured.error().c_str()); return 1; }
+        image = std::move(*captured);
+      } else
+#endif
+      image = frontend->composeFrame();
+      if (auto written = writePng(args.shot, image); !written) {
         std::fprintf(stderr, "frontend screenshot: %s\n", written.error().c_str()); return 1;
       }
       return 0;
@@ -496,7 +595,16 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     auto map = app::MapScene::build(*library, flags);
     if (!map) { std::fprintf(stderr, "map: %s\n", map.error().c_str()); return 1; }
     if (!args.shot.empty()) {
-      if (auto written = writePng(args.shot, map->image()); !written) {
+      const Image* image = &map->image();
+#ifdef WEBOLUTION_NATIVE_GL
+      std::optional<Image> native;
+      if (args.renderer == app::RendererChoice::Gl) {
+        auto captured = capturePage({image, shell::Screen::Map, 0}, {});
+        if (!captured) { std::fprintf(stderr, "map screenshot: %s\n", captured.error().c_str()); return 1; }
+        image = &native.emplace(std::move(*captured));
+      }
+#endif
+      if (auto written = writePng(args.shot, *image); !written) {
         std::fprintf(stderr, "map screenshot: %s\n", written.error().c_str()); return 1;
       }
       std::printf("wrote %s (640x480 map SOURCE composition)\n", args.shot.c_str());
@@ -513,24 +621,56 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
       std::fprintf(stderr, "SDL: %s\n", ready.error().c_str()); return 1;
     }
     auto* renderer = presentation.renderer();
-    SDL_Texture* texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, 640, 480);
-    if (!texture || SDL_UpdateTexture(texture, nullptr, map->image().rgba.data(), 640*4) != 0) {
-      std::fprintf(stderr, "SDL map texture: %s\n", SDL_GetError());
-      if (texture) SDL_DestroyTexture(texture);
-      return 1;
+    std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)> texture(nullptr, SDL_DestroyTexture);
+    if (renderer) {
+      texture.reset(SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32,
+                                      SDL_TEXTUREACCESS_STATIC, 640, 480));
+      if (!texture || SDL_UpdateTexture(texture.get(), nullptr, map->image().rgba.data(), 640*4) != 0) {
+        std::fprintf(stderr, "SDL map texture: %s\n", SDL_GetError());
+        return 1;
+      }
+      SDL_SetTextureScaleMode(texture.get(), SDL_ScaleModeNearest);
     }
-    SDL_SetTextureScaleMode(texture, SDL_ScaleModeNearest);
     bool running = true;
+    int frame = 0;
     do {
 #ifdef __EMSCRIPTEN__
       web::nextFrame();
 #endif
       SDL_Event event; while (SDL_PollEvent(&event)) if (event.type == SDL_QUIT ||
           (event.type == SDL_KEYDOWN && event.key.keysym.scancode == SDL_SCANCODE_ESCAPE)) running = false;
-      SDL_RenderClear(renderer); SDL_RenderCopy(renderer, texture, nullptr, nullptr); SDL_RenderPresent(renderer);
+      bool presented = false;
+      if (auto* gl = presentation.glCompositor()) {
+        auto shown = gl->composeGl({}, {&map->image(), shell::Screen::Map, 0}, {});
+        if (shown && presentation.compareGlFrame(shell::Screen::Map, frame)) {
+          Image image;
+          shown = gl->readGl(image);
+          if (shown) presentation.reportGlFrame(shell::Screen::Map, frame, map->image(), image);
+        }
+        if (shown) shown = gl->showGl();
+        if (!shown) {
+          const auto fallback = presentation.fallbackToSoftware(shown.error());
+          if (!fallback || !*fallback) {
+            std::fprintf(stderr, "map presenter: %s\n", fallback ? shown.error().c_str() : fallback.error().c_str());
+            return 1;
+          }
+        } else {
+          presented = true;
+        }
+      }
+      if (!presented && presentation.usesGl()) {
+        if (auto shown = presentation.presentGl(map->image(), shell::Screen::Map, frame); !shown) {
+          std::fprintf(stderr, "map presenter: %s\n", shown.error().c_str());
+          return 1;
+        }
+      } else if (!presented) {
+        SDL_RenderClear(renderer);
+        SDL_RenderCopy(renderer, texture.get(), nullptr, nullptr);
+        SDL_RenderPresent(renderer);
+      }
+      ++frame;
       if (args.frames > 0) running = false;
     } while (running);
-    SDL_DestroyTexture(texture);
     return 0;
 #else
     std::fprintf(stderr, "SDL2 unavailable: map window mode is not built (use --shot for headless rendering)\n");
@@ -813,7 +953,6 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
       scene->syncCounterGates(world->setup().counterGates);
     }
   };
-  std::vector<double> fluidDrownSceneDepth, pipeSceneDepth;
   bool hasPipes = false;
   if (backdrop) backdrop->visitRoots([&](const auto& source, const auto&) {
     hasPipes |= source.stage == app::BackdropScene::Stage::FluidPipe;
@@ -821,9 +960,10 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
   // Primary is the immutable paired-primary tree. Doors, balloons, hazards,
   // levers and opaque gadget parts are LegacyUnattributed. Pad beams, flipper
   // coils, fluids and the secondary tree draw in uncached passes after the tube.
-  std::optional<app::Raster> primaryCache, tubeCache;
+  std::shared_ptr<const app::BackdropScene::PreparedStage> primaryDraws;
+  std::shared_ptr<const app::TubeScene::PreparedTube> tubeDraws;
+  app::SoftwareLevelRaster software;
   std::optional<app::CameraBasis> primaryPose, tubePose, previousCamera;
-  app::BackdropStats primaryStats;
   std::size_t tubeTerrainRevision = 0;
   const auto sameCamera = [](const app::CameraBasis& a, const app::CameraBasis& b) {
     return a.worldToView == b.worldToView && a.projectionVector == b.projectionVector &&
@@ -838,20 +978,167 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
   const bool trackSceneHover = args.sim &&
       ((leverPresentation && !leverPresentation->bindings.empty()) ||
        (pressurePadPresentation && !pressurePadPresentation->bindings.empty()) || !teleportHover.empty());
-  auto renderFrame = [&](const app::CameraParams& frameParams, app::Raster& target, bool scenePrepared = false) {
+  const bool c3Diagnostic = !args.c3WriteMask.empty() || !args.c3WriteEvents.empty();
+  using BackdropStage = app::BackdropScene::Stage;
+  const bool describeComparison = !args.opaqueComparison.empty();
+  bool prepareGpuScene = describeComparison;
+  bool recordComparisonRanges = describeComparison;
+  bool useResidentGeometry = false;
+  std::vector<app::ResidentPrimaryTriangle> residentPrimary;
+  app::ResidentFluid residentFluid;
+  // World-space meshes of the Legacy, GadgetEffect, FluidPipe and TeleportEffect stages.
+  constexpr std::array residentStageIds{BackdropStage::LegacyUnattributed, BackdropStage::GadgetEffect,
+                                        BackdropStage::FluidPipe, BackdropStage::TeleportEffect,
+                                        BackdropStage::Secondary};
+  std::array<app::ResidentStageMeshes, residentStageIds.size()> residentStages;
+  std::uint64_t residentStageRevision = ~std::uint64_t{0};
+  const auto prepareCpuGeometry = [&](const app::PreparedLevelScene& frame, bool primary, bool tube,
+                                      bool stages = false) {
+    const auto& camera = frame.camera;
+    app::TubeScene::materializeBuilderBricks(camera, frame.actors);
+    if (frame.residentQuads && frame.counterGates.empty() && frame.explosionMarks.empty()) {
+      // The hardware scene projects gates and decals itself; software and queries need the triangles.
+      if (world) frame.counterGates = scene->prepareCounterGates(camera, *library, world->setup().counterGates);
+      frame.explosionMarks = scene->prepareExplosionDecals(camera);
+    }
+    if (stages && backdrop) {
+      // The resident stages hold only billboards on the CPU. Queries and the
+      // software fallback need their meshes in this pose too.
+      const auto full = [&](BackdropStage stage) {
+        return backdrop->prepareStage(camera, *library, stage, trackSceneHover, false, recordComparisonRanges);
+      };
+      frame.legacy = full(BackdropStage::LegacyUnattributed);
+      frame.gadgetEffects = full(BackdropStage::GadgetEffect);
+      frame.pipes = full(BackdropStage::FluidPipe);
+      frame.fluid = full(BackdropStage::FluidGate);
+      frame.teleportEffects = full(BackdropStage::TeleportEffect);
+      frame.secondary = full(BackdropStage::Secondary);
+      frame.cpuStagesComplete = true;
+    }
+    if (primary && backdrop) {
+      if (!c3Diagnostic && primaryDraws && sameCamera(*primaryPose, camera)) {
+        frame.primary = primaryDraws;
+      } else {
+        frame.primary = std::make_shared<app::BackdropScene::PreparedStage>(
+            backdrop->prepareStage(camera, *library, BackdropStage::Primary, false, c3Diagnostic,
+                                   recordComparisonRanges));
+        if (!c3Diagnostic && frame.cachePose) {
+          primaryDraws = frame.primary;
+          primaryPose = camera;
+        }
+      }
+    }
+    if (!tube) return;
+    const auto revision = scene->terrainBlocksRebuilt() + scene->counterGateRevision();
+    if (frame.cacheTube && tubeDraws && tubeTerrainRevision == revision && sameCamera(*tubePose, camera)) {
+      frame.tube = tubeDraws;
+    } else {
+      frame.tube = std::make_shared<app::TubeScene::PreparedTube>(
+          scene->prepareTube(camera, options, trackSceneHover, recordComparisonRanges, frame.residentTube.has_value()));
+      if (frame.cacheTube && frame.cachePose) {
+        tubeDraws = frame.tube;
+        tubePose = camera;
+        tubeTerrainRevision = revision;
+      }
+    }
+  };
+  app::LevelLayout levelLayout;
+  const auto prepareLevelScene = [&](const app::CameraBasis& camera) {
     app::profile::Scope profilePrepare(app::profile::Preparation);
-    const auto frameCamera = app::buildCamera(frameParams);
+    app::PreparedLevelScene frame;
+    frame.camera = camera;
+    frame.layout = levelLayout;
+    frame.cachePose = !previousCamera || sameCamera(*previousCamera, camera);
+    previousCamera = camera;
+    frame.trackHighlights = trackSceneHover;
+    frame.hasPipes = hasPipes;
+    frame.hasFluidDrowning = std::ranges::any_of(options.injectedWalkers,
+        [](const auto& actor) { return actor.drownFluidKind >= 0; });
+    const bool actorsBeforeRoute = options.composeActorsBeforeRoute && options.drawCellRoute &&
+                                   !options.flat && !options.injectedWalkers.empty();
+    const bool drawActors = options.drawCellRoute && (!options.composeActorsBeforeRoute || actorsBeforeRoute);
+    frame.passes = app::prepareLevelPassOrder(drawActors, actorsBeforeRoute, darkBlueSky, frame.hasFluidDrowning);
+    frame.cacheTube = options.depthTest && !options.flat && !options.composeActorsBeforeRoute && !c3Diagnostic;
+    if (useResidentGeometry) {
+      if (backdrop) {
+        frame.residentPrimary = &residentPrimary;
+        frame.residentFluid = &residentFluid;
+        frame.residentFluidStates = backdrop->fluidState();
+        frame.hasResidentFluidState = backdrop->hasFluidState();
+      }
+      frame.residentTube = scene->residentRoute(options);
+      if (backdrop) {
+        if (backdrop->meshRevision() != residentStageRevision) {
+          residentStageRevision = backdrop->meshRevision();
+          for (std::size_t i = 0; i < residentStages.size(); ++i) {
+            residentStages[i].nodeBounds.clear();
+            residentStages[i].nodeRanges.clear();
+            residentStages[i].sprites.clear();
+            residentStages[i].triangles = backdrop->prepareResidentStageMeshes(
+                *library, residentStageIds[i], &residentStages[i].nodeBounds,
+                residentStageIds[i] == BackdropStage::Secondary ? &residentStages[i] : nullptr);
+            ++residentStages[i].generation;
+          }
+        }
+        for (std::size_t i = 0; i < residentStages.size(); ++i) {
+          frame.residentStages[i] = &residentStages[i];
+          if (!residentStages[i].nodeBounds.empty())
+            frame.residentNodes[i] = backdrop->residentStageNodes(residentStageIds[i], camera.eyeWorld);
+        }
+      }
+      // CPU picking and the software fallback can materialize the displayed
+      // pose before the next simulation step replaces its scene.
+      frame.prepareCpuGeometry = [&](const app::PreparedLevelScene& displayed, bool includeTube) {
+        prepareCpuGeometry(displayed, displayed.residentPrimary && !displayed.primary,
+                           includeTube && displayed.residentTube && !displayed.tube,
+                           displayed.residentStages[0] && !displayed.cpuStagesComplete);
+      };
+    }
+    if (backdrop) {
+      if (!frame.residentPrimary) prepareCpuGeometry(frame, true, false);
+      frame.legacy = backdrop->prepareStage(camera, *library, BackdropStage::LegacyUnattributed,
+                                            trackSceneHover, false, recordComparisonRanges,
+                                            frame.residentStages[0] != nullptr);
+    }
+    if (!frame.residentTube) prepareCpuGeometry(frame, false, true);
+    if (backdrop) {
+      const auto prepare = [&](BackdropStage stage) {
+        const bool resident = std::ranges::find(residentStageIds, stage) != residentStageIds.end() &&
+                              frame.residentStages[0] != nullptr;
+        return backdrop->prepareStage(camera, *library, stage, trackSceneHover, false, recordComparisonRanges,
+                                      resident);
+      };
+      frame.gadgetEffects = prepare(BackdropStage::GadgetEffect);
+      frame.pipes = prepare(BackdropStage::FluidPipe);
+      if (!frame.residentFluid) frame.fluid = prepare(BackdropStage::FluidGate);
+      frame.secondary = prepare(BackdropStage::Secondary);
+      if (describeComparison || (prepareGpuScene && world && args.shot.empty()))
+        frame.hatchQueries = backdrop->prepareHatchQueries(camera);
+    }
+    if (useResidentGeometry) {
+      frame.residentQuads = true;
+      if (world) frame.residentCounterGates = scene->prepareCounterGateQuads(*library, world->setup().counterGates);
+      frame.residentDecals = scene->explosionDecalQuads();
+    } else {
+      if (world) frame.counterGates = scene->prepareCounterGates(camera, *library, world->setup().counterGates);
+      frame.explosionMarks = scene->prepareExplosionDecals(camera);
+    }
+    if (drawActors || world)
+      frame.actors = scene->prepareActors(camera, options, *library, bool(world), useResidentGeometry);
+    frame.particles = scene->prepareDeathParticles(camera, *library);
+    if (backdrop)
+      frame.teleportEffects = backdrop->prepareStage(camera, *library, BackdropStage::TeleportEffect,
+                                                     trackSceneHover, false, recordComparisonRanges,
+                                                     frame.residentStages[0] != nullptr);
+    return frame;
+  };
+  const auto renderLevelScene = [&](const app::PreparedLevelScene& frame, app::Raster& target) {
+    app::profile::Scope profilePrepare(app::profile::Preparation);
+    const auto& frameCamera = frame.camera;
     app::BackdropStats backdropStats;
     app::SceneRasterObserver observer;
     std::vector<std::uint8_t> c3Mask;
     std::ofstream c3Out;
-    const bool c3Diagnostic=!args.c3WriteMask.empty()||!args.c3WriteEvents.empty();
-    const bool primaryHit = !c3Diagnostic && primaryCache && sameCamera(*primaryPose, frameCamera);
-    // Draw moving poses directly. Populate the pose caches on a repeated pose.
-    const bool cachePose = !previousCamera || sameCamera(*previousCamera, frameCamera);
-    previousCamera = frameCamera;
-    target.trackSceneHighlights(false);
-    if (!primaryHit) target.clear(0, 0, 0);
     if(c3Diagnostic){
       if(args.c3WriteMask.empty()||args.c3WriteEvents.empty()||frameCamera.width!=640||frameCamera.height!=480){std::fprintf(stderr,"C3 diagnostic requires both paths and a 640x480 frame\n");std::exit(2);}
       std::ifstream mf(args.c3WriteMask,std::ios::binary);c3Mask.assign(std::istreambuf_iterator<char>(mf),{});
@@ -865,127 +1152,24 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
         for(auto v:e.colorAfter)c3Out<<','<<unsigned(v);
         c3Out<<','<<e.depthBefore<<','<<e.depthAfter<<','<<e.depthAssigned<<'\n';};
     }
-    if (!scenePrepared) prepareScene();
-    fluidDrownSceneDepth.clear();
-    options.fluidDrownSceneDepth = {};
-    options.pipeSceneDepth = {};
-    auto geometryOptions = options;
-    if (!options.composeActorsBeforeRoute) geometryOptions.injectedWalkers.clear();
-    const bool fluidDrowning = std::any_of(options.injectedWalkers.begin(), options.injectedWalkers.end(),
-        [](const auto& l) { return l.drownFluidKind >= 0; });
-    std::vector<double> afterFluidDepth;
-    app::scheduleSceneFrame(
-          [&] {
-            if (!backdrop) return;
-            if (primaryHit) {
-              target = *primaryCache;
-              backdropStats = primaryStats;
-            } else {
-              backdrop->renderStage(target, frameCamera, *library, backdropStats,
-                  app::BackdropScene::Stage::Primary, c3Diagnostic ? &observer : nullptr);
-              if (!c3Diagnostic && cachePose) {
-                primaryCache = target; primaryPose = frameCamera; primaryStats = backdropStats;
-              }
-            }
-          },
-         [&] {
-           target.trackSceneHighlights(trackSceneHover);
-           if (backdrop) backdrop->renderStage(target, frameCamera, *library, backdropStats,
-               app::BackdropScene::Stage::LegacyUnattributed);
-         },
-         [&] {
-           // Cache the nearest opaque tube fragments and merge after the animated legacy stage.
-           if (!geometryOptions.depthTest || geometryOptions.flat || geometryOptions.composeActorsBeforeRoute || c3Diagnostic) {
-             scene->render(target, frameCamera, geometryOptions, library);
-             return;
-           }
-           const auto revision = scene->terrainBlocksRebuilt() + scene->counterGateRevision();
-           const auto renderTube = [&](app::Raster& destination) {
-             app::detail::RasterCommandBatch batch(frameCamera.height);
-             scene->render(destination, frameCamera, geometryOptions, library);
-             app::profile::Scope rasterTime(app::profile::TubeRaster);
-             batch.flush();
-           };
-           if (!tubeCache || tubeTerrainRevision != revision || !sameCamera(*tubePose, frameCamera)) {
-             if (!cachePose) {
-               renderTube(target);
-               return;
-             }
-             if (!tubeCache || tubeCache->framebuffer().width != frameCamera.width ||
-                 tubeCache->framebuffer().height != frameCamera.height) {
-               tubeCache.emplace(frameCamera.width, frameCamera.height);
-               tubeCache->trackSceneHighlights(trackSceneHover);
-             }
-             tubeCache->clear(0, 0, 0);
-             tubeCache->resetDrawCounts();
-             renderTube(*tubeCache);
-             tubePose = frameCamera; tubeTerrainRevision = revision;
-           }
-           target.compositeOpaque(*tubeCache);
-         },
-         [&] {
-           // Pad beams and flipper coils add light to the tube colour. The original
-           // draws them inside its tube walker. Composite them over the completed
-           // opaque tube here, using its depth to keep foreground ledges solid.
-           if (backdrop) backdrop->renderStage(target, frameCamera, *library, backdropStats,
-               app::BackdropScene::Stage::GadgetEffect);
-           // 0x4418C2: draw all receiver pipes after the tube and before water.
-           // Include their opaque depth in the drowning-actor scenery snapshot.
-           if (backdrop) {
-             if (hasPipes)
-               pipeSceneDepth.assign(target.depthBuffer().size(), std::numeric_limits<double>::infinity());
-             backdrop->renderStage(target, frameCamera, *library, backdropStats,
-                 app::BackdropScene::Stage::FluidPipe, nullptr, hasPipes ? &pipeSceneDepth : nullptr);
-             if (hasPipes) options.pipeSceneDepth = pipeSceneDepth;
-           }
-           if (fluidDrowning) fluidDrownSceneDepth = target.depthBuffer();
-           if (backdrop) backdrop->renderStage(target, frameCamera, *library, backdropStats, app::BackdropScene::Stage::FluidGate);
-           if (fluidDrowning) afterFluidDepth = target.depthBuffer();
-         },
-         [&] {
-           if (app::ScopedFrameConsumption::observing())
-             app::detail::frameSpriteCoverage().assign(std::size_t(frameCamera.width) * frameCamera.height, 0);
-           std::vector<std::uint8_t> spriteObserveAll;
-           if (app::ScopedFrameConsumption::observing())
-             spriteObserveAll.assign(std::size_t(frameCamera.width) * frameCamera.height, 1);
-           app::SceneRasterObserver spriteCoverage;
-           spriteCoverage.mask = &spriteObserveAll;
-           if (app::ScopedFrameConsumption::observing()) spriteCoverage.accepted = [&](const app::SceneRasterWriteEvent& e) {
-             if (backdrop->spriteState(e.source)) app::detail::frameSpriteCoverage()[e.pixel] = 1;
-           };
-           if (backdrop) backdrop->renderStage(target, frameCamera, *library, backdropStats,
-               app::BackdropScene::Stage::Secondary,
-               app::ScopedFrameConsumption::observing() ? &spriteCoverage : nullptr);
-           if (world) scene->renderCounterGates(target, frameCamera, *library, world->setup().counterGates);
-         });
-    if (darkBlueSky) {
-      // Provisional clone sky fills uncovered pixels after water blends with the black clear.
-      auto& rgb = target.mutableFramebuffer().rgb;
-      const auto& depth = target.depthBuffer();
-      for (std::size_t p = 0; p < depth.size(); ++p) {
-        if (depth[p] != std::numeric_limits<double>::infinity()) continue;
-        const std::size_t i = 3 * p;
-        if (rgb[i] != 0 || rgb[i + 1] != 0 || rgb[i + 2] != 0) continue;
-        rgb[i] = 4;
-        rgb[i + 1] = 8;
-        rgb[i + 2] = 24;
-      }
+    std::vector<std::uint8_t> spriteObserveAll;
+    app::SceneRasterObserver spriteCoverage;
+    if (app::ScopedFrameConsumption::observing()) {
+      const auto pixels = std::size_t(frameCamera.width) * frameCamera.height;
+      app::detail::frameSpriteCoverage().assign(pixels, 0);
+      spriteObserveAll.assign(pixels, 1);
+      spriteCoverage.mask = &spriteObserveAll;
+      spriteCoverage.accepted = [&](const app::SceneRasterWriteEvent& event) {
+        if (backdrop->spriteState(event.source)) app::detail::frameSpriteCoverage()[event.pixel] = 1;
+      };
     }
-    if (fluidDrowning) {
-      // Provisional drowning occlusion includes all opaque stages, including
-      // the later secondary pass. The additive figure can show through its fluid.
-      const auto& completed = target.depthBuffer();
-      for (std::size_t p = 0; p < fluidDrownSceneDepth.size(); ++p)
-        if (completed[p] != afterFluidDepth[p]) fluidDrownSceneDepth[p] = completed[p];
-      options.fluidDrownSceneDepth = fluidDrownSceneDepth;
+    {
+#if WEBOLUTION_HAVE_SDL2
+      app::detail::ScopedSerialRaster serialRaster(sharedWindow->gpuActive());
+#endif
+      software.draw(target, frame, backdropStats,
+          c3Diagnostic ? &observer : nullptr, app::ScopedFrameConsumption::observing() ? &spriteCoverage : nullptr);
     }
-    // Test actors against the completed scene depth.
-    scene->drawExplosionDecals(target, frameCamera);
-    if (options.drawCellRoute && !options.composeActorsBeforeRoute)
-      scene->drawInjectedWalkers(target, frameCamera, options, *library);
-    scene->drawDeathParticles(target, frameCamera, *library, options.pipeSceneDepth);
-    if (backdrop) backdrop->renderStage(target, frameCamera, *library, backdropStats,
-        app::BackdropScene::Stage::TeleportEffect);
 #ifndef __EMSCRIPTEN__
     if (logLevelDetails && !args.sceneOff) {
       std::fprintf(stderr, "backdrop: enabled=%d roots=%zu records=%zu triangles=%zu billboards=%zu "
@@ -1004,10 +1188,130 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
       std::fprintf(stderr, "backdrop: sprite scenery generator state at first draw = 0x%08x (%s)\n",
                    *backdrop->firstSpriteDrawRandomState(), seedSource);
     }
-    return frameCamera;
   };
-  app::Raster raster(params.width, params.height);
-  const auto camera = renderFrame(params, raster);
+#if WEBOLUTION_HAVE_SDL2
+  auto& presentation = *sharedWindow;
+  const auto ensureLevelPresentation = [&] {
+    if (persistentFrontend) presentation.updateWindowScale(persistentFrontend->windowScale());
+    if (auto ready = presentation.ensure(
+        "Lemmings Webolution " WEBOLUTION_VERSION_STRING
+        " — right mouse + NUMPAD4/6 revolve; drag mouse; SPACE/CTRL zoom; BACKSPACE flip",
+        args.shot.empty()); !ready) {
+      std::fprintf(stderr, "SDL: %s\n", ready.error().c_str());
+      return false;
+    }
+    return true;
+  };
+  // Resolve auto before the first raster batch so only a real GL backend runs serially.
+  const bool selectRendererBeforeDraw = args.renderer != app::RendererChoice::Software &&
+                                        (args.shot.empty() || args.renderer == app::RendererChoice::Gl);
+  if (selectRendererBeforeDraw) {
+    profileStartup("before GL window");
+    if (!ensureLevelPresentation()) return 1;
+    profileStartup("GL window ready");
+  }
+  auto* glCompositor = describeComparison ? nullptr : presentation.glCompositor();
+  if (glCompositor && c3Diagnostic) {
+    std::fprintf(stderr, "C3 write-event diagnostics require --renderer software\n");
+    return 1;
+  }
+  struct ReleaseLayerAssets {
+    app::GlPresenter* presenter;
+    ~ReleaseLayerAssets() { if (presenter) presenter->releaseLayerAssets(); }
+  } releaseLayerAssets{glCompositor};
+  prepareGpuScene |= glCompositor != nullptr;
+#ifdef WEBOLUTION_GL_SCENE
+  std::optional<app::OpaqueSceneComparison> opaqueComparison;
+  std::optional<app::OpaqueSceneComparison> glScene;
+  std::unique_ptr<app::HardwareLevelScene> hardwareScene;
+  bool opaqueCaptureRequested = false, firstTerrainEditCaptured = false;
+  const auto sceneStartFailed = [&](const std::string& error) {
+    const auto fallback = presentation.fallbackToSoftware(error);
+    if (!fallback || !*fallback) {
+      std::fprintf(stderr, "GL scene: %s\n", fallback ? error.c_str() : fallback.error().c_str());
+      return true;
+    }
+    prepareGpuScene = false;
+    recordComparisonRanges = false;
+    glCompositor = nullptr;
+    return false;
+  };
+  if (glCompositor && !args.glExact
+#ifdef WEBOLUTION_NATIVE_GL
+      && !presentation.hasGlComparison()
+#endif
+  ) {
+    auto gpu = app::createHardwareLevelScene(*glCompositor->programCache());
+    if (gpu) {
+      hardwareScene = std::move(*gpu);
+      useResidentGeometry = true;
+      if (backdrop) {
+        residentPrimary = backdrop->prepareResidentPrimary(*library);
+        residentFluid = backdrop->prepareResidentFluid();
+      }
+      if (logLevelDetails) std::printf("scene renderer: hardware OpenGL level=%s\n", args.level.c_str());
+    } else if (sceneStartFailed(gpu.error())) {
+      return 1;
+    }
+    profileStartup("hardware GL mesh program ready");
+  }
+  if (prepareGpuScene && !hardwareScene) {
+    recordComparisonRanges = true;
+    auto gpu = app::createOpaqueGpu(
+#ifdef WEBOLUTION_NATIVE_GL
+        describeComparison || !args.shot.empty(),
+        glCompositor ? glCompositor->programCache() : nullptr
+#else
+        true
+#endif
+    );
+    profileStartup("GL scene programs ready");
+    if (!gpu) {
+      if (sceneStartFailed(gpu.error())) return 1;
+    }
+    else if (describeComparison) opaqueComparison.emplace(std::move(*gpu), args.opaqueComparison);
+    else {
+      glScene.emplace(std::move(*gpu), fs::path{});
+#ifdef WEBOLUTION_NATIVE_GL
+      if (logLevelDetails) std::printf("scene renderer: exact OpenGL level=%s\n", args.level.c_str());
+#endif
+    }
+  }
+  const auto drawGlScene = [&](const app::PreparedLevelScene& frame, int index, std::uint64_t clock,
+                                bool collectHatches = true) -> std::expected<void, std::string> {
+    if (hardwareScene) return hardwareScene->draw(frame);
+    return glScene->draw(frame, args.level, index, clock, 0, 0, false, nullptr, -1, -1, collectHatches);
+  };
+  const auto glSceneImage = [&] {
+    return hardwareScene ? hardwareScene->image() : glScene->sceneImage();
+  };
+#endif
+#else
+  constexpr bool glCompositor = false;
+#endif
+  std::optional<app::Raster> raster;
+  const auto camera = app::buildCamera(params);
+  prepareScene();
+  {
+    // Preparation owns the scenery-sprite latch. Preserve the initial pose
+    // and dispatch order before the first gameplay frame on either backend.
+    auto initialScene = prepareLevelScene(camera);
+    if (!glCompositor) {
+      raster.emplace(params.width, params.height);
+      renderLevelScene(initialScene, *raster);
+    }
+#ifdef WEBOLUTION_GL_SCENE
+    else if (!args.shot.empty()) {
+      if (auto drawn = drawGlScene(initialScene, 0, 0, !hardwareScene); !drawn) {
+        std::fprintf(stderr, "screenshot: %s\n", drawn.error().c_str());
+        return 1;
+      }
+    }
+#endif
+  }
+#ifdef WEBOLUTION_GL_SCENE
+  const auto initialTerrainChanges = scene->terrainCellsChanged();
+#endif
 
   if (logLevelDetails) {
     std::printf(
@@ -1017,21 +1321,26 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
         args.level.c_str(), mesh->angularSteps, mesh->ringCount, mesh->surface.size(),
         index ? index->grid0.size() : 0, scene->outerTiles(), scene->innerTiles(),
         scene->surfaceQuads(), scene->polyListRecords(), scene->cellMesh0Quads(),
-        scene->cellMesh4Quads(), scene->cellInnerQuads(), raster.drawnTriangles(),
-        raster.drawnPixels(), camera.width, camera.height, app::resolvedYawUnits(params),
+        scene->cellMesh4Quads(), scene->cellInnerQuads(), raster ? raster->drawnTriangles() : 0,
+        raster ? raster->drawnPixels() : 0, camera.width, camera.height, app::resolvedYawUnits(params),
         camera.selectorTurns);
   }
   for (const auto& missing : scene->missingTiles())
     std::fprintf(stderr, "tile: %s\n", missing.c_str());
 
   if (!args.shot.empty()) {
-    Image image = toImage(raster.framebuffer());
+    app::PreparedLevelLayers layers;
+    std::optional<app::RetailSkillPanel> panel;
+    std::optional<Image> hudFont, captionFont;
+    std::optional<app::RuntimeCursor> cursor;
     if (args.skillPanel) {
-      // Draw the headless skill panel.
-      if (auto panel = app::drawRetailSkillPanel(image, *library, args.level); !panel) {
-        std::fprintf(stderr, "skill-panel: %s\n", panel.error().c_str());
+      auto loaded = app::RetailSkillPanel::create(*library, args.level);
+      if (!loaded) {
+        std::fprintf(stderr, "skill-panel: %s\n", loaded.error().c_str());
         return 1;
       }
+      panel.emplace(std::move(*loaded));
+      layers.draws.emplace_back(panel->prepare(panel->initialCounts(), 0, false, nullptr));
     }
     if (args.hudTicks >= 0) {
       // Use a separate World for the headless HUD overlay.
@@ -1063,7 +1372,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
                            static_cast<std::uint8_t>(b)};
       }
       const auto lines = shell::layoutHud(values, hudParams, shell::fontCells());
-      shell::drawHud(image, *sheet, lines, shell::fontCells());
+      layers.appendText(hudFont.emplace(std::move(*sheet)), lines);
       std::fprintf(stderr, "hud: tick=%d out=%d saved=%d target=%d seconds=%d\n", args.hudTicks,
                    values.out, values.saved, values.saveTarget, values.secondsRemaining);
       static const char* const names[] = {"out", "saved", "timer"};
@@ -1087,24 +1396,38 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
         caption.fill = {static_cast<std::uint8_t>(r), static_cast<std::uint8_t>(g),
                         static_cast<std::uint8_t>(b)};
       }
-      if (args.captionNoText) {
-        shell::drawCaptionPanel(image, caption);
-      } else {
+      layers.draws.emplace_back(caption);
+      if (!args.captionNoText) {
         auto font = loadTexture(*library, "TEXTURES\\^FONT.BMP");
         if (!font) {
           std::fprintf(stderr, "caption: %s\n", font.error().c_str());
           return 1;
         }
-        shell::drawCaption(image, *font, shell::fontCells(), caption);
+        const auto line = shell::captionLine(caption);
+        layers.appendText(captionFont.emplace(std::move(*font)), std::span(&line, 1));
       }
       std::fprintf(stderr, "caption: rect %d %d %d %d alpha %d/%d fill %d,%d,%d\n", caption.rect.x0,
                    caption.rect.y0, caption.rect.x1, caption.rect.y1, caption.alpha,
                    caption.alphaScale, caption.fill[0], caption.fill[1], caption.fill[2]);
     }
     if (args.cursorFixture) {
-      auto cursor = app::RuntimeCursor::load(*library);
-      if (!cursor) { std::fprintf(stderr, "cursor: %s\n", cursor.error().c_str()); return 1; }
-      cursor->draw(image, app::CursorState::NoLemming, image.width / 2, image.height / 2);
+      auto loaded = app::RuntimeCursor::load(*library);
+      if (!loaded) { std::fprintf(stderr, "cursor: %s\n", loaded.error().c_str()); return 1; }
+      cursor.emplace(std::move(*loaded));
+      if (const auto sprite = cursor->prepare(app::CursorState::NoLemming, camera.width / 2, camera.height / 2))
+        layers.draws.emplace_back(*sprite);
+    }
+    Image image;
+#ifdef WEBOLUTION_GL_SCENE
+    if (glCompositor) {
+      auto captured = glCompositor->composeGl(glSceneImage(), {}, layers);
+      if (captured) captured = glCompositor->readGl(image);
+      if (!captured) { std::fprintf(stderr, "screenshot: %s\n", captured.error().c_str()); return 1; }
+    } else
+#endif
+    {
+      image = app::sceneImage(raster->framebuffer());
+      layers.draw(image, raster->depthBuffer());
     }
     if (auto written = writePng(args.shot, image); !written) {
       std::fprintf(stderr, "screenshot: %s\n", written.error().c_str());
@@ -1121,13 +1444,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     cues->prepareLevelMusic();
     if (!(args.sim && world)) cues->playLevelMusic(); // Scene-only diagnostics have no entry clock.
   }
-  auto& presentation = *sharedWindow;
-  if (persistentFrontend) presentation.updateWindowScale(persistentFrontend->windowScale());
-  if (auto ready = presentation.ensure(
-      "Lemmings Webolution " WEBOLUTION_VERSION_STRING
-      " — right mouse + NUMPAD4/6 revolve; drag mouse; SPACE/CTRL zoom; BACKSPACE flip"); !ready) {
-    std::fprintf(stderr, "SDL: %s\n", ready.error().c_str()); return 1;
-  }
+  if (!selectRendererBeforeDraw && !ensureLevelPresentation()) return 1;
   SDL_Renderer* presenter = presentation.renderer();
   // RGBX uploads use the first three bytes of the composed HUD pixels.
   bool uploadRgbx = args.sim && world;
@@ -1135,27 +1452,36 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     return SDL_CreateTexture(presenter, format, SDL_TEXTUREACCESS_STREAMING, width, height);
   };
   using LevelTexture = std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)>;
-  LevelTexture texture(makeTexture(uploadRgbx ? SDL_PIXELFORMAT_RGBX32 : SDL_PIXELFORMAT_RGB24,
-                                   app::kGameWidth, app::kGameHeight), SDL_DestroyTexture);
+  LevelTexture ownedTexture(nullptr, SDL_DestroyTexture);
   LevelTexture portraitTexture(nullptr, SDL_DestroyTexture);
-  if (!texture && uploadRgbx) {
-    uploadRgbx = false;
-    texture.reset(makeTexture(SDL_PIXELFORMAT_RGB24, app::kGameWidth, app::kGameHeight));
+  if (presenter) {
+    ownedTexture.reset(makeTexture(uploadRgbx ? SDL_PIXELFORMAT_RGBX32 : SDL_PIXELFORMAT_RGB24,
+                                   app::kGameWidth, app::kGameHeight));
+    if (!ownedTexture && uploadRgbx) {
+      uploadRgbx = false;
+      ownedTexture.reset(makeTexture(SDL_PIXELFORMAT_RGB24, app::kGameWidth, app::kGameHeight));
+    }
+    if (!ownedTexture) { std::fprintf(stderr, "SDL texture: %s\n", SDL_GetError()); return 1; }
+    if (SDL_SetTextureScaleMode(ownedTexture.get(), SDL_ScaleModeNearest) != 0) {
+      std::fprintf(stderr, "SDL texture scale: %s\n", SDL_GetError()); return 1;
+    }
   }
   std::vector<std::uint8_t> rgbFallback;
-  if (!texture) { std::fprintf(stderr, "SDL texture: %s\n", SDL_GetError()); return 1; }
-  if (SDL_SetTextureScaleMode(texture.get(), SDL_ScaleModeNearest) != 0) {
-    std::fprintf(stderr, "SDL texture scale: %s\n", SDL_GetError()); return 1;
-  }
 
-  app::LevelLayout levelLayout;
   bool layoutAwaitingFrame = false;
   params.width = app::kGameWidth; params.height = app::kGameHeight; params.aspect = 4.0 / 3.0;
   app::CameraController controls(params, terrainHeight > 0 ? terrainHeight :
-                                  static_cast<int>(params.levelEyeHeight));
+                                 static_cast<int>(params.levelEyeHeight));
   const auto currentDisplayPose = [&] { return levelDisplayPose(cameraIntro.pose(controls.camera()), levelLayout); };
-  app::Raster windowRaster(app::kGameWidth, app::kGameHeight);
+  std::optional<app::Raster> windowRaster;
+  if (!glCompositor) windowRaster.emplace(app::kGameWidth, app::kGameHeight);
   bool running = true, leftDown = false, focused = true;
+  bool presentationFailed = false;
+  std::string presentationError;
+  [[maybe_unused]] const auto failPresentation = [&](const std::string& error) {
+    if (!presentationFailed) presentationError = error;
+    presentationFailed = true;
+  };
   Uint8 dragButton = 0;
   app::TouchInput touch;
   app::TouchInput menuTouch;
@@ -1177,6 +1503,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
   // The logical SDL pointer drives hover, clicks and zoom. Camera drag freezes it.
   int pointerX = 320, pointerY = 240;
   const auto scenePointer = [&] {
+    if (args.testPointer) return *args.testPointer;
     return touchCursor ? std::pair{app::touchPixel(touchCursor->x), app::touchPixel(touchCursor->y)}
                        : std::pair{pointerX, pointerY};
   };
@@ -1189,7 +1516,6 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
   // The 144 Hz camera clock is independent of simulation and redraw cadence.
   // Connected entry starts at tick 0. --sim-ticks can seed the direct-level World.
   app::RuntimeSimState runtimeSim;
-  bool entryVoicePending = true;
   const auto uiClick = [&] { if (cues) cues->playUiClick(); };
   // Audio events are taken after each simulation update and successful skill
   // assignment. Snapshot the current camera; active one-shots keep their gains.
@@ -1332,11 +1658,84 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     if (recorder) recorder->commands(*world, runtimeSim, skillSelection);
   };
   std::optional<Image> finalWindowFrame;
-  auto displayedScenePose = currentDisplayPose();
-  auto displayedCamera = app::buildCamera(displayedScenePose);
+  auto displayedCamera = app::buildCamera(currentDisplayPose());
   auto displayedPickReference = controls.pickReference();
+  struct HudCache {
+    bool valid = false;
+    int portraitHeight = -1;
+    int out = 0, saved = 0, saveTarget = 0, secondsRemaining = 0;
+    std::vector<shell::HudLine> lines;
+    std::vector<shell::HudGlyph> glyphs;
+    bool panelValid = false;
+    std::array<int, 9> counts{};
+    std::optional<int> selectedIndex;
+    bool fastForward = false;
+    std::array<std::size_t, 8> poses{};
+    int panelPortraitHeight = -1;
+    app::PreparedSkillPanel panel;
+  } hudCache;
+  std::optional<app::PreparedLevelFrame> displayedFrame;
+  std::optional<app::DisplayedFrameQueries> displayedQueries;
+#ifdef WEBOLUTION_NATIVE_GL
+  [[maybe_unused]] const bool nativeQueries = true;
+#elif defined(WEBOLUTION_GL_SCENE)
+  [[maybe_unused]] const bool nativeQueries = hardwareScene != nullptr;
+#else
+  [[maybe_unused]] constexpr bool nativeQueries = false;
+#endif
+  [[maybe_unused]] app::NativeLevelQueries nativeLevelQueries;
+  const auto resetDisplayedQueries = [&] {
+#ifdef WEBOLUTION_GL_SCENE
+    if (glCompositor) {
+      displayedQueries.emplace(displayedCamera, [&](int x, int y) -> std::pair<std::size_t, double> {
+        if (nativeQueries) {
+          if (!displayedFrame) return {app::ActorDepth::noOwner, std::numeric_limits<double>::infinity()};
+          const auto& raster = nativeLevelQueries.full(displayedFrame->scene);
+          const auto p = std::size_t(y) * displayedCamera.width + x;
+          const auto owner = raster.actorDepth().ownerAt(p);
+          return {owner, owner == app::ActorDepth::noOwner ? raster.depthBuffer()[p] :
+                                                           raster.actorDepth().depthAt(p)};
+        }
+        if (glScene->hasDisplayedFrame()) {
+          if (auto query = glScene->pointDepth(x, y)) return {query->pixel.owner, query->pixel.depth};
+          else failPresentation(query.error());
+        }
+        return {app::ActorDepth::noOwner, std::numeric_limits<double>::infinity()};
+      });
+      return;
+    }
+#endif
+    displayedQueries.emplace(displayedCamera, *windowRaster);
+  };
   // After a discarded loop frame, a click refreshes invalid scene depth.
   bool windowSceneCurrent = true;
+  bool rendererChanged = false;
+#ifdef WEBOLUTION_GL_SCENE
+  const auto recoverLevelRenderer = [&](std::string_view reason = {}) {
+    if (!glCompositor || (reason.empty() && !presentation.glContextLost())) return false;
+    const auto fallback = presentation.fallbackToSoftware(reason);
+    if (!fallback) {
+      presentationError = fallback.error();
+      presentationFailed = true;
+      return false;
+    }
+    if (!*fallback) return false;
+    glScene.reset();
+    hardwareScene.reset();
+    useResidentGeometry = false;
+    glCompositor = nullptr;
+    prepareGpuScene = false;
+    recordComparisonRanges = false;
+    finalWindowFrame.reset();
+    windowRaster.emplace(displayedCamera.width, displayedCamera.height);
+    // Input still refers to the last displayed pose.
+    if (displayedFrame && windowSceneCurrent) renderLevelScene(displayedFrame->scene, *windowRaster);
+    if (displayedQueries) displayedQueries->useSoftwareRaster(*windowRaster);
+    rendererChanged = true;
+    presentationFailed = false;
+    return true;
+  };
+#endif
   bool pointerInWindow = true;
   // First-draw sprite latches consume RNG in dispatch order. Until every sprite
   // has latched, retain every full draw (including permanently hidden nodes).
@@ -1345,6 +1744,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
   const int previousCursorVisibility = SDL_ShowCursor(SDL_QUERY);
   if (runtimeCursor) SDL_ShowCursor(SDL_DISABLE);
   const auto menuOpen = [&] { return levelMenu && levelMenu->isOpen(); };
+  const auto cameraDragging = [&] { return dragButton || touchDragging; };
   // Only the last presented frame can offer the plates as touch targets.
   bool touchMenuPresented = false;
   bool touchZoomPresented = false;
@@ -1375,22 +1775,124 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     if (active && !runtimeSim.fastForward()) uiClick(); // Original plate 8 has no play call.
     runtimeSim.setFastForward(active);
   };
-  const auto ensureDisplayedScene = [&] {
+  const auto ensureDisplayedScene = [&]() -> app::DisplayedFrameQueries& {
     if (!windowSceneCurrent) {
-      displayedCamera = renderFrame(displayedScenePose, windowRaster, true);
+      displayedFrame.emplace(app::PreparedLevelFrame{prepareLevelScene(displayedCamera), {}});
+#ifdef WEBOLUTION_GL_SCENE
+      if (glCompositor) {
+        if (nativeQueries) {
+          auto& prepared = displayedFrame->scene;
+          const auto [x, y] = scenePointer();
+          prepared.trackHighlights = prepared.trackHighlights && backdrop &&
+              (focused || args.testPointer) && (pointerInWindow || touchCursor || args.testPointer) &&
+              !menuOpen() && !cameraDragging() && app::runtimeSkillPanelIndex(x, y, levelLayout) < 0;
+          if (prepared.trackHighlights) {
+            const auto possible = [&](const auto& presentation) {
+              return presentation && std::ranges::any_of(presentation->bindings,
+                  [&](const auto& b) { return backdrop->prepareHoverQuery(displayedCamera, b.root, x, y).has_value(); });
+            };
+            const auto coversPortal = [&](const app::BackdropScene::PreparedStage& stage) {
+              return std::ranges::any_of(stage.draws, [&](const auto& draw) {
+                const auto& material = draw.triangle.material;
+                const auto owner = material.highlight;
+                if (owner.kind != app::SceneHighlightKind::BackdropRoot ||
+                    std::ranges::find(teleportHover, owner.index,
+                        &app::GadgetPresentation::TeleportHoverBinding::root) == teleportHover.end())
+                  return false;
+                const auto& [a, b, c] = draw.triangle.vertices;
+                const double px = x + material.sampleOffsetX, py = y + material.sampleOffsetY;
+                return px >= std::min({a.screenX, b.screenX, c.screenX}) &&
+                       px <= std::max({a.screenX, b.screenX, c.screenX}) &&
+                       py >= std::min({a.screenY, b.screenY, c.screenY}) &&
+                       py <= std::max({a.screenY, b.screenY, c.screenY});
+              });
+            };
+            prepared.trackHighlights = possible(leverPresentation) || possible(pressurePadPresentation) ||
+                (!teleportHover.empty() &&
+                 ((prepared.residentStages[0] != nullptr &&
+                   std::ranges::any_of(teleportHover, [&](const auto& b) {
+                     return backdrop->prepareHoverQuery(displayedCamera, b.root, x, y).has_value();
+                   })) ||
+                  coversPortal(prepared.legacy) || coversPortal(prepared.gadgetEffects) ||
+                  coversPortal(prepared.pipes) || coversPortal(prepared.secondary) ||
+                  coversPortal(prepared.teleportEffects)));
+          }
+        }
+        glCompositor->beginLevelGpuProfile(rendered);
+        app::profile::Scope profileScene(app::profile::GlScene);
+        if (auto drawn = drawGlScene(displayedFrame->scene, rendered,
+            world ? world->levelClockMs() : 0, !nativeQueries); !drawn) {
+          if (!recoverLevelRenderer(drawn.error()))
+            failPresentation(drawn.error());
+        }
+#ifdef __EMSCRIPTEN__
+        else if (rendered == 0 && logLevelDetails) {
+          std::printf("scene renderer: webgl2 level=%s\n", args.level.c_str());
+        }
+#endif
+      }
+#endif
+      if (windowRaster) renderLevelScene(displayedFrame->scene, *windowRaster);
       windowSceneCurrent = true;
     }
+    if (!displayedQueries) resetDisplayedQueries();
+    if (!displayedQueries->sceneResultsReady()) {
+      auto boxes = displayedFrame ? displayedFrame->scene.actors.boxes :
+          windowRaster ? scene->injectedWalkerScreenBoxes(displayedCamera, options, *library, *windowRaster) :
+          std::vector<std::optional<app::ActorSpritePlacement>>{};
+      std::vector<app::HatchHoverTarget> hatches;
+#ifdef WEBOLUTION_GL_SCENE
+      if (glCompositor) {
+        if (glScene) hatches.assign(glScene->hatches().begin(), glScene->hatches().end());
+      }
+      else
+#endif
+      if (backdrop) {
+        hatches = displayedFrame && (describeComparison || !displayedFrame->scene.hatchQueries.empty())
+            ? app::BackdropScene::hatchHoverTargets(displayedCamera, *windowRaster, displayedFrame->scene.hatchQueries)
+            : backdrop->hatchHoverTargets(displayedCamera, *windowRaster);
+      }
+      if (world)
+        for (auto& h : hatches) h.remaining = world->remainingFromEntrance(h.index);
+      displayedQueries->setSceneResults(std::move(boxes), std::move(hatches));
+    }
+    return *displayedQueries;
+  };
+  const auto hatchesAt = [&]([[maybe_unused]] int x, [[maybe_unused]] int y,
+                             [[maybe_unused]] bool all = false) -> std::vector<app::HatchHoverTarget> {
+    const auto& displayed = ensureDisplayedScene();
+#ifdef WEBOLUTION_GL_SCENE
+    if (nativeQueries && glCompositor && displayedFrame) {
+      auto targets = nativeLevelQueries.hatches(displayedFrame->scene,
+          all ? std::nullopt : std::optional{std::pair{x, y}});
+      if (world)
+        for (auto& target : targets) target.remaining = world->remainingFromEntrance(target.index);
+      return targets;
+    }
+#endif
+    const auto targets = displayed.hatches();
+    return {targets.begin(), targets.end()};
   };
   const auto pickActorAt = [&](int x, int y, sim::Skill skill) {
-    // Use the displayed scene even if its observer did not inspect pixels.
-    ensureDisplayedScene();
-    return hoveredActor(*world, *scene, options, *library, displayedCamera, windowRaster,
-                        x, y, skill, args.level == "MM_CLIMB_002");
+    const bool firstLevelSupport = args.level == "MM_CLIMB_002";
+    const auto hit = hoveredActor(*world, ensureDisplayedScene().actorBoxes(), x, y, skill, firstLevelSupport);
+#ifdef WEBOLUTION_GL_SCENE
+    if (opaqueComparison && opaqueComparison->hasDisplayedFrame()) {
+      const auto gl = hoveredActor(*world, opaqueComparison->actorBoxes(), x, y, skill, firstLevelSupport);
+      std::printf("GL input skill frame=%d pixel=%d,%d skill=%d cpu=%zu gl=%zu\n", rendered - 1,
+                  x, y, int(skill), hit.value_or(app::ActorDepth::noOwner), gl.value_or(app::ActorDepth::noOwner));
+    }
+#endif
+    return hit;
   };
   const auto assignActor = [&](std::optional<std::size_t> hit, sim::Skill skill) {
     // Record the resolved simulation target, never the picking pixels.
     const auto before = recorder && hit ? std::optional{world->lemmings()[*hit]} : std::nullopt;
     const bool assigned = hit && world->assign(*hit, skill);
+#ifdef WEBOLUTION_GL_SCENE
+    if (opaqueComparison && hit)
+      std::printf("GL input assignment frame=%d actor=%zu accepted=%d\n", rendered - 1, *hit, assigned);
+#endif
     if (before) recorder->assignment(*hit, skill, assigned, *before);
     drainCues();
     // Preserve standard pause's resume on successful assignment.
@@ -1404,11 +1906,28 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
         x < 0 || x >= displayedCamera.width || y < 0 || y >= displayedCamera.height ||
         (runtimePanel && app::runtimeSkillPanelIndex(x, y, levelLayout) >= 0))
       return std::nullopt;
-    ensureDisplayedScene();
-    const auto pixel = std::size_t(y) * displayedCamera.width + x;
-    const double actorDepth = windowRaster.actorDepth().depthAt(pixel);
-    const double depth = std::isfinite(actorDepth) ? actorDepth : windowRaster.depthBuffer()[pixel];
-    return app::cursorZoomPose(displayedCamera, currentDisplayPose(), x + 0.5, y + 0.5, depth);
+    const auto& queries = ensureDisplayedScene();
+    const auto depth = queries.pointDepth(x, y);
+    if (!depth) return std::nullopt;
+    const auto target = currentDisplayPose();
+    const auto pose = app::cursorZoomPose(queries.camera(), target, x + 0.5, y + 0.5, *depth);
+#ifdef WEBOLUTION_GL_SCENE
+    if (opaqueComparison && opaqueComparison->hasDisplayedFrame()) {
+      const auto gl = opaqueComparison->pointDepth(x, y);
+      if (gl) {
+        const auto glPose = app::cursorZoomPose(queries.camera(), target, x + 0.5, y + 0.5, gl->pixel.depth);
+        std::printf("GL input zoom frame=%d pixel=%d,%d cpu_z=%.17g gl_z=%.17g cpu_owner=%zu gl_owner=%zu kind=%d "
+                    "cpu_pose=%.17g,%.17g gl_pose=%.17g,%.17g readback_ms=%.6f\n",
+                    rendered - 1, x, y, *depth, gl->pixel.depth, queries.actorOwnerAt(x, y),
+                    gl->pixel.owner, int(gl->pixel.kind),
+                    pose ? pose->lateralOffset : NAN, pose ? pose->elevation : NAN,
+                    glPose ? glPose->lateralOffset : NAN, glPose ? glPose->elevation : NAN, gl->milliseconds);
+      } else {
+        std::fprintf(stderr, "GL input zoom query: %s\n", gl.error().c_str());
+      }
+    }
+#endif
+    return pose;
   };
   const auto applyTouchZoom = [&](int x, int y) {
     if (!zoomButtonAt(x, y)) return false;
@@ -1423,16 +1942,31 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
       -> std::optional<std::size_t> {
     if (!releaseControl || !backdrop || app::runtimeSkillPanelIndex(x, y, levelLayout) >= 0 ||
         portraitControlAt(x, y)) return std::nullopt;
-    ensureDisplayedScene();
-    const auto targets = backdrop->hatchHoverTargets(displayedCamera, windowRaster);
+    const auto targets = hatchesAt(x, y);
     const auto hit = app::RuntimeReleaseRateControl::pressTarget(targets, x, y, button, actorCanReceiveSkill);
+#ifdef WEBOLUTION_GL_SCENE
+    if (opaqueComparison && opaqueComparison->hasDisplayedFrame()) {
+      const auto glTargets = opaqueComparison->hatches();
+      const auto skill = skillSelection.selectedSkill();
+      const auto glActor = button == SDL_BUTTON_LEFT && world
+          ? hoveredActor(*world, opaqueComparison->actorBoxes(), x, y, skill, args.level == "MM_CLIMB_002")
+          : std::nullopt;
+      const bool glActorCanReceiveSkill = glActor && world->canAssign(*glActor, skill);
+      const auto gl = app::RuntimeReleaseRateControl::pressTarget(glTargets, x, y, button, glActorCanReceiveSkill);
+      std::printf("GL input hatch frame=%d pixel=%d,%d button=%d cpu=%zu gl=%zu\n", rendered - 1, x, y,
+                  button, hit ? targets[*hit].index : app::ActorDepth::noOwner,
+                  gl ? glTargets[*gl].index : app::ActorDepth::noOwner);
+    }
+#endif
     return hit ? std::optional{targets[*hit].index} : std::nullopt;
   };
+  const auto hatchRateButtonsPresented = [&] {
+    return levelLayout.portrait() && releaseControl && !menuOpen();
+  };
   const auto hatchRateTarget = [&](int x, int y) -> std::optional<app::HatchRateButton> {
-    if (!releaseControl || !backdrop || menuOpen() || portraitControlAt(x, y)) return std::nullopt;
-    ensureDisplayedScene();
-    const auto targets = backdrop->hatchHoverTargets(displayedCamera, windowRaster);
-    return app::hatchRateButtonAt(targets, x, y, displayedCamera.width, displayedCamera.height);
+    if (!hatchRateButtonsPresented() || !backdrop || portraitControlAt(x, y)) return std::nullopt;
+    const auto targets = hatchesAt(x, y, true);
+    return app::hatchRateButtonAt(levelLayout, targets, x, y);
   };
   const auto showHatchRateNotice = [&](std::size_t hatch) {
     if (!world || hatch >= world->setup().entrances.size()) return;
@@ -1442,9 +1976,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
   };
   const auto focusTouchCursorOnHatch = [&](std::size_t hatch) {
     if (!backdrop) return;
-    ensureDisplayedScene();
-    const auto targets = backdrop->hatchHoverTargets(displayedCamera, windowRaster);
-    for (const auto& h : targets)
+    for (const auto& h : hatchesAt(0, 0, true))
       if (h.index == hatch) {
         touchCursor = {(h.left + h.right) / 2.0, (h.top + h.bottom) / 2.0};
         return;
@@ -1476,9 +2008,8 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
   };
   const auto advanceReleaseHold = [&](double elapsed) {
     if (!releaseControl || !releaseControl->holding()) return false;
-    ensureDisplayedScene();
-    const auto targets = backdrop->hatchHoverTargets(displayedCamera, windowRaster);
     const auto [x, y] = scenePointer();
+    const auto targets = hatchesAt(x, y);
     return releaseControl->advance(elapsed, targets, x, y, *world);
   };
   const auto clearTouchHatch = [&] {
@@ -1494,7 +2025,6 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     hatchRateNotice.reset();
     cancelFastForwardHold();
   };
-  const auto cameraDragging = [&] { return dragButton || touchDragging; };
   const auto beginCameraDrag = [&](Uint8 button, bool fromTouch = false) {
     if (fromTouch) {
       touchDragging = true;
@@ -1513,7 +2043,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     SDL_SetRelativeMouseMode(SDL_FALSE);
     // Restore the frozen pointer in window pixels for subsequent motion.
     const int scale = presentation.scale();
-    SDL_WarpMouseInWindow(SDL_RenderGetWindow(presenter),
+    SDL_WarpMouseInWindow(presentation.window(),
                           pointerX * scale + scale / 2, pointerY * scale + scale / 2);
   };
   const auto cancelCameraDrag = [&] {
@@ -1545,14 +2075,13 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
   };
   bool menuDismissedThisFrame = false;
   const auto openMenu = [&] {
-    if (persistentFrontend &&
+    if (!persistentFrontend ||
         persistentFrontend->openLevelMenu() != shell::Outcome::Handled) return;
     levelMenu->open();
     if (!runtimeSim.paused()) runtimeSim.togglePause();
     uiClick(); // Provisional pause feedback.
     resetMenuInput();
-    // Do not route queued touches into the menu before its first frame.
-    if (levelLayout.portrait()) menuDismissedThisFrame = true;
+    persistentFrontend->setPointer(pointerX, pointerY, levelLayout);
   };
   const auto activateMenu = [&](app::LevelMenuAction action) {
     switch (action) {
@@ -1583,9 +2112,11 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
   bool portraitUnavailable = false;
   int portraitTextureHeight = 0;
   const auto updateLevelLayout = [&] {
-    auto wanted = app::webCanvasLayout(canShowPortrait && !portraitUnavailable);
-    if (wanted.portraitHeight == levelLayout.portraitHeight) return;
-    if (wanted.portrait() && portraitTextureHeight != wanted.height()) {
+    auto wanted = app::webCanvasLayout(canShowPortrait && !portraitUnavailable &&
+                                       (presenter || presentation.usesGl()));
+    if (wanted.portraitHeight == levelLayout.portraitHeight &&
+        wanted.portraitCssWidth == levelLayout.portraitCssWidth) return;
+    if (presenter && wanted.portrait() && portraitTextureHeight != wanted.height()) {
       portraitTexture.reset(makeTexture(uploadRgbx ? SDL_PIXELFORMAT_RGBX32 : SDL_PIXELFORMAT_RGB24,
                                          wanted.width(), wanted.height()));
       if (!portraitTexture || SDL_SetTextureScaleMode(portraitTexture.get(), SDL_ScaleModeNearest) != 0) {
@@ -1602,31 +2133,49 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     levelLayout = wanted;
     presentation.setWebViewport(levelLayout);
     const int width = levelLayout.width(), height = levelLayout.height();
-    windowRaster = app::Raster(width, height);
+    if (windowRaster) windowRaster.emplace(width, height);
     touch.setViewport(width, height);
     menuTouch.setViewport(width, height);
     tapTouch.setViewport(width, height);
-    displayedScenePose = currentDisplayPose();
-    displayedCamera = app::buildCamera(displayedScenePose);
+    displayedCamera = app::buildCamera(currentDisplayPose());
     windowSceneCurrent = false;
+    displayedFrame.reset();
+    displayedQueries.reset();
     layoutAwaitingFrame = true;
     pointerX = width / 2;
     pointerY = height / 2;
+    if (menuOpen()) persistentFrontend->setPointer(pointerX, pointerY, levelLayout);
     pointerInWindow = !levelLayout.portrait();
     touchMenuPresented = touchZoomPresented = false;
   };
 #endif
   app::profile::Run frameProfile;
-  const char* profilePath = std::getenv("WEBOLUTION_FRAME_PROFILE");
+  if (profilePath && *profilePath) {
+    SDL_DisplayMode display{};
+    auto* window = presentation.window();
+    SDL_GetCurrentDisplayMode(SDL_GetWindowDisplayIndex(window), &display);
+    int width = 0, height = 0;
+    if (presenter) SDL_GetRendererOutputSize(presenter, &width, &height);
+    else SDL_GL_GetDrawableSize(window, &width, &height);
+    std::fprintf(stderr, "profile: display=%d Hz window-scale=%d drawable=%dx%d\n",
+                 display.refresh_rate, presentation.scale(), width, height);
+  }
+  profileStartup("level loop ready");
   SDL_RendererInfo rendererInfo{};
-  if ((logLevelDetails || (profilePath && *profilePath)) &&
+  if (presenter && (logLevelDetails || (profilePath && *profilePath)) &&
       SDL_GetRendererInfo(presenter, &rendererInfo) == 0)
     std::fprintf(stderr, "presenter: %s flags=0x%x software=%d vsync=%d; simulation frames do not sleep\n",
         rendererInfo.name, rendererInfo.flags, bool(rendererInfo.flags & SDL_RENDERER_SOFTWARE),
         bool(rendererInfo.flags & SDL_RENDERER_PRESENTVSYNC));
   const auto processLevelEvents = [&] {
+#ifdef WEBOLUTION_GL_SCENE
+    recoverLevelRenderer();
+    if (presentationFailed) return;
+#endif
     bool displayChanged = false;
     const auto routeEvent = [&](const SDL_Event& event, bool fromTouch = false) {
+      const bool pointerEvent = event.type == SDL_MOUSEMOTION ||
+          event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP;
       // A hold can span Escape or a page change, including its consumed event batch.
       if (persistentFrontend) app::updateFrontendCursorInput(*persistentFrontend, event);
       if (event.type == SDL_QUIT) { disposition = LegDisposition::Exit; running = false; return; }
@@ -1643,19 +2192,23 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
         if (!touchHold) runtimeSim.setFastForward(false);
       } else if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_ENTER) {
         pointerInWindow = true;
-      } else if (menuDismissedThisFrame) {
-        // SOURCE event-batch ownership: a dismissal must not let already-queued
-        // menu clicks/keys fall through into gameplay. Still service close/focus.
+      } else if (menuDismissedThisFrame && !(menuOpen() && pointerEvent)) {
+        // The active dialog can handle pointer events after Options returns.
+        // Keep queued keys suppressed and prevent menu input reaching gameplay.
         return;
       } else if (menuOpen()) {
         // Own ALL input while the menu is open, including misses, unsupported
         // rows and gameplay keys. No skill assignment, zoom or relative grab.
         if (!focused) return;
-        if (event.type == SDL_MOUSEMOTION) {
-          pointerX = event.motion.x; pointerY = event.motion.y;
-        } else if (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP) {
-          pointerX = event.button.x; pointerY = event.button.y;
+        if (app::updateFrontendPointer(*persistentFrontend, event, levelLayout)) {
+          pointerX = persistentFrontend->pointerX();
+          pointerY = persistentFrontend->pointerY();
+          if (!fromTouch) {
+            pointerInWindow = true;
+            touchCursor.reset();
+          }
         }
+        const int menuX = persistentFrontend->pointerX(), menuY = persistentFrontend->pointerY();
         if (persistentFrontend->screen() == shell::Screen::KeyboardShortcuts) {
           app::handleSoundOptionsInput(*persistentFrontend, event, presentation, levelLayout);
         } else if (event.type == SDL_KEYDOWN && !event.key.repeat &&
@@ -1672,9 +2225,9 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
             menuDismissedThisFrame = true;
           }
         } else if (event.type == SDL_MOUSEMOTION) {
-          levelMenu->hover(pointerX, pointerY, levelLayout);
+          levelMenu->hover(menuX, menuY, levelLayout);
         } else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT) {
-          activateMenu(levelMenu->actionAt(pointerX, pointerY, levelLayout));
+          activateMenu(levelMenu->actionAt(menuX, menuY, levelLayout));
         } else if (event.type == SDL_KEYDOWN && !event.key.repeat) {
           const auto key = event.key.keysym.scancode;
           if (key == SDL_SCANCODE_ESCAPE) activateMenu(app::LevelMenuAction::Resume);
@@ -1828,7 +2381,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     const auto routeTouch = [&](const app::TouchAction& action, Uint32 timestamp,
                                 std::optional<std::size_t> downActor = std::nullopt) {
       using Kind = app::TouchActionKind;
-      if (action.kind == Kind::None || menuDismissedThisFrame) return;
+      if (action.kind == Kind::None || (menuDismissedThisFrame && !menuOpen())) return;
       if (action.kind == Kind::Tap) {
         if (!menuOpen()) {
           const int x = app::touchPixel(action.point.x), y = app::touchPixel(action.point.y);
@@ -1940,10 +2493,9 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
           releaseControl->reset();
           if (action.hatchSlide == app::TouchHatchSlide::Neutral) break;
           const int button = action.hatchSlide == app::TouchHatchSlide::Up ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
-          ensureDisplayedScene();
-          const auto targets = backdrop->hatchHoverTargets(displayedCamera, windowRaster);
           // The origin stays on the selected hatch while the finger slides.
           const auto [x, y] = scenePointer();
+          const auto targets = hatchesAt(x, y);
           if (app::hoveredHatch(targets, x, y, touchHatch)) startReleaseHold(touchHatch, button);
           break;
         }
@@ -1959,8 +2511,17 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     const auto pollStarted = SDL_GetTicks();
     SDL_Event event;
     while (running && SDL_PollEvent(&event)) {
+      if (args.profileMotion && event.type != SDL_QUIT) continue;
       if (app::isTouchMouseEvent(event)) continue;
-      if (layoutAwaitingFrame && (app::isFingerEvent(event.type) || event.type == SDL_MOUSEMOTION ||
+#ifdef WEBOLUTION_GL_SCENE
+      if (opaqueComparison && event.type == SDL_KEYDOWN && !event.key.repeat &&
+          event.key.keysym.scancode == SDL_SCANCODE_F10) {
+        opaqueCaptureRequested = true;
+        continue;
+      }
+#endif
+      // Gameplay picking needs the new scene. Menu plates are laid out directly from the viewport.
+      if (layoutAwaitingFrame && !menuOpen() && (app::isFingerEvent(event.type) || event.type == SDL_MOUSEMOTION ||
           event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP || event.type == SDL_MOUSEWHEEL))
         continue;
       displayChanged |= event.type == SDL_WINDOWEVENT &&
@@ -1968,7 +2529,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
       const auto screen = persistentFrontend ? persistentFrontend->screen() : shell::Screen::Level;
       if (app::isFingerEvent(event.type)) {
         const auto point = presentation.touchCoordinates(event.tfinger);
-        if (!point || !focused || menuDismissedThisFrame) continue;
+        if (!point || !focused || (menuDismissedThisFrame && !menuOpen())) continue;
         const app::TouchId id{event.tfinger.touchId, event.tfinger.fingerId};
         const int x = app::touchPixel(point->x), y = app::touchPixel(point->y);
         const bool touchDown = event.type == SDL_FINGERDOWN;
@@ -2043,6 +2604,32 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
       }
       if (persistentFrontend && persistentFrontend->screen() != screen) resetTouch();
     }
+    if (running && args.profileMotion) {
+      focused = true;
+      pointerInWindow = args.testPointer.has_value();
+      if (*args.profileMotion == Args::ProfileMotion::Rotate) {
+        if (rendered == 0) {
+          SDL_Event down{};
+          down.type = SDL_MOUSEBUTTONDOWN;
+          down.button.button = SDL_BUTTON_RIGHT;
+          down.button.x = 550;
+          down.button.y = 400;
+          routeEvent(down);
+        }
+        SDL_Event motion{};
+        motion.type = SDL_MOUSEMOTION;
+        motion.motion.xrel = 8;
+        motion.motion.state = SDL_BUTTON_RMASK;
+        routeEvent(motion);
+      } else if (*args.profileMotion == Args::ProfileMotion::Fast && rendered == 0) {
+        SDL_Event down{};
+        down.type = SDL_MOUSEBUTTONDOWN;
+        down.button.button = SDL_BUTTON_LEFT;
+        down.button.x = 40;
+        down.button.y = 348;
+        routeEvent(down);
+      }
+    }
     if (running && focused && !menuOpen()) routeTouch(touch.advance(pollStarted), pollStarted);
 #ifdef __EMSCRIPTEN__
     // Consume wheel events over the canvas only while they control examine zoom.
@@ -2071,8 +2658,18 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     }
 #endif
     app::profile::Run::Frame measuredFrame(frameProfile, args.level.c_str(), rendered, options.injectedWalkers.size());
+    struct SealGpuProfile {
+      app::GlPresenter*& presenter;
+      ~SealGpuProfile() { if (presenter) presenter->endLevelGpuProfile(); }
+    } sealGpuProfile{glCompositor};
     processLevelEvents();
     if (!running) break; // Do not compose or observe another frame after close.
+#ifdef WEBOLUTION_GL_SCENE
+    if (presentationFailed) {
+      if (recoverLevelRenderer(presentationError)) continue;
+      break;
+    }
+#endif
     app::profile::Scope profileSim(app::profile::Simulation);
     const Uint8* keys = SDL_GetKeyboardState(nullptr);
     app::CameraInput input;
@@ -2089,9 +2686,11 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     double elapsed = static_cast<double>(now - previous) / static_cast<double>(frequency);
     previous = now;
     if (args.frames > 0) elapsed = app::FixedCameraClock::stepSeconds;
+    if (args.profileMotion) elapsed = 1.0 / 60.0;
     if (runOptions.frameSeconds > 0) elapsed = runOptions.frameSeconds;
     const bool ownedClock = args.frames > 0 || runOptions.frameSeconds > 0;
-    const auto [cursorX, cursorY] = scenePointer();
+    const auto [cursorX, cursorY] = menuOpen()
+        ? std::pair{persistentFrontend->pointerX(), persistentFrontend->pointerY()} : scenePointer();
     if (panelIconAnimation) {
       const int hover = focused && !menuOpen() && !cameraDragging() ?
           app::runtimeSkillPanelIndex(cursorX, cursorY, levelLayout) : -1;
@@ -2187,23 +2786,27 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     // Scenery clock: frame ms from the existing frame clock (0x0045CFF9 -> 0x004423D2);
     // advances only in the in-level (--sim) state and never while paused.
     if (runtimeSim.paused()) sceneryRandom().pausedMs += elapsed * 1000.0;
-    if (updated || simTicked || (args.sim && world)) {
+    if (rendererChanged || updated || simTicked || (args.sim && world)) {
       if (backdrop) {
         backdrop->advanceScenery(elapsed * 1000.0, args.sim && static_cast<bool>(world), runtimeSim.paused());
         if (gravityPresentation) backdrop->animateGravity(*gravityPresentation);
       }
+      params = controls.camera();
       const auto displayedPose = currentDisplayPose();
-      displayedScenePose = displayedPose;
       displayedCamera = app::buildCamera(displayedPose);
       displayedPickReference = controls.pickReference();
       prepareScene();
       windowSceneCurrent = false;
+      resetDisplayedQueries();
+      displayedFrame.reset();
+      nativeLevelQueries.nextFrame();
       // Sample the pose before advancing intro time. Pause freezes the intro clock.
       cameraIntro.advanceAfterFrame(elapsed, runtimeSim.paused());
-      Image image;
       std::vector<app::LevelActorView> actors;
-      std::vector<app::HatchHoverTarget> hatches;
+      std::vector<app::HatchHoverTarget> nativeHatches;
+      std::span<const app::HatchHoverTarget> hatches;
       bool touchMenuDrawn = false;
+      [[maybe_unused]] std::optional<std::size_t> markedWalker;
       bool touchZoomDrawn = false;
       // This state-only view is never offered to an ordinary observer. The
       // explicit automation scope opts into inspectLevelFrame() for pixels,
@@ -2212,7 +2815,8 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
       if (cueFrame) *cueFrame = levelDisplayCue(*cueFrame, levelLayout);
       std::optional<app::LevelFrameView> pendingView;
       if (args.sim && world && runtimeFont && runtimePanel)
-        pendingView.emplace(app::LevelFrameView{rendered, *world, runtimeSim.paused(), skillSelection.selectedIndex(), actors, image,
+        pendingView.emplace(app::LevelFrameView{rendered, *world, runtimeSim.paused(), skillSelection.selectedIndex(), actors,
+                         displayedQueries->imageStorage(),
                          std::nullopt, cursorX, cursorY, app::CursorState::Hidden,
                          runtimeSim.endTransition().phase(), runtimeSim.endTransition().timerSeconds(),
                          cameraIntro.active(), mapPlay && entryCue ? entryCue->seconds() : 0.0,
@@ -2224,47 +2828,136 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
                          std::nullopt, std::nullopt,
                          hatches});
       const std::function<void()> materialize = [&] {
-        if (windowSceneCurrent) return;
-        displayedCamera = renderFrame(displayedPose, windowRaster, true);
-        windowSceneCurrent = true;
+        if (windowSceneCurrent || presentationFailed) return;
+        auto& queries = ensureDisplayedScene();
+        if (presentationFailed) return;
         if (pendingView) {
           auto& view = *pendingView;
           app::profile::Scope profileHud(app::profile::Hud);
-          image = toImage(windowRaster.framebuffer());
+          auto& layers = displayedFrame->layers;
+          const auto& camera = queries.camera();
           const int panelIndex = app::runtimeSkillPanelIndex(cursorX, cursorY, levelLayout);
-          const bool canHover = focused && !menuOpen() && !cameraDragging() && panelIndex < 0 &&
+          const bool pointerFocused = focused || args.testPointer.has_value();
+          const bool canHover = pointerFocused && !menuOpen() && !cameraDragging() && panelIndex < 0 &&
               !portraitControlAt(cursorX, cursorY);
-          const bool cursorInWindow = touchCursor.has_value() || pointerInWindow;
+          const bool cursorInWindow = args.testPointer || touchCursor || pointerInWindow;
           const auto hudCells = shell::fontCells();
-          const auto hudLines = levelHudLines(hudCells);
+          const auto hudValues = app::runtimeHudValues(*world);
+          if (!hudCache.valid || hudCache.portraitHeight != levelLayout.portraitHeight ||
+              hudCache.out != hudValues.out || hudCache.saved != hudValues.saved ||
+              hudCache.saveTarget != hudValues.saveTarget ||
+              hudCache.secondsRemaining != hudValues.secondsRemaining) {
+            hudCache.lines = levelHudLines(hudCells);
+            hudCache.glyphs.clear();
+            shell::appendHudGlyphs(hudCache.glyphs, hudCache.lines, hudCells);
+            hudCache.portraitHeight = levelLayout.portraitHeight;
+            hudCache.out = hudValues.out;
+            hudCache.saved = hudValues.saved;
+            hudCache.saveTarget = hudValues.saveTarget;
+            hudCache.secondsRemaining = hudValues.secondsRemaining;
+            hudCache.valid = true;
+          }
+          const auto& hudLines = hudCache.lines;
           const bool pointerOnHud = !teleportHover.empty() && canHover && cursorInWindow &&
               overStatusHud(cursorX, cursorY, hudLines, hudCells);
-          const bool switchHover = canHover && cursorInWindow && backdrop &&
-            backdrop->drawSwitchHover(image, displayedCamera, windowRaster, world->setup(),
-                leverPresentation ? &*leverPresentation : nullptr,
-                pressurePadPresentation ? &*pressurePadPresentation : nullptr,
-                pointerOnHud ? TeleportHoverBindings{} : teleportHover, cursorX, cursorY,
-                [&](const sim::OccupancySensor& sensor) {
-                  scene->drawHoveredSensor(image, displayedCamera, windowRaster, sensor);
-                });
-          hatches = backdrop ? backdrop->hatchHoverTargets(displayedCamera, windowRaster) :
-              std::vector<app::HatchHoverTarget>{};
-          for (auto& h : hatches)
-            h.remaining = world->remainingFromEntrance(h.index);
-          if (releaseControl && !menuOpen()) {
+          std::vector<app::HoverFragment> highlights;
+          bool switchHover = false;
+#ifdef WEBOLUTION_GL_SCENE
+          const auto meshBounds = [&](std::span<const app::PreparedHatchQuery> candidates) -> std::optional<app::PickBox> {
+            if (nativeQueries) {
+              for (const auto& target : nativeLevelQueries.bounds(displayedFrame->scene, candidates,
+                                                                  std::pair{cursorX, cursorY}))
+                if (app::pointerOverSceneBounds(cursorX, cursorY, target.left, target.top,
+                                               target.right, target.bottom))
+                  return app::PickBox{target.left, target.top, target.right, target.bottom};
+              return std::nullopt;
+            }
+            auto bounds = glScene->readBounds(candidates);
+            if (!bounds) { failPresentation(bounds.error()); return std::nullopt; }
+            for (const auto& target : bounds->targets)
+              if (app::pointerOverSceneBounds(cursorX, cursorY, target.left, target.top, target.right, target.bottom))
+                return app::PickBox{target.left, target.top, target.right, target.bottom};
+            return std::nullopt;
+          };
+#endif
+          if (canHover && cursorInWindow && backdrop) {
+            const auto* levers = leverPresentation ? &*leverPresentation : nullptr;
+            const auto* pads = pressurePadPresentation ? &*pressurePadPresentation : nullptr;
+            const auto portals = pointerOnHud ? TeleportHoverBindings{} : teleportHover;
+#ifdef WEBOLUTION_GL_SCENE
+            if (glCompositor && displayedFrame->scene.trackHighlights) {
+              app::SceneHighlightId pointerOwner{};
+              if (!portals.empty() &&
+                  app::pointerOverSceneBounds(cursorX, cursorY, 0, 0, camera.width, camera.height)) {
+                if (nativeQueries) {
+                  const auto pixels = nativeLevelQueries.full(displayedFrame->scene).highlightPixels();
+                  if (!pixels.empty()) pointerOwner = pixels[std::size_t(cursorY) * camera.width + cursorX].owner;
+                } else {
+                  if (auto owner = glScene->readHighlight(cursorX, cursorY)) pointerOwner = *owner;
+                  else failPresentation(owner.error());
+                }
+              }
+              auto selected = backdrop->selectSwitchHover(world->setup(), levers, pads, portals, pointerOwner,
+                  [&](std::size_t root) {
+                    const auto query = backdrop->prepareHoverQuery(camera, root, cursorX, cursorY);
+                    return query && meshBounds(std::span(&*query, 1)).has_value();
+                  });
+              if (selected) {
+                switchHover = true;
+                if (hardwareScene) {
+                  const auto pixels = nativeLevelQueries.full(displayedFrame->scene).highlightPixels();
+                  for (std::size_t p = 0; p < pixels.size(); ++p)
+                    if (std::ranges::find(selected->targets, pixels[p].owner) != selected->targets.end())
+                      highlights.push_back({p, pixels[p].rgb});
+                } else {
+                  layers.draws.emplace_back(std::move(selected->targets));
+                }
+                for (const auto sensor : selected->sensors) {
+                  const auto& entry = world->setup().occupancySensors[sensor];
+                  if (nativeQueries) {
+                    scene->prepareHoveredSensor(highlights, camera,
+                        nativeLevelQueries.full(displayedFrame->scene), entry);
+                  } else {
+                    const auto marker = scene->prepareSensorMarker(camera, entry);
+                    if (auto clipped = glScene->clipSensor(marker, highlights); !clipped)
+                      failPresentation(clipped.error());
+                  }
+                }
+              }
+            }
+#endif
+            if (windowRaster)
+              switchHover = backdrop->prepareSwitchHover(highlights, camera, *windowRaster, world->setup(),
+                  levers, pads, portals, cursorX, cursorY, [&](const sim::OccupancySensor& sensor) {
+                    scene->prepareHoveredSensor(highlights, camera, *windowRaster, sensor);
+                  });
+          }
+          const bool rateButtons = hatchRateButtonsPresented();
+          const bool canShowHeldHatch = releaseControl && cursorInWindow && pointerFocused &&
+              !menuOpen() && !cameraDragging() && ((touchHatch && touchCursor) || releaseControl->holding());
+          hatches = queries.hatches();
+#ifdef WEBOLUTION_GL_SCENE
+          if (nativeQueries && glCompositor &&
+              (levelObserver || rateButtons || canShowHeldHatch || (canHover && cursorInWindow))) {
+            nativeHatches = hatchesAt(cursorX, cursorY, levelObserver || rateButtons);
+            hatches = nativeHatches;
+          }
+#endif
+          if (rateButtons) {
             std::optional<std::pair<int, int>> buttonHover;
             if (cursorInWindow) buttonHover = {cursorX, cursorY};
-            app::drawHatchRateButtons(image, *runtimeFont, hatches, buttonHover);
+            layers.appendText(*runtimeFont,
+                app::layoutHatchRateButtons(levelLayout, hatches, buttonHover));
           }
           std::optional<std::size_t> heldHatch;
-          if (releaseControl && cursorInWindow && focused && !menuOpen() && !cameraDragging()) {
+          if (canShowHeldHatch) {
             heldHatch = touchHatch && touchCursor
                 ? app::hoveredHatch(hatches, cursorX, cursorY, touchHatch)
                 : releaseControl->heldTarget(hatches, cursorX, cursorY);
           }
           const auto selectedSkill = skillSelection.selectedSkill();
           auto hover = canHover && !heldHatch ?
-              hoveredActor(*world, *scene, options, *library, displayedCamera, windowRaster,
+              hoveredActor(*world, queries.actorBoxes(),
                   cursorX, cursorY, selectedSkill, args.level == "MM_CLIMB_002") : std::nullopt;
           const bool actorCanReceiveSkill = hover && world->canAssign(*hover, selectedSkill);
           // Idle feedback follows left-click precedence. While adjusting a
@@ -2281,30 +2974,64 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
                 hatches, cursorX, cursorY, SDL_BUTTON_LEFT, actorCanReceiveSkill);
           if (hatchHover) hover.reset();
           // The picker can resolve a refused click. Only a skill recipient gets the body redraw.
-          if (hover && actorCanReceiveSkill && cursorInWindow && cursorX >= 0 && cursorX < image.width &&
-              cursorY >= 0 && cursorY < image.height) {
+          if (hover && actorCanReceiveSkill && cursorInWindow && cursorX >= 0 && cursorX < camera.width &&
+              cursorY >= 0 && cursorY < camera.height) {
             // Injected walkers contain the live actors in World order.
             const auto& lemmings = world->lemmings();
             const auto walker = std::count_if(lemmings.begin(), lemmings.begin() + *hover,
                                               [](const sim::Lemming& l) { return l.alive(); });
-            if (scene->drawHoveredWalker(image, walker, displayedCamera, options, *library, windowRaster))
-              view.markedActor = hover;
+#ifdef WEBOLUTION_GL_SCENE
+            if (hardwareScene) {
+              if (nativeLevelQueries.prepareActorMark(highlights, *scene, displayedFrame->scene, walker))
+                view.markedActor = hover;
+            } else if (glScene) {
+              markedWalker = walker;
+              if (auto marked = glScene->markActor(displayedFrame->scene, walker, bool(levelObserver))) {
+                if (*marked) view.markedActor = hover;
+              } else failPresentation(marked.error());
+            }
+#endif
+            if (windowRaster && scene->prepareHoveredWalker(highlights, walker, camera, displayedFrame->scene.actors,
+                    *windowRaster, software.drowningDepth(), software.pipeDepth())) view.markedActor = hover;
           }
+          if (!highlights.empty()) layers.draws.emplace_back(std::move(highlights));
           if (hatchHover) {
             const auto& target = hatches[*hatchHover];
             const auto adjustingRate = heldHatch
                 ? std::optional{world->setup().entrances[target.index].releaseRate} : std::nullopt;
             const auto noticeRate = hatchRateNotice && hatchRateNotice->hatch == target.index
                 ? std::optional{hatchRateNotice->rate} : std::nullopt;
-            app::drawHatchHover(image, *runtimeFont, target, adjustingRate, noticeRate);
+            layers.appendText(*runtimeFont,
+                app::layoutHatchHover(camera.width, camera.height, target, adjustingRate, noticeRate));
           } else if (canHover && cursorInWindow && backdrop && !hover && !switchHover) {
-            if (const auto exit = backdrop->exitHoverTarget(displayedCamera, windowRaster, cursorX, cursorY))
-              app::drawExitHover(image, *runtimeFont, *exit, world->setup().saveTarget);
+            std::optional<app::PickBox> exit;
+#ifdef WEBOLUTION_GL_SCENE
+            if (glCompositor) exit = meshBounds(backdrop->prepareExitQueries(camera, cursorX, cursorY));
+#endif
+            if (windowRaster) exit = backdrop->exitHoverTarget(camera, *windowRaster, cursorX, cursorY);
+            if (exit) {
+              const auto label = app::layoutExitHover(camera.width, camera.height, *exit, world->setup().saveTarget);
+              layers.appendText(*runtimeFont, std::span(&label, 1));
+            }
           }
+          const auto counts = app::runtimeSkillPanelCounts(*world);
           const bool portraitMenu = levelLayout.portrait() && menuOpen();
           if (!portraitMenu) {
-            app::drawRuntimeSkillPanel(image, *runtimePanel, *world, skillSelection, runtimeSim.fastForward(),
-                                       &*panelIconAnimation, levelLayout);
+            const auto poses = panelIconAnimation ? panelIconAnimation->poseSignature()
+                                                  : std::array<std::size_t, 8>{};
+            if (!hudCache.panelValid || hudCache.panelPortraitHeight != levelLayout.portraitHeight ||
+                hudCache.counts != counts || hudCache.selectedIndex != skillSelection.selectedIndex() ||
+                hudCache.fastForward != runtimeSim.fastForward() || hudCache.poses != poses) {
+              hudCache.panel = runtimePanel->prepare(counts, skillSelection.selectedIndex(),
+                  runtimeSim.fastForward(), &*panelIconAnimation, levelLayout);
+              hudCache.panelPortraitHeight = levelLayout.portraitHeight;
+              hudCache.counts = counts;
+              hudCache.selectedIndex = skillSelection.selectedIndex();
+              hudCache.fastForward = runtimeSim.fastForward();
+              hudCache.poses = poses;
+              hudCache.panelValid = true;
+            }
+            layers.draws.emplace_back(hudCache.panel);
             if (levelLayout.portrait()) {
               const auto speed = app::kPortraitFastForward, nuke = app::kPortraitNuke;
               const auto rotate = app::kPortraitRotate;
@@ -2323,32 +3050,39 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
                 const int width = static_cast<int>(std::lround(shell::textWidth(line.text, hudCells) * line.scale));
                 line.x = rotate.x + (rotate.width - width) / 2;
               }
-              shell::drawHud(image, *runtimeFont, commands, hudCells);
+              layers.appendText(*runtimeFont, commands);
             }
             for (std::size_t i = 0; i < hudIcons.size(); ++i)
-              app::compositeIconRegion(image, runtimeHudIcons[i], hudIconPlacement(hudIcons[i]));
-            shell::drawHud(image, *runtimeFont, hudLines, hudCells);
-            app::drawRuntimeNukeFeedback(image, *runtimeFont, *world, nukeInput.armed(), levelLayout);
+              layers.draws.emplace_back(app::PreparedIconRegion{&runtimeHudIcons[i], hudIconPlacement(hudIcons[i])});
+            layers.draws.emplace_back(app::PreparedLevelLayers::Text{&*runtimeFont, hudCache.glyphs});
+            if (const auto nuke = app::prepareNukeFeedback(world->nukeRequested(), nukeInput.armed(), levelLayout)) {
+              for (const auto& rect : nuke->outline) layers.draws.emplace_back(rect);
+              layers.appendText(*runtimeFont, std::span(&nuke->hint, 1));
+            }
           }
-          // Draw a countdown over each lemming with a lit fuse.
-          if (!args.noActorAnim && std::any_of(world->lemmings().begin(), world->lemmings().end(),
-                          [](const sim::Lemming& l) { return l.alive() && l.fuseMs > 0; })) {
-            const auto fuseBoxes = scene->injectedWalkerScreenBoxes(displayedCamera, options, *library, windowRaster);
-            std::vector<app::LevelActorView> fuseActors;
-            std::size_t fuseWalker = 0;
+          // The same placement records serve the observer and depth-tagged fuse digits.
+          const bool hasFuses = !args.noActorAnim && std::ranges::any_of(world->lemmings(),
+              [](const sim::Lemming& l) { return l.alive() && l.fuseMs > 0; });
+          if (levelObserver || hasFuses) {
+            const auto boxes = queries.actorBoxes();
+            std::size_t walker = 0;
             for (std::size_t i = 0; i < world->lemmings().size(); ++i) {
               if (!world->lemmings()[i].alive()) continue;
-              if (fuseWalker < fuseBoxes.size() && fuseBoxes[fuseWalker])
-                fuseActors.push_back({i, *fuseBoxes[fuseWalker]});
-              ++fuseWalker;
+              if (walker < boxes.size() && boxes[walker]) {
+                const auto& drawn = options.injectedWalkers[walker];
+                actors.push_back({i, *boxes[walker], drawn.clip, drawn.walkTemporalIndex,
+                                 {drawn.plus8X, drawn.plus8Y, drawn.plus8Z}});
+              }
+              ++walker;
             }
-            app::drawBomberCountdowns(image, *runtimeFont, *world, fuseActors, windowRaster.mutableDepthBuffer());
           }
+          if (hasFuses)
+            layers.draws.emplace_back(app::PreparedLevelLayers::Text{
+                &*runtimeFont, app::prepareBomberCountdowns(*world, actors, camera.width)});
           if (cueFrame) {
-            app::drawEntryStartCue(image, *runtimeFont, entryCueText, *cueFrame);
-            // Request Letsgo on the first drawn cue frame, once per level entry or retry.
-            if (entryVoicePending) {
-              entryVoicePending = false;
+            auto cue = entryCue->preparePresentation(*runtimeFont, entryCueText, *cueFrame);
+            layers.draws.emplace_back(std::move(cue.draw));
+            if (cue.playVoice) {
               if (cues) cues->play(sim::SoundCue::LevelStart);
               view.audioCuesDrained = cues ? cues->drained() : 0;
               view.audioCuesRouted = cues ? cues->routed() : 0;
@@ -2363,70 +3097,80 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
             const int phaseMs = digit * 1000 - remainingMs;
             const int dx = 150 * phaseMs / 1000, dy = 195 * phaseMs / 1000;
             const app::EntryCueFrame countdown{{320 - dx, 240 - dy, 330 + dx, 252 + dy}, true};
-            app::drawEntryStartCue(image, *runtimeFont, std::to_string(digit), levelDisplayCue(countdown, levelLayout));
+            layers.draws.emplace_back(app::prepareEntryCue(*runtimeFont, std::to_string(digit),
+                                                          levelDisplayCue(countdown, levelLayout)));
           }
           if (menuOpen()) {
             const auto screen = persistentFrontend->screen();
-            if (portraitMenu && screen != shell::Screen::KeyboardShortcuts)
-              shell::drawCaptionPanel(image, {.rect = {0, 0, image.width, image.height}, .alpha = 160});
+            const shell::CaptionParams dim{.rect = {0, 0, camera.width, camera.height}, .alpha = 160};
+            if (portraitMenu && screen != shell::Screen::KeyboardShortcuts) layers.draws.emplace_back(dim);
             if (screen == shell::Screen::SoundOptions) {
               persistentFrontend->setWindowScaleMenu(presentation.windowScaleMenu());
-              image = persistentFrontend->renderSoundOptions(image, levelLayout);
+              layers.draws.emplace_back(persistentFrontend->prepareSoundOptions(levelLayout));
+            } else if (screen == shell::Screen::KeyboardShortcuts && portraitMenu) {
+              // The shortcut page darkens the level to a third before its text.
+              layers.draws.emplace_back(shell::CaptionParams{.rect = dim.rect, .alpha = 2, .alphaScale = 3});
+              auto shortcuts = persistentFrontend->prepareKeyboardShortcuts(levelLayout);
+              layers.appendText(*runtimeFont, shortcuts.lines);
+              layers.draws.emplace_back(std::move(shortcuts.back));
             } else if (screen == shell::Screen::KeyboardShortcuts) {
-              image = portraitMenu ? persistentFrontend->renderKeyboardShortcuts(image, levelLayout)
-                                   : persistentFrontend->image();
+              layers.draws.emplace_back(&persistentFrontend->image());
             } else {
-              levelMenu->draw(image, levelLayout);
+              layers.appendText(levelMenu->font(), levelMenu->titleLines(levelLayout));
+              layers.draws.emplace_back(levelMenu->prepareRows(levelLayout));
             }
           } else if (levelLayout.portrait() || (levelMenu && presentation.receivedTouch())) {
             if (levelMenu) {
-              levelMenu->drawTouchButton(image, levelLayout.portrait());
+              layers.draws.emplace_back(levelMenu->prepareTouchButton(levelLayout.portrait()));
               touchMenuDrawn = true;
             }
-            drawTouchZoomButton(image, *runtimeFont, controls.camera().zoomShift != 0, levelLayout);
+            layers.draws.emplace_back(prepareTouchZoomButton(*runtimeFont, controls.camera().zoomShift != 0,
+                                                             levelLayout));
             touchZoomDrawn = true;
           }
-          const auto counts = app::runtimeSkillPanelCounts(*world);
           const int panelAvailability = panelIndex >= 0 && panelIndex < 8 ? counts[panelIndex] : 0;
           const auto cursorState = levelLayout.portrait() && !cursorInWindow ? app::CursorState::Hidden :
               menuOpen() ? persistentFrontend->cursorState() :
-              app::runtimeCursorState(focused, cameraDragging(), hover.has_value(),
+              app::runtimeCursorState(pointerFocused, cameraDragging(), hover.has_value(),
                   runtimeSim.paused(), heldHatch ? -1 : panelIndex, panelAvailability, hatchHover.has_value());
-          runtimeCursor->draw(image, cursorState, cursorX, cursorY);
+          if (const auto icon = runtimeCursor->prepare(cursorState, cursorX, cursorY))
+            layers.draws.emplace_back(*icon);
           // READ45E2B5/45E342: cue is below the later cursor and pause caption.
-          if (!menuOpen()) {
-            if (runtimeSim.examining()) shell::drawExamineCaption(image, *runtimeFont, shell::fontCells());
-            else if (runtimeSim.paused()) {
+          if (!menuOpen() && runtimeSim.paused()) {
+            if (runtimeSim.examining()) {
+              const auto caption = shell::prepareExamineCaption(camera.width, camera.height, hudCells);
+              layers.draws.emplace_back(caption.panel);
+              layers.appendText(*runtimeFont, caption.lines);
+            } else {
               shell::CaptionParams caption;
               if (levelLayout.portrait()) {
-                caption.textX = (image.width - shell::textWidth(caption.text, hudCells)) / 2;
+                caption.textX = (camera.width - shell::textWidth(caption.text, hudCells)) / 2;
                 caption.textY = app::portraitZoomButton(levelLayout).y + 8;
                 caption.rect = {caption.textX - 8, caption.textY,
-                                image.width - caption.textX + 8, caption.textY + 32};
+                                camera.width - caption.textX + 8, caption.textY + 32};
               }
-              shell::drawCaption(image, *runtimeFont, hudCells, caption);
+              layers.draws.emplace_back(caption);
+              const auto line = shell::captionLine(caption);
+              layers.appendText(*runtimeFont, std::span(&line, 1));
             }
           }
-          if (levelObserver) {
-            const auto boxes = scene->injectedWalkerScreenBoxes(displayedCamera, options, *library, windowRaster);
-            actors.clear();
-            std::size_t walker = 0;
-            for (std::size_t i = 0; i < world->lemmings().size(); ++i) {
-              if (!world->lemmings()[i].alive()) continue;
-              if (walker < boxes.size() && boxes[walker]) {
-                const auto& drawn = options.injectedWalkers[walker];
-                actors.push_back({i, *boxes[walker], drawn.clip, drawn.walkTemporalIndex,
-                                 {drawn.plus8X, drawn.plus8Y, drawn.plus8Z}});
-              }
-              ++walker;
-            }
+          if (windowRaster) {
+            queries.setLayers(layers);
+            (void)queries.composedImage();
           }
+          view.queries = &queries;
           view.actors = actors;
           view.hoveredActor = hover;
           view.cursorState = cursorState;
           view.hoveredHatch = hatchHover ? std::optional<std::size_t>{hatches[*hatchHover].index} : std::nullopt;
           view.hatches = hatches;
         }
+#ifdef WEBOLUTION_GL_SCENE
+        if (glCompositor) {
+          if (auto composed = glCompositor->composeGl(glSceneImage(), {}, displayedFrame->layers);
+              !composed) failPresentation(composed.error());
+        }
+#endif
       };
       if (!scenerySpritesReady && backdrop) {
         scenerySpritesReady = true;
@@ -2438,21 +3182,96 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
         backdrop->visitRoots([&](const auto&, const auto& root) { visit(visit, root); });
       }
       const bool finalShot = !args.windowShot.empty() && rendered + 1 == args.frames;
+      const bool compareGlFrame = glCompositor && presentation.compareGlFrame(shell::Screen::Level, rendered);
       const bool skipUnconsumed = app::ScopedFrameConsumption::skipUnconsumed() &&
           (args.frames > 0 || runOptions.frameSeconds > 0) && pendingView &&
-          (!backdrop || scenerySpritesReady) && !finalShot &&
-          !layoutAwaitingFrame && args.c3WriteMask.empty() && args.c3WriteEvents.empty();
+          (!backdrop || scenerySpritesReady) && !finalShot && !compareGlFrame && !layoutAwaitingFrame &&
+          args.c3WriteMask.empty() && args.c3WriteEvents.empty() && !describeComparison;
       if (!skipUnconsumed) materialize();
       if (levelObserver && pendingView) {
         app::profile::Scope profileObserver(app::profile::Other);
-        app::detail::PendingFrameInspection inspection(materialize);
+        const std::function<void()> inspect = [&] {
+          materialize();
+          if (glCompositor && !presentationFailed && displayedQueries->imageStorage().empty()) {
+            Image image;
+            if (auto sampled = glCompositor->readGl(image); !sampled) failPresentation(sampled.error());
+            else displayedQueries->setImage(std::move(image));
+          }
+        };
+        if (!app::ScopedFrameConsumption::observing()) inspect();
+        app::detail::PendingFrameInspection inspection(inspect);
         levelObserver(*pendingView);
       }
-      if (windowSceneCurrent) {
-        const void* pixels = windowRaster.framebuffer().rgb.data();
+      if (presentationFailed) {
+#ifdef WEBOLUTION_GL_SCENE
+        if (recoverLevelRenderer(presentationError)) continue;
+#endif
+        break;
+      }
+#ifdef WEBOLUTION_GL_SCENE
+      if (opaqueComparison && displayedFrame) {
+        const auto changed = scene->terrainCellsChanged();
+        const bool firstEdit = !firstTerrainEditCaptured && changed != initialTerrainChanges;
+        const bool checkpoint = rendered == 0 || opaqueCaptureRequested || firstEdit ||
+            std::ranges::find(args.opaqueCheckpoints, rendered) != args.opaqueCheckpoints.end();
+        const auto [compareX, compareY] = scenePointer();
+        if (auto compared = opaqueComparison->draw(displayedFrame->scene, resolvedLevel->id, rendered,
+                world ? world->levelClockMs() : 0, changed, scene->terrainBlocksRebuilt(), checkpoint,
+                &ensureDisplayedScene(), compareX, compareY); !compared) {
+          std::fprintf(stderr, "scene comparison: %s\n", compared.error().c_str());
+          presentationFailed = true;
+          break;
+        }
+        firstTerrainEditCaptured |= firstEdit;
+        opaqueCaptureRequested = false;
+      }
+#endif
+      if (windowSceneCurrent && glCompositor) {
+        if (finalShot || compareGlFrame) {
+          auto& shot = finalWindowFrame.emplace();
+          if (!displayedQueries->imageStorage().empty()) shot = displayedQueries->imageStorage();
+          else if (auto sampled = glCompositor->readGl(shot); !sampled) {
+            failPresentation(sampled.error());
+#ifdef WEBOLUTION_GL_SCENE
+            if (recoverLevelRenderer(presentationError)) continue;
+#endif
+            break;
+          }
+          if (compareGlFrame) {
+            app::Raster reference(displayedCamera.width, displayedCamera.height);
+            renderLevelScene(displayedFrame->scene, reference);
+            auto image = app::sceneImage(reference.framebuffer());
+            if (markedWalker) {
+              std::vector<app::HoverFragment> mark;
+              scene->prepareHoveredWalker(mark, *markedWalker, displayedCamera, displayedFrame->scene.actors,
+                                          reference, software.drowningDepth(), software.pipeDepth());
+              app::drawHoverFragments(image, mark);
+            }
+            displayedFrame->layers.draw(image, reference.depthBuffer(), reference.highlightPixels());
+            presentation.reportGlFrame(shell::Screen::Level, rendered, image, shot);
+          }
+        }
+        if (auto shown = glCompositor->showGl(); !shown) {
+          failPresentation(shown.error());
+#ifdef WEBOLUTION_GL_SCENE
+          if (recoverLevelRenderer(presentationError)) continue;
+#endif
+          break;
+        }
+      } else if (windowSceneCurrent && presentation.usesGl()) {
+        Image scene;
+        if (!pendingView) scene = app::sceneImage(windowRaster->framebuffer());
+        const auto& composed = pendingView ? displayedQueries->composedImage() : scene;
+        Image* shot = finalShot ? &finalWindowFrame.emplace() : nullptr;
+        if (auto shown = presentation.presentGl(composed, shell::Screen::Level, rendered, shot); !shown) {
+          failPresentation(shown.error());
+          break;
+        }
+      } else if (windowSceneCurrent) {
+        const void* pixels = windowRaster->framebuffer().rgb.data();
         if (pendingView) {
-          if (finalShot) finalWindowFrame = std::move(image);
-          const auto& composed = finalShot ? *finalWindowFrame : image;
+          const auto& composed = displayedQueries->composedImage();
+          if (finalShot) finalWindowFrame = composed;
           pixels = composed.rgba.data();
           if (!uploadRgbx) {
             rgbFallback.resize(composed.pixelCount() * 3);
@@ -2461,12 +3280,16 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
             pixels = rgbFallback.data();
           }
         }
-        if (finalShot && !finalWindowFrame) finalWindowFrame = toImage(windowRaster.framebuffer());
-        auto* output = levelLayout.portrait() ? portraitTexture.get() : texture.get();
-        const int pitch = windowRaster.framebuffer().width * (uploadRgbx ? 4 : 3);
+        if (finalShot && !finalWindowFrame) finalWindowFrame = app::sceneImage(windowRaster->framebuffer());
+        auto* output = levelLayout.portrait() ? portraitTexture.get() : ownedTexture.get();
+        const int pitch = windowRaster->framebuffer().width * (uploadRgbx ? 4 : 3);
         { app::profile::Scope scope(app::profile::Upload); SDL_UpdateTexture(output, nullptr, pixels, pitch); }
         { app::profile::Scope scope(app::profile::Copy); SDL_RenderClear(presenter); SDL_RenderCopy(presenter, output, nullptr, nullptr); }
         { app::profile::Scope scope(app::profile::Present); SDL_RenderPresent(presenter); }
+      }
+      if (windowSceneCurrent) {
+        rendererChanged = false;
+        if (rendered == 0) profileStartup("level first present");
         layoutAwaitingFrame = false;
         touchMenuPresented = touchMenuDrawn;
         touchZoomPresented = touchZoomDrawn;
@@ -2478,6 +3301,10 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     else { app::profile::Scope scope(app::profile::Idle); SDL_Delay(1); }
 #endif
   }
+  if (profilePath && *profilePath && world)
+    std::fprintf(stderr, "profile: frames=%d clock=%llu ms yaw=%.6f fast=%d\n", rendered,
+                 static_cast<unsigned long long>(world->levelClockMs()),
+                 app::resolvedYawUnits(controls.camera()), runtimeSim.fastForward());
   // End this level's hold after recording the last simulation budget.
   cancelFastForwardHold();
   recordCommands();
@@ -2496,6 +3323,10 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     if (auto written = recorder->finish(*world, runtimeSim, reason); !written)
       std::fprintf(stderr, "record: %s; replay remains incomplete\n", written.error().c_str());
     else if (logLevelDetails) std::fprintf(stderr, "record: saved %s\n", written->string().c_str());
+  }
+  if (presentationFailed) {
+    if (!presentationError.empty()) std::fprintf(stderr, "level presenter: %s\n", presentationError.c_str());
+    return 1;
   }
   if (!args.windowShot.empty() && disposition == LegDisposition::Exit) {
     if (!finalWindowFrame) {
@@ -2518,12 +3349,62 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
 int webo::app::runApplication(int argc, char** argv, FrontendWindowObserver observer,
                             LevelFrameObserver levelObserver, ApplicationRunOptions options) {
   auto args = parseArgs(argc, argv);
+#ifdef __EMSCRIPTEN__
+  if (argc == 0)
+    args.renderer = web::hasBrowserCanvas()
+        ? (web::requestedWebGl() ? RendererChoice::Gl : RendererChoice::Software)
+        : RendererChoice::Software;
+  else if (!web::hasBrowserCanvas() && args.renderer == RendererChoice::Auto)
+    args.renderer = RendererChoice::Software;
+#endif
   if (args.invalidWindowScale) { std::fprintf(stderr, "--window-scale requires 1, 2 or 3\n"); return 1; }
+  if (args.invalidRenderer) { std::fprintf(stderr, "--renderer requires software, gl or auto\n"); return 1; }
   if (args.invalidReplayOption || (!args.recordDir.empty() && !args.replayFile.empty())) {
     std::fprintf(stderr, "--record DIR and --replay FILE require paths and cannot be combined\n"); return 1;
   }
   if (args.help) { printHelp(); return 0; }
   if (args.version) { std::puts("Lemmings Webolution " WEBOLUTION_VERSION_STRING); return 0; }
+  if (args.invalidProfileInput || ((args.testPointer || args.profileMotion) &&
+      (args.frames <= 0 || args.frontend || args.map || !args.shot.empty() || !args.replayFile.empty()))) {
+    std::fprintf(stderr, "--pointer X,Y and --profile-motion rest|rotate|fast require a bounded direct-level window run\n");
+    return 1;
+  }
+  if (args.invalidOpaqueComparison ||
+      (args.opaqueComparison.empty() && !args.opaqueCheckpoints.empty())) {
+    std::fprintf(stderr, "--compare-opaque requires a directory and --compare-frame a nonnegative frame\n");
+    return 1;
+  }
+  if (args.glExact) {
+#ifdef WEBOLUTION_NATIVE_GL
+    args.renderer = RendererChoice::Gl;
+#else
+    std::fprintf(stderr, "--gl-exact requires the native OpenGL build\n");
+    return 1;
+#endif
+  }
+  if (!args.opaqueComparison.empty()) {
+#ifdef WEBOLUTION_NATIVE_GL
+    if (args.map || !args.shot.empty() || !args.replayFile.empty() || args.skillPanel ||
+        args.pauseCaption || args.cursorFixture) {
+      std::fprintf(stderr, "--compare-opaque requires windowed level play\n");
+      return 1;
+    }
+    args.renderer = RendererChoice::Gl;
+#else
+    std::fprintf(stderr, "--compare-opaque requires the native OpenGL build\n");
+    return 1;
+#endif
+  }
+#ifndef WEBOLUTION_NATIVE_GL
+  if (args.renderer == RendererChoice::Gl && !args.shot.empty()) {
+    std::fprintf(stderr, "--renderer gl requires window presentation; use --window-shot for GL capture\n");
+    return 1;
+  }
+#endif
+  if (args.renderer == RendererChoice::Gl && !args.replayFile.empty()) {
+    std::fprintf(stderr, "--renderer gl requires window presentation; replays run without a window\n");
+    return 1;
+  }
   const auto location = app::locateGameData(args.gameDir);
   args.gameDir = location.directory;
   const bool connected = args.frontend && args.shot.empty() && !args.map;
@@ -2616,8 +3497,16 @@ int webo::app::runApplication(int argc, char** argv, FrontendWindowObserver obse
 #else
   constexpr auto setIcon = nullptr;
 #endif
+#ifdef WEBOLUTION_NATIVE_GL
+  constexpr auto createGl = createNativeGlPresenter;
+#elif defined(__EMSCRIPTEN__)
+  const CreateGlPresenter createGl = web::hasBrowserCanvas() ? createWebGlPresenter : nullptr;
+#else
+  constexpr CreateGlPresenter createGl = nullptr;
+#endif
   SdlWindow presentation(sound.windowScale, windowScaleOverride(args.windowScale, useAutomationScale),
-                         setIcon);
+                         setIcon, args.renderer, createGl, &options.glComparison, args.profileMotion.has_value(),
+                         args.glExact || !args.opaqueComparison.empty());
   auto* sharedWindow = &presentation;
 #else
   SdlWindow* sharedWindow = nullptr;
@@ -2675,6 +3564,14 @@ int main(int argc, char** argv) {
   webo::app::ApplicationRunOptions options;
   options.useDefaultSaveStore = true;  // ordinary startup persists to the clone's own save
   options.enableAudio = true;          // ordinary startup owns one mixer (--no-audio opts out)
+#ifdef __EMSCRIPTEN__
+  options.glComparison = webo::web::glFrameComparison();
+  auto levelObserver = webo::web::glLevelFrameObserver();
+  if (levelObserver) {
+    webo::app::ScopedFrameConsumption observeWithoutReadback(false);
+    return webo::app::runApplication(argc, argv, {}, std::move(levelObserver), options);
+  }
+#endif
   return webo::app::runApplication(argc, argv, {}, {}, options);
 }
 #endif

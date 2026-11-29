@@ -180,6 +180,7 @@ std::expected<TubeScene, std::string> TubeScene::build(const AssetLibrary& lib,
     }
     if (built) {
       scene.cellMesh_ = std::move(*built);
+      scene.routeCellRevisions_.resize(scene.cellMesh_.cells.size());
     } else {
       scene.missing_.push_back(std::format("cell mesh: {}", built.error()));
     }
@@ -301,9 +302,22 @@ std::array<double, 3> TubeScene::soundWorldPosition(
       {position[0], terrainHeight - 1.0 - position[1], position[2]}, 1).modelPosition;
 }
 
-void TubeScene::drawHoveredSensor(Image& image, const CameraBasis& camera, const Raster& raster,
+void TubeScene::prepareHoveredSensor(std::vector<HoverFragment>& fragments,
+    const CameraBasis& camera, const Raster& raster,
     const sim::OccupancySensor& sensor) const {
-  if (!havePoseLevel_ || image.width != camera.width || image.height != camera.height) return;
+  if (raster.framebuffer().width != camera.width ||
+      raster.framebuffer().height != camera.height) return;
+  for (const auto& candidate : prepareSensorMarker(camera, sensor)) {
+    const auto pixel = candidate.fragment.pixel;
+    if (candidate.depth < raster.depthBuffer()[pixel] && candidate.depth < raster.actorDepth().depthAt(pixel))
+      fragments.push_back(candidate.fragment);
+  }
+}
+
+std::vector<SensorFragment> TubeScene::prepareSensorMarker(
+    const CameraBasis& camera, const sim::OccupancySensor& sensor) const {
+  std::vector<SensorFragment> fragments;
+  if (!havePoseLevel_) return fragments;
   // Provisional clone contact marker for a tagged occupancy volume. It has no
   // normal draw path. Place the ring at the volume's centre in world space.
   const auto& low = sensor.min;
@@ -312,27 +326,35 @@ void TubeScene::drawHoveredSensor(Image& image, const CameraBasis& camera, const
   const double x = std::midpoint(low[0], high[0] < low[0] ? high[0] + width : high[0]);
   const double y = std::midpoint(low[1], high[1]);
   const double slab = std::midpoint(low[2], high[2]);
-  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(slab)) return;
+  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(slab)) return fragments;
   rewirePoseLevel();
   const auto at = actorPoseFromCylinderSample(poseLevel_, {std::fmod(x, width), y, slab}, 1).modelPosition;
   std::array<double, 4> p;
-  if (!project(camera, {at[0], at[1], at[2]}, p)) return;
+  if (!project(camera, {at[0], at[1], at[2]}, p)) return fragments;
   constexpr int radius = 5;
-  if (!(p[0] >= -radius && p[0] < image.width + radius &&
-        p[1] >= -radius && p[1] < image.height + radius)) return;
+  if (!(p[0] >= -radius && p[0] < camera.width + radius &&
+        p[1] >= -radius && p[1] < camera.height + radius)) return fragments;
   const ActorOcclusionPlane plane(camera, at);
   constexpr std::array<std::uint8_t, 3> light{128, 96, 48};
   const int cx = int(std::floor(p[0])), cy = int(std::floor(p[1]));
-  for (int py = std::max(0, cy - radius); py < std::min(image.height, cy + radius + 1); ++py)
-    for (int px = std::max(0, cx - radius); px < std::min(image.width, cx + radius + 1); ++px) {
+  for (int py = std::max(0, cy - radius); py < std::min(camera.height, cy + radius + 1); ++py)
+    for (int px = std::max(0, cx - radius); px < std::min(camera.width, cx + radius + 1); ++px) {
       const double dx = px + 0.5 - p[0], dy = py + 0.5 - p[1];
       const double r2 = dx * dx + dy * dy;
       if (r2 > radius * radius || r2 < 9.0) continue;
-      const auto pixel = std::size_t(py) * image.width + px;
+      const auto pixel = std::size_t(py) * camera.width + px;
       const double z = plane.depthAt(px + 0.5, py + 0.5);
-      if (z < raster.depthBuffer()[pixel] && z < raster.actorDepth().depthAt(pixel))
-        addHoverRgb(image.rgba.data() + pixel * 4, light.data());
+      fragments.push_back({{pixel, light}, z});
     }
+  return fragments;
+}
+
+void TubeScene::drawHoveredSensor(Image& image, const CameraBasis& camera, const Raster& raster,
+    const sim::OccupancySensor& sensor) const {
+  if (image.width != camera.width || image.height != camera.height) return;
+  std::vector<HoverFragment> fragments;
+  prepareHoveredSensor(fragments, camera, raster, sensor);
+  drawHoverFragments(image, fragments);
 }
 
 const TubeScene::Tile* TubeScene::findTile(bool outer, int column, int row) const {
@@ -385,27 +407,10 @@ void compositeActorOverlay(app::Raster& raster, const Image& overlay,
   }
 }
 
-// Prepare pose, view, sheet, placement and tint for one submitted actor.
-// Drawing depth-tests body pixels. Picking keeps the box even when fully covered.
-struct PreparedInjectedWalker {
-  webo::SpriteFrame frame;
-  webo::Image texture;
-  // Borrow images only for the draw/pick call. Cache insertions preserve references.
-  const webo::Image* borrowedTexture = nullptr;
-  const webo::Image& sheet() const { return borrowedTexture ? *borrowedTexture : texture; }
-  ActorSpritePlacement placement{};
-  ActorSpritePlacement composedPlacement{}; // body plus render-only attachment
-  bool mirrored = false;
-  bool inverted = false;
-  std::array<std::uint8_t, 3> tint{255, 255, 255};
-  std::array<double, 3> worldPosition{};
-  std::vector<double> attachmentDepth;
-};
-
 // Provisional brick anchor follows the red pack's top edge in the selected
 // SPR image, mirrored with the body. Art without a red pack uses a body-relative anchor.
-std::array<double, 2> builderPackAnchor(const SpriteFrame& frame, const Image& sheet,
-    const ActorSpritePlacement& p, bool mirrored, bool inverted) {
+std::array<double, 2> builderPackAnchorUv(const SpriteFrame& frame, const Image& sheet,
+    bool mirrored, bool inverted) {
   double sumX = 0.0;
   int count = 0;
   unsigned top = frame.height;
@@ -424,20 +429,14 @@ std::array<double, 2> builderPackAnchor(const SpriteFrame& frame, const Image& s
   double v = count ? double(top) / frame.height : 0.45;
   if (mirrored) u = 1.0 - u;
   if (inverted) v = 1.0 - v;
-  return {std::lerp(p.left, p.right, u), std::lerp(p.top, p.bottom, v)};
+  return {u, v};
 }
 
-// Rasterize the brick before the body so the hands cover it. Native
-// 410C0E/410E78 build a terrain-textured mesh. The provisional clone cuboid
-// grows at the pack and turns into the target cells in a scratch raster.
-void drawBuilderBrick(Image& image, ActorSpritePlacement& bounds,
-    const ActorPoseLevel& level, const CameraBasis& camera,
-    const SceneOptions::InjectedNativeWalker& w, const Texture& texture,
-    const std::array<std::uint8_t, 3>& tint, const std::array<double, 2>& pack,
-    std::vector<double>& attachmentDepth) {
-  profile::Scope profileBrick(profile::BuilderBrick);
+std::optional<TubeScene::PreparedActors::ResidentBrick> prepareResidentBuilderBrick(
+    const ActorPoseLevel& level, const SceneOptions::InjectedNativeWalker& w, const Texture& texture,
+    const std::array<std::uint8_t, 3>& tint, const std::array<double, 2>& packAnchorUv) {
   const auto shape = builderBrickShape(w.builderPhase);
-  if (shape.scale <= 0.0 || w.builderLength <= 0) return;
+  if (shape.scale <= 0.0 || w.builderLength <= 0) return std::nullopt;
   const int x0 = w.builderX + (w.facing > 0 ? 1 : -w.builderLength);
   const double targetX = x0 + w.builderLength * 0.5;
   const double targetY = w.builderY + 0.5;
@@ -452,36 +451,54 @@ void drawBuilderBrick(Image& image, ActorSpritePlacement& bounds,
   };
   const auto centre = modelPosition(centreX, centreY, centreZ);
   const double radius = std::hypot(centre.x, centre.z);
-  if (radius <= 0.0) return;
+  if (radius <= 0.0) return std::nullopt;
   const Vec3 inward{-centre.x / radius, 0, -centre.z / radius};
   const auto rotation = builderBrickRotation(shape.travel, w.facing, w.verticalDir);
-  std::array<std::array<double, 4>, 8> vertices;
+  TubeScene::PreparedActors::ResidentBrick brick;
+  brick.texture = &texture;
+  brick.packAnchorUv = packAnchorUv;
+  brick.tint = {tint[0] / 255.0, tint[1] / 255.0, tint[2] / 255.0};
+  brick.travel = shape.travel;
+  brick.lift = shape.lift;
+  brick.verticalDir = w.verticalDir;
   for (int i = 0; i < 8; ++i) {
     const auto corner = modelPosition(centreX + ((i & 1) ? 0.5 : -0.5) * w.builderLength,
                                       centreY + ((i & 2) ? 0.5 : -0.5),
                                       centreZ + ((i & 4) ? 0.5 : -0.5));
-    // Rotate in model units: a full slab is much thicker than one grid row.
     const auto offset = rotation.apply({(corner.x - centre.x) * shape.scale,
                                         (corner.y - centre.y) * shape.scale,
                                         (corner.z - centre.z) * shape.scale}, inward);
-    if (!project(camera, {centre.x + offset.x, centre.y + offset.y, centre.z + offset.z},
-                 vertices[i])) return;
+    brick.corners[i] = {centre.x + offset.x, centre.y + offset.y, centre.z + offset.z};
   }
   const auto packWorld = modelPosition(w.plus8X, w.plus8Y + 5.0 * w.verticalDir, w.plus8Z);
-  std::array<double, 4> projectedPack;
-  if (!project(camera, packWorld, projectedPack)) return;
-  double minY = vertices[0][1], maxY = minY;
-  for (const auto& v : vertices) { minY = std::min(minY,v[1]); maxY = std::max(maxY,v[1]); }
-  // Keep the emerging brick against the pack rather than floating above it.
-  // The correction vanishes on delivery, leaving the exact terrain footprint.
-  const double dx = (pack[0] - projectedPack[0]) * (1.0 - shape.travel);
-  const double dy = (pack[1] - w.verticalDir * (maxY-minY) * 0.4 - projectedPack[1]) * shape.lift;
-  for (auto& v : vertices) { v[0] += dx; v[1] += dy; }
-  // Match CellMesh's outer face, side gaps and top gap when the plank lands.
-  // Inner and underside faces complete the carried cuboid.
+  brick.packWorld = {packWorld.x, packWorld.y, packWorld.z};
   const double u0 = (x0 & 31) / 32.0;
   const double u1 = u0 + w.builderLength / 32.0;
   const double v0 = 1.0 - (w.builderY & 31) / 32.0, v1 = v0 - 1.0 / 32.0;
+  brick.uvBox = {u0, u1, v0, v1};
+  return brick;
+}
+
+// Rasterize the brick before the body so the hands cover it. Native
+// 410C0E/410E78 build a terrain-textured mesh. The provisional clone cuboid
+// grows at the pack and turns into the target cells in a scratch raster.
+void projectBuilderBrick(std::vector<PreparedRasterTriangle>& triangles, ActorSpritePlacement& bounds,
+    const CameraBasis& camera, const ActorSpritePlacement& bodyPlacement,
+    const TubeScene::PreparedActors::ResidentBrick& brick) {
+  profile::Scope profileBrick(profile::BuilderBrick);
+  std::array<std::array<double, 4>, 8> vertices;
+  for (int i = 0; i < 8; ++i)
+    if (!project(camera, {brick.corners[i][0], brick.corners[i][1], brick.corners[i][2]}, vertices[i])) return;
+  std::array<double, 4> projectedPack;
+  if (!project(camera, {brick.packWorld[0], brick.packWorld[1], brick.packWorld[2]}, projectedPack)) return;
+  double minY = vertices[0][1], maxY = minY;
+  for (const auto& v : vertices) { minY = std::min(minY, v[1]); maxY = std::max(maxY, v[1]); }
+  const double packX = std::lerp(bodyPlacement.left, bodyPlacement.right, brick.packAnchorUv[0]);
+  const double packY = std::lerp(bodyPlacement.top, bodyPlacement.bottom, brick.packAnchorUv[1]);
+  const double dx = (packX - projectedPack[0]) * (1.0 - brick.travel);
+  const double dy = (packY - brick.verticalDir * (maxY - minY) * 0.4 - projectedPack[1]) * brick.lift;
+  for (auto& v : vertices) { v[0] += dx; v[1] += dy; }
+  const double u0 = brick.uvBox[0], u1 = brick.uvBox[1], v0 = brick.uvBox[2], v1 = brick.uvBox[3];
   constexpr double nudge = 1.0 / 512.0;
   const double topV = v0 - 1.0 / 128.0 - nudge;
   using QuadUv = std::array<std::array<double, 2>, 4>;
@@ -498,11 +515,10 @@ void drawBuilderBrick(Image& image, ActorSpritePlacement& bounds,
   constexpr std::array<double, 6> terrainShade{1, 1, 1, 1, 0.85, 0.65};
   constexpr int faces[6][4]{{0,2,3,1},{4,6,7,5},{0,4,5,1},
                            {2,6,7,3},{0,2,6,4},{1,3,7,5}};
-  Raster brick(image.width, image.height);
   for (int face = 0; face < 6; ++face) {
     std::array<double, 3> light;
     for (int channel = 0; channel < 3; ++channel)
-      light[channel] = std::lerp(tint[channel] / 255.0, terrainShade[face], shape.travel);
+      light[channel] = std::lerp(brick.tint[channel], terrainShade[face], brick.travel);
     for (const auto& tri : {std::array{0,1,2}, std::array{0,2,3}}) {
       std::array<std::array<double,4>,3> p;
       std::array<std::array<double,2>,3> t;
@@ -510,7 +526,7 @@ void drawBuilderBrick(Image& image, ActorSpritePlacement& bounds,
         p[i] = vertices[faces[face][tri[i]]];
         t[i] = uvs[face][tri[i]];
       }
-      brick.triangle(p, t, texture, light);
+      triangles.push_back({p, t, brick.texture, light});
     }
   }
   for (const auto& v : vertices) {
@@ -519,6 +535,14 @@ void drawBuilderBrick(Image& image, ActorSpritePlacement& bounds,
     bounds.top = std::min(bounds.top, std::floor(v[1]));
     bounds.bottom = std::max(bounds.bottom, std::ceil(v[1]));
   }
+}
+
+void drawBuilderBrick(Image& image, const ActorSpritePlacement& bounds,
+    std::span<const PreparedRasterTriangle> triangles, std::vector<double>& attachmentDepth) {
+  if (triangles.empty()) return;
+  profile::Scope profileBrick(profile::BuilderBrick);
+  Raster brick(image.width, image.height);
+  for (const auto& triangle : triangles) triangle.draw(brick);
   const auto& rgb = brick.framebuffer().rgb;
   attachmentDepth = brick.depthBuffer();
   for (int y = std::max(0, int(std::floor(bounds.top)));
@@ -533,8 +557,7 @@ void drawBuilderBrick(Image& image, ActorSpritePlacement& bounds,
 }
 
 void clipBodyFootprint(Image& body, const ActorSpritePlacement& p,
-    const ActorOcclusionPlane& plane, const CameraBasis& camera,
-    const CylinderMesh& mesh, const CollisionGrid& collision, std::span<const double> gateThickness) {
+    const ActorOcclusionPlane& plane, const CameraBasis& camera, const ActorFootprint& footprint) {
   profile::Scope profileFootprint(profile::BodyFootprint);
   for (int y = std::max(0, int(std::ceil(p.top)));
        y < std::min(body.height, int(std::ceil(p.bottom))); ++y)
@@ -542,7 +565,8 @@ void clipBodyFootprint(Image& body, const ActorSpritePlacement& p,
          x < std::min(body.width, int(std::ceil(p.right))); ++x) {
       auto& alpha = body.rgba[(std::size_t(y) * body.width + x) * 4 + 3];
       if (actorSpriteAlphaTestPasses(alpha) &&
-          actorTexelInsideTerrain(mesh, collision, plane.worldAt(camera,x+.5,y+.5), gateThickness)) alpha = 0;
+          actorTexelInsideTerrain(footprint.lattice, footprint.collision,
+              plane.worldAt(camera,x+.5,y+.5), footprint.gateThickness)) alpha = 0;
     }
 }
 
@@ -586,16 +610,32 @@ void clearSpriteRect(Image& image, const SpriteRect& rect) {
   }
 }
 
-std::optional<PreparedInjectedWalker> prepareInjectedWalker(
+// Pull the stable atlas handle from the leg cache when it already exists.
+bool prepareSpriteTexture(PreparedActorSprite& prepared, const AssetLibrary& lib, const std::string& asset) {
+  if (auto* cache = activeTextureCache; cache && cache->library == &lib) {
+    if (const auto found = cache->images.find(asset); found != cache->images.end()) {
+      prepared.texture = &found->second;
+      ++cache->hits;
+      return true;
+    }
+  }
+  auto image = loadTexture(lib, asset);
+  if (!image) return false;
+  if (auto* cache = activeTextureCache; cache && cache->library == &lib) {
+    if (const auto found = cache->images.find(asset); found != cache->images.end()) {
+      prepared.texture = &found->second;
+      return true;
+    }
+  }
+  prepared.ownedTexture = std::move(*image);
+  return true;
+}
+
+std::optional<PreparedActorSprite> prepareInjectedWalker(
     const ActorPoseLevel& poseLevel, const SpriteSheet& sprites, const ActorLightMap& light,
     const CameraBasis& camera, const SceneOptions& options,
     const SceneOptions::InjectedNativeWalker& injected, const AssetLibrary& lib,
-    const TubePassBounds& bounds, std::span<const double> depth,
-    Image* spriteTarget = nullptr,
-    const Texture* brickTexture = nullptr,
-    const CylinderMesh* footprintMesh = nullptr, const CollisionGrid* footprintGrid = nullptr,
-    std::span<const double> gateThickness = {},
-    const ActorPoseResult* airbornePose = nullptr) {
+    const TubePassBounds& bounds, bool forDrawing, const ActorPoseResult* airbornePose = nullptr) {
   if (!airbornePose && !options.composeSkipActorVisibility &&
       !actorSubmissionVisible(injected.plus8X, injected.plus8Z, injected.renderEnabled, bounds))
     return std::nullopt;
@@ -633,7 +673,7 @@ std::optional<PreparedInjectedWalker> prepareInjectedWalker(
     // Centre the front view on the outward normal. Half its 33.75 degree sector is 3/64 turn.
     phase += 3.0 / 64.0;
     // Face leftward diggers into the cylinder. Keep the body rectangle for picking.
-    if (spriteTarget && injected.facing == static_cast<int>(sim::Facing::Left))
+    if (forDrawing && injected.facing == static_cast<int>(sim::Facing::Left))
       phase += 0.5;
   }
   std::size_t temporalIndex = static_cast<std::size_t>(std::max(0, injected.walkTemporalIndex));
@@ -668,20 +708,9 @@ std::optional<PreparedInjectedWalker> prepareInjectedWalker(
     return std::nullopt;
 
   const auto& frame = temporal.frames[selection.index];
-  const auto asset = sheetAssetName(frame.sheet);
-  const Image* borrowedTexture = nullptr;
-  if (auto* cache = activeTextureCache; cache && cache->library == &lib) {
-    if (const auto found = cache->images.find(asset); found != cache->images.end()) {
-      borrowedTexture = &found->second;
-      ++cache->hits;
-    }
-  }
-  Image texture;
-  if (!borrowedTexture) {
-    auto loaded = loadTexture(lib, asset);
-    if (!loaded) return std::nullopt;
-    texture = std::move(*loaded);
-  }
+  PreparedActorSprite prepared;
+  prepared.frame = frame;
+  if (!prepareSpriteTexture(prepared, lib, sheetAssetName(frame.sheet))) return std::nullopt;
 
   const std::array<double, 3> worldPosition{pose.modelPosition[0], pose.modelPosition[1],
                                             pose.modelPosition[2]};
@@ -689,13 +718,15 @@ std::optional<PreparedInjectedWalker> prepareInjectedWalker(
   if (!placement)
     return std::nullopt;
   int spriteGravity = injected.verticalDir;
+  double antiGravCos = 0.0;
   if (injected.antiGravTurn >= 0.0 && walkSprite->name == "cartwheel") {
     // The art contains the intermediate rotations. Move its centre around
     // the projected feet over the same half-turn. A return lift reflects
     // the whole sequence about the feet on its source ceiling.
     const double angle = std::numbers::pi * injected.antiGravTurn;
+    antiGravCos = 1.0 - std::cos(angle);
     const double offset = (placement->originY - (placement->top + placement->bottom) * 0.5)
-        * (1.0 - std::cos(angle));
+        * antiGravCos;
     placement->top += offset;
     placement->bottom += offset;
     spriteGravity = -spriteGravity;
@@ -709,93 +740,91 @@ std::optional<PreparedInjectedWalker> prepareInjectedWalker(
       tint = *looked;
   }
 
-  PreparedInjectedWalker prepared;
-  prepared.frame = frame;
-  prepared.texture = std::move(texture);
-  prepared.borrowedTexture = borrowedTexture;
   prepared.placement = *placement;
-  prepared.composedPlacement = *placement;
   prepared.mirrored = selection.mirrored;
   prepared.inverted = spriteGravity < 0;
   prepared.tint = tint;
   prepared.worldPosition = worldPosition;
-  // The visibility diagnostic bypasses both submission and scene-depth rejection.
-  const bool sceneClip = !options.composeSkipActorVisibility && !options.composeSkipActorPose;
-  if (spriteTarget && (sceneClip || brickTexture)) {
-    auto& sprite = *spriteTarget;
-    sprite.width = camera.width;
-    sprite.height = camera.height;
-    sprite.alpha = AlphaMode::Embedded;
-    sprite.rgba.resize(std::size_t(sprite.width) * sprite.height * 4);
-    if (brickTexture) {
-      // The attachment can expand the bounds beyond the body.
-      std::fill(sprite.rgba.begin(), sprite.rgba.end(), 0);
-    } else {
-      // Share the half-open screen rectangle across sampling, clipping and composition.
-      clearSpriteRect(sprite, spriteRect(sprite, *placement));
-    }
-    const ActorOcclusionPlane plane(camera, worldPosition);
-    if (brickTexture)
-      drawBuilderBrick(sprite, prepared.composedPlacement, poseLevel, camera, injected,
-          *brickTexture, tint, builderPackAnchor(frame, prepared.sheet(), *placement,
-                                                selection.mirrored, prepared.inverted),
-          prepared.attachmentDepth);
-    // The brick depth-tests independently of the hands and the body footprint.
-    Image body;
-    if (brickTexture) {
-      body = sprite;
-      std::fill(body.rgba.begin(), body.rgba.end(), 0);
-    }
-    auto& bodyTarget = brickTexture ? body : sprite;
-    if (!drawActorSprite(bodyTarget, frame, prepared.sheet(), *placement, selection.mirrored, tint,
-                         true, prepared.inverted)) return std::nullopt;
-    if (sceneClip && footprintMesh && footprintGrid)
-      clipBodyFootprint(bodyTarget, *placement, plane, camera, *footprintMesh, *footprintGrid, gateThickness);
-    if (brickTexture) {
-      for (int y = std::max(0,int(std::ceil(placement->top)));
-           y < std::min(body.height,int(std::ceil(placement->bottom))); ++y)
-        for (int x = std::max(0,int(std::ceil(placement->left)));
-             x < std::min(body.width,int(std::ceil(placement->right))); ++x) {
-          const auto at = std::size_t(y)*body.width+x;
-          if (!actorSpriteAlphaTestPasses(body.rgba[at*4+3])) continue;
-          std::copy_n(body.rgba.begin()+at*4,4,sprite.rgba.begin()+at*4);
-          if (!prepared.attachmentDepth.empty())
-            prepared.attachmentDepth[at] = plane.depthAt(x+.5,y+.5);
-        }
-    }
-    if (sceneClip && !clipActorToScene(sprite, prepared.composedPlacement,
-            injected.drownFluidKind >= 0 && !options.fluidDrownSceneDepth.empty() ?
-                options.fluidDrownSceneDepth : depth,
-            &plane, options.pipeSceneDepth)) return std::nullopt;
-  }
+  prepared.antiGravCos = antiGravCos;
   return prepared;
+}
+
+bool rasterizeActorBody(Image& sprite, const PreparedActorSprite& prepared,
+    const ActorSpritePlacement& bounds, const CameraBasis& camera, bool sceneClip,
+    bool hasAttachment, std::span<const PreparedRasterTriangle> attachment,
+    std::vector<double>& attachmentDepth, std::span<const double> depth,
+    std::span<const double> pipeDepth, const ActorFootprint* footprint,
+    const std::array<std::uint8_t, 3>* overrideTint = nullptr) {
+  const auto* placement = &prepared.placement;
+  const auto& frame = prepared.frame;
+  sprite.width = camera.width;
+  sprite.height = camera.height;
+  sprite.alpha = AlphaMode::Embedded;
+  sprite.rgba.resize(std::size_t(sprite.width) * sprite.height * 4);
+  if (hasAttachment)
+    std::fill(sprite.rgba.begin(), sprite.rgba.end(), 0);
+  else
+    clearSpriteRect(sprite, spriteRect(sprite, *placement));
+  const ActorOcclusionPlane plane(camera, prepared.worldPosition);
+  drawBuilderBrick(sprite, bounds, attachment, attachmentDepth);
+  // The brick depth-tests independently of the hands and the body footprint.
+  Image body;
+  if (hasAttachment) {
+    body = sprite;
+    std::fill(body.rgba.begin(), body.rgba.end(), 0);
+  }
+  auto& bodyTarget = hasAttachment ? body : sprite;
+  if (!drawActorSprite(bodyTarget, frame, prepared.sheet(), *placement, prepared.mirrored,
+                       overrideTint ? *overrideTint : prepared.tint,
+                       true, prepared.inverted)) return false;
+  if (sceneClip && footprint)
+    clipBodyFootprint(bodyTarget, *placement, plane, camera, *footprint);
+  if (hasAttachment) {
+    for (int y = std::max(0,int(std::ceil(placement->top)));
+         y < std::min(body.height,int(std::ceil(placement->bottom))); ++y)
+      for (int x = std::max(0,int(std::ceil(placement->left)));
+           x < std::min(body.width,int(std::ceil(placement->right))); ++x) {
+        const auto at = std::size_t(y)*body.width+x;
+        if (!actorSpriteAlphaTestPasses(body.rgba[at*4+3])) continue;
+        std::copy_n(body.rgba.begin()+at*4,4,sprite.rgba.begin()+at*4);
+        if (!attachmentDepth.empty())
+          attachmentDepth[at] = plane.depthAt(x+.5,y+.5);
+      }
+  }
+  return !sceneClip || clipActorToScene(sprite, bounds, depth, &plane, pipeDepth);
 }
 
 }  // namespace
 
-void TubeScene::drawInjectedWalkers(Raster& raster, const CameraBasis& camera,
-                                    const SceneOptions& options,
-                                    const AssetLibrary& lib) const {
-  profile::Scope profileActors(profile::Actors);
-  if (options.injectedWalkers.empty() || !havePoseLevel_) {
-    raster.mutableActorDepth().clear();
-    return;
+std::shared_ptr<const ActorFootprint> TubeScene::actorFootprint() const {
+  if (haveCollision_ && !footprint_) {
+    CylinderMesh lattice;
+    lattice.angularSteps = mesh_.angularSteps;
+    lattice.ringCount = mesh_.ringCount;
+    lattice.vertices = mesh_.vertices;
+    footprint_ = std::make_shared<ActorFootprint>(
+        ActorFootprint{std::move(lattice), collision_, gateThickness_});
   }
-  raster.mutableActorDepth().reset(raster.framebuffer().rgb.size() / 3);
-  rewirePoseLevel();
+  return footprint_;
+}
 
-  const bool physicalActors = !options.composeSkipActorVisibility && !options.composeSkipActorPose;
-  Image sprite, overlay;
-  overlay.width = raster.framebuffer().width;
-  overlay.height = raster.framebuffer().height;
-  overlay.alpha = AlphaMode::Embedded;
-  if (!physicalActors)
-    overlay.rgba.assign(static_cast<std::size_t>(overlay.width) * overlay.height * 4, 0);
+TubeScene::PreparedActors TubeScene::prepareActors(
+    const CameraBasis& camera, const SceneOptions& options, const AssetLibrary& lib,
+    bool prepareBoxes, bool residentBricks) const {
+  profile::Scope profileActors(profile::Actors);
+  PreparedActors prepared;
+  if (prepareBoxes) prepared.boxes.resize(options.injectedWalkers.size());
+  if (options.injectedWalkers.empty() || !havePoseLevel_) return prepared;
+  prepared.enabled = true;
+  prepared.physical = !options.composeSkipActorVisibility && !options.composeSkipActorPose;
+  prepared.legacyNonZero = options.overlayCompositeLegacyNonZero;
+  if (prepared.physical) prepared.footprint = actorFootprint();
+  rewirePoseLevel();
 
   const auto bounds = tubePassBounds(camera.selectorTurns, cylinderExtent_);
   std::vector<std::size_t> order(options.injectedWalkers.size());
   std::iota(order.rbegin(), order.rend(), 0);
-  if (physicalActors) {
+  if (prepared.physical) {
     // Sort parallel upright body planes far to near in horizontal view depth.
     // That order also blends additive drowning over bodies behind it.
     std::vector<double> distance(order.size());
@@ -810,22 +839,127 @@ void TubeScene::drawInjectedWalkers(Raster& raster, const CameraBasis& camera,
       return distance[a] != distance[b] ? distance[a] > distance[b] : a > b;
     });
   }
+  prepared.draws.reserve(order.size());
   for (const auto owner : order) {
-    const auto it = options.injectedWalkers.begin() + owner;
-    const auto* sprites = lemmingSprites(it->sheetType);
+    const auto& sampled = options.injectedWalkers[owner];
+    const auto* sprites = lemmingSprites(sampled.sheetType);
     if (!sprites) continue;
-    const auto* brickTexture = builderBrickTexture(*it);
-    const bool clipped = physicalActors || brickTexture;
-    auto prepared = prepareInjectedWalker(poseLevel_, *sprites, actorLight_, camera,
-        options, *it, lib, bounds, raster.depthBuffer(), &sprite,
-        brickTexture, &mesh_, haveCollision_ ? &collision_ : nullptr, gateThickness_);
-    if (!prepared)
-      continue;
-    if (it->drownFluidKind >= 0 && clipped) {
+    auto body = prepareInjectedWalker(poseLevel_, *sprites, actorLight_, camera,
+        options, sampled, lib, bounds, true);
+    if (prepareBoxes) {
+      // Leftward diggers draw the opposite view but keep the ordinary pick box.
+      if (sampled.facing == static_cast<int>(sim::Facing::Left) &&
+          std::string_view(sampled.clip ? sampled.clip : "") == "dig") {
+        if (const auto pick = prepareInjectedWalker(poseLevel_, *sprites, actorLight_, camera,
+                options, sampled, lib, bounds, false))
+          prepared.boxes[owner] = pick->placement;
+      } else if (body) {
+        prepared.boxes[owner] = body->placement;
+      }
+    }
+    if (!body) continue;
+    PreparedActors::Actor actor{};
+    actor.owner = owner;
+    actor.bounds = body->placement;
+    actor.body = std::move(*body);
+    if (const auto* texture = builderBrickTexture(sampled)) {
+      actor.hasAttachment = true;
+      actor.residentBrick = prepareResidentBuilderBrick(
+          poseLevel_, sampled, *texture, actor.body.tint,
+          builderPackAnchorUv(actor.body.frame, actor.body.sheet(),
+                              actor.body.mirrored, actor.body.inverted));
+      if (actor.residentBrick && !residentBricks)
+        projectBuilderBrick(actor.attachment, actor.bounds, camera, actor.body.placement, *actor.residentBrick);
+    }
+    actor.drowning = sampled.drownFluidKind >= 0 && (prepared.physical || actor.hasAttachment);
+    if (actor.drowning) {
+      actor.drowningGrey = std::uint8_t(std::clamp(sampled.drownBrightness, 0.0, 1.0) * 255.0);
+      actor.drowningPosition = actorPoseFromCylinderSample(poseLevel_,
+          {sampled.plus8X, sampled.plus8Y, sampled.plus8Z}, sampled.facing).modelPosition;
+    }
+    if (actor.drowning && sampled.drownFluidKind == 0) {
+      const Sprite* bubbles = bubbleSprites_.find("bubbles");
+      if (bubbles && !bubbles->animations.empty()) {
+        const double t = sampled.drownSeconds;
+        for (int b = 0; b < 2; ++b) {
+          const bool splash = t < 0.6;
+          const double phase = std::fmod(std::max(0.0, t - 0.5) + b * 0.21, 0.48);
+          const std::size_t n = std::min(bubbles->animations.size() - 1,
+              std::size_t(phase / 0.06));
+          if (bubbles->animations[n].frames.empty()) continue;
+          const auto& frame = bubbles->animations[n].frames[0];
+          PreparedActorSprite sprite;
+          sprite.frame = frame;
+          if (!prepareSpriteTexture(sprite, lib, sheetAssetName(frame.sheet))) continue;
+          ActorTerrainSample sample{sampled.plus8X + (b ? 1.5 : -1.5),
+              splash ? sampled.drownSurfaceY + 2.0 + 5.0 * std::sin(t / 0.6 * std::numbers::pi) :
+                  std::min(sampled.drownSurfaceY, sampled.plus8Y + 5.0 + phase * 12.0), sampled.plus8Z};
+          const auto pose = actorPoseFromCylinderSample(poseLevel_, sample, sampled.facing);
+          auto box = actorSpritePlacement(frame, pose.modelPosition, camera, false, -1);
+          if (!box) continue;
+          const double scale = splash ? 0.45 : 0.8;
+          box->left = box->originX + (box->left - box->originX) * scale;
+          box->right = box->originX + (box->right - box->originX) * scale;
+          box->top = box->originY + (box->top - box->originY) * scale;
+          box->bottom = box->originY + (box->bottom - box->originY) * scale;
+          sprite.placement = *box;
+          sprite.worldPosition = {pose.modelPosition[0], pose.modelPosition[1], pose.modelPosition[2]};
+          sprite.postScale = scale;
+          actor.bubbles.push_back({std::move(sprite), splash ? 0.8 : sampled.drownBrightness});
+        }
+      }
+    }
+
+    prepared.draws.push_back(std::move(actor));
+  }
+  return prepared;
+}
+
+void TubeScene::materializeBuilderBricks(const CameraBasis& camera, const PreparedActors& actors) {
+  for (const auto& actor : actors.draws) {
+    if (actor.residentBrick && actor.attachment.empty())
+      projectBuilderBrick(actor.attachment, actor.bounds, camera, actor.body.placement, *actor.residentBrick);
+  }
+}
+
+void TubeScene::drawActors(Raster& raster, const CameraBasis& camera, const PreparedActors& actors,
+    std::span<const double> drowningDepth, std::span<const double> pipeDepth, Image* scratch) {
+  profile::Scope profileActors(profile::Actors);
+  if (!actors.enabled) {
+    raster.mutableActorDepth().clear();
+    return;
+  }
+  raster.mutableActorDepth().reset(raster.framebuffer().rgb.size() / 3);
+
+  const bool physicalActors = actors.physical;
+  Image localSprite, overlay;
+  auto& sprite = scratch ? *scratch : localSprite;
+  overlay.width = raster.framebuffer().width;
+  overlay.height = raster.framebuffer().height;
+  overlay.alpha = AlphaMode::Embedded;
+  if (!physicalActors)
+    overlay.rgba.assign(static_cast<std::size_t>(overlay.width) * overlay.height * 4, 0);
+
+  std::vector<double> attachmentDepth;
+  for (const auto& actor : actors.draws) {
+    if (raster.clip() && !actorSpriteIntersects(actor.bounds, *raster.clip()) &&
+        std::ranges::none_of(actor.bubbles, [&](const auto& bubble) {
+          return actorSpriteIntersects(bubble.sprite.placement, *raster.clip());
+        })) continue;
+    const auto owner = actor.owner;
+    const auto* prepared = &actor.body;
+    const bool clipped = physicalActors || actor.hasAttachment;
+    const auto sceneDepth = actor.drowning && !drowningDepth.empty() ?
+        drowningDepth : std::span<const double>(raster.depthBuffer());
+    attachmentDepth.clear();
+    if (clipped && !rasterizeActorBody(sprite, *prepared, actor.bounds, camera, physicalActors,
+          actor.hasAttachment, actor.attachment, attachmentDepth, sceneDepth, pipeDepth,
+          actors.footprint.get())) continue;
+    if (actor.drowning) {
       // 4043F3..404434 selects ONE/ONE with neutral brightness proportional to
       // height above the fluid bottom. Flush pending actor coverage before blending it.
       if (!physicalActors) {
-        compositeActorOverlay(raster, overlay, options.overlayCompositeLegacyNonZero);
+        compositeActorOverlay(raster, overlay, actors.legacyNonZero);
         std::fill(overlay.rgba.begin(), overlay.rgba.end(), 0);
       }
       auto add = [&](const SpriteRect& rect, double strength, const ActorOcclusionPlane* plane,
@@ -849,59 +983,30 @@ void TubeScene::drawInjectedWalkers(Raster& raster, const CameraBasis& camera,
       // The fluid state supplies neutral brightness rather than the light map.
       const auto bodyRect = spriteRect(sprite, prepared->placement);
       clearSpriteRect(sprite, bodyRect);
-      const auto grey = std::uint8_t(std::clamp(it->drownBrightness, 0.0, 1.0) * 255.0);
+      const auto grey = actor.drowningGrey;
       if (!drawActorSprite(sprite, prepared->frame, prepared->sheet(), prepared->placement,
           prepared->mirrored, {grey, grey, grey}, true, prepared->inverted)) continue;
-      const auto pose = actorPoseFromCylinderSample(poseLevel_,
-          {it->plus8X, it->plus8Y, it->plus8Z}, it->facing);
-      const ActorOcclusionPlane plane(camera, pose.modelPosition);
-      if (physicalActors && haveCollision_)
-        clipBodyFootprint(sprite,prepared->placement,plane,camera,mesh_,collision_,gateThickness_);
+      const ActorOcclusionPlane plane(camera, actor.drowningPosition);
+      if (actors.footprint)
+        clipBodyFootprint(sprite, prepared->placement, plane, camera, *actors.footprint);
       clipActorToScene(sprite, prepared->placement,
-          options.fluidDrownSceneDepth.empty() ? raster.depthBuffer() : options.fluidDrownSceneDepth,
-          &plane, options.pipeSceneDepth);
+          sceneDepth, &plane, pipeDepth);
       add(bodyRect, 1.0, &plane, 0);
 
       // 404372 creates Bubbles FX at 5..10 units submerged. Provisional clone
       // feedback uses two rising bubble sprites and smaller early splashes.
-      if (it->drownFluidKind == 0) {
-        const Sprite* bubbles = bubbleSprites_.find("bubbles");
-        if (bubbles && !bubbles->animations.empty()) {
-          const double t = it->drownSeconds;
-          for (int b = 0; b < 2; ++b) {
-            const bool splash = t < 0.6;
-            const double phase = std::fmod(std::max(0.0, t - 0.5) + b * 0.21, 0.48);
-            const std::size_t n = std::min(bubbles->animations.size() - 1,
-                std::size_t(phase / 0.06));
-            if (bubbles->animations[n].frames.empty()) continue;
-            const auto& frame = bubbles->animations[n].frames[0];
-            auto texture = loadTexture(lib, sheetAssetName(frame.sheet));
-            if (!texture) continue;
-            ActorTerrainSample sample{it->plus8X + (b ? 1.5 : -1.5),
-                splash ? it->drownSurfaceY + 2.0 + 5.0 * std::sin(t / 0.6 * std::numbers::pi) :
-                    std::min(it->drownSurfaceY, it->plus8Y + 5.0 + phase * 12.0), it->plus8Z};
-            const auto pose = actorPoseFromCylinderSample(poseLevel_, sample, it->facing);
-            auto box = actorSpritePlacement(frame, pose.modelPosition, camera, false, -1);
-            if (!box) continue;
-            const double scale = splash ? 0.45 : 0.8;
-            box->left = box->originX + (box->left - box->originX) * scale;
-            box->right = box->originX + (box->right - box->originX) * scale;
-            box->top = box->originY + (box->top - box->originY) * scale;
-            box->bottom = box->originY + (box->bottom - box->originY) * scale;
-            const auto effectRect = spriteRect(sprite, *box);
-            clearSpriteRect(sprite, effectRect);
-            if (!drawActorSprite(sprite, frame, *texture, *box, false)) continue;
-            clipActorToScene(sprite, *box, options.fluidDrownSceneDepth.empty() ?
-                raster.depthBuffer() : options.fluidDrownSceneDepth);
-            add(effectRect, splash ? 0.8 : it->drownBrightness, nullptr,
-                actorPhysicalDepth(*box,camera.width));
-          }
-        }
+      for (const auto& bubble : actor.bubbles) {
+        const auto& effect = bubble.sprite;
+        const auto effectRect = spriteRect(sprite, effect.placement);
+        clearSpriteRect(sprite, effectRect);
+        if (!drawActorSprite(sprite, effect.frame, effect.sheet(), effect.placement, false)) continue;
+        clipActorToScene(sprite, effect.placement, sceneDepth);
+        add(effectRect, bubble.strength, nullptr, actorPhysicalDepth(effect.placement, camera.width));
       }
       continue;
     }
     if (clipped) {
-      const auto& p = prepared->composedPlacement;
+      const auto& p = actor.bounds;
       const ActorOcclusionPlane plane(camera, prepared->worldPosition);
       for (int y = std::max(0, int(std::ceil(p.top)));
            y < std::min({overlay.height, sprite.height, int(std::ceil(p.bottom))}); ++y)
@@ -911,8 +1016,8 @@ void TubeScene::drawInjectedWalkers(Raster& raster, const CameraBasis& camera,
           const auto pixel = std::size_t(y) * sprite.width + x;
           const auto source = pixel * 4;
           if (!actorSpriteAlphaTestPasses(sprite.rgba[source + 3])) continue;
-          const double z = prepared->attachmentDepth.empty() ? plane.depthAt(x+.5,y+.5) :
-              prepared->attachmentDepth[pixel];
+          const double z = attachmentDepth.empty() ? plane.depthAt(x+.5,y+.5) :
+              attachmentDepth[pixel];
           if (!physicalActors) {
             std::copy_n(sprite.rgba.begin()+source, 4, overlay.rgba.begin()+targetPixel*4);
           } else if (raster.mutableActorDepth().submit(pixel,z,owner)) {
@@ -930,7 +1035,13 @@ void TubeScene::drawInjectedWalkers(Raster& raster, const CameraBasis& camera,
   }
 
   if (!physicalActors)
-    compositeActorOverlay(raster, overlay, options.overlayCompositeLegacyNonZero);
+    compositeActorOverlay(raster, overlay, actors.legacyNonZero);
+}
+
+void TubeScene::drawInjectedWalkers(Raster& raster, const CameraBasis& camera,
+                                    const SceneOptions& options, const AssetLibrary& lib) const {
+  drawActors(raster, camera, prepareActors(camera, options, lib),
+             options.fluidDrownSceneDepth, options.pipeSceneDepth);
 }
 
 void TubeScene::advanceDeathParticles(std::uint64_t clockMs) {
@@ -1015,13 +1126,9 @@ void TubeScene::emitExplosionDecal(const sim::Lemming& lemming,
   explosionDecals_.push_back(decal);
 }
 
-void TubeScene::drawExplosionDecals(Raster& raster, const CameraBasis& camera) const {
-  if (explosionDecals_.empty()) return;
-  SceneRgbaFramebuffer fb;
-  fb.width = camera.width;
-  fb.height = camera.height;
-  fb.rgb = raster.mutableFramebuffer().rgb;
-  fb.highlights = raster.highlightPixels();
+std::vector<PreparedSceneTriangle> TubeScene::prepareExplosionDecals(
+    const CameraBasis& camera) const {
+  std::vector<PreparedSceneTriangle> draws;
   // 424290 mode 2 -> 44026F -> 414D80: ONE/ONE. ~ texture flags disable
   // alpha test (47261F). PROVISIONAL clone Less/no-write surface policy:
   // scenery occludes the mark; faded/black texels never occlude later actors.
@@ -1051,10 +1158,117 @@ void TubeScene::drawExplosionDecals(Raster& raster, const CameraBasis& camera) c
       }
       if (!visible) continue;
       for (const auto ids : {std::array<int,3>{0,1,2}, std::array<int,3>{0,2,3}})
-        (void)rasterizeSceneTriangle(fb, raster.mutableDepthBuffer(), explosionTexture_,
-            {v[ids[0]],v[ids[1]],v[ids[2]]}, options);
+        draws.push_back({&explosionTexture_, {v[ids[0]], v[ids[1]], v[ids[2]]}, options});
     }
   }
+  return draws;
+}
+
+std::vector<ResidentQuad> TubeScene::explosionDecalQuads() const {
+  std::vector<ResidentQuad> quads;
+  // Same material, fade and bias as prepareExplosionDecals; the camera only projects the corners.
+  const SceneRasterOptions options{SceneFilter::Linear, SceneAddress::Clamp,
+      SceneAlphaFunction::Disabled, 0, true, SceneBlendFactor::One,
+      SceneBlendFactor::One, SceneDepthFunction::Less, false,
+      SceneShade::Flat, SceneRgbOperation::Modulate, SceneAlphaOperation::SelectTexture, 0.5, 0.5};
+  for (const auto& decal : explosionDecals_) {
+    const auto age = deathClockMs_ >= decal.bornMs ? deathClockMs_ - decal.bornMs : 0;
+    if (age >= decal.lifetimeMs) continue;
+    const double fade = 32.0 * (decal.lifetimeMs - age) / decal.lifetimeMs;
+    const auto byte = static_cast<std::uint8_t>(std::lround(std::clamp(fade / 255.0, 0.0, 1.0) * 255.0));
+    for (std::size_t q = 0; q < decal.patchCount; ++q) {
+      const auto& patch = decal.patches[q];
+      ResidentQuad quad;
+      quad.texture = &explosionTexture_;
+      quad.material = options;
+      quad.tint = {byte, byte, byte, 255};
+      quad.bias = 0.0012;
+      for (std::size_t i = 0; i < 4; ++i) {
+        quad.corners[i] = {patch.corners[i].x, patch.corners[i].y, patch.corners[i].z};
+        quad.uv[i] = patch.uv[i];
+      }
+      quads.push_back(quad);
+    }
+  }
+  return quads;
+}
+
+std::vector<ResidentQuad> TubeScene::prepareCounterGateQuads(const AssetLibrary& lib,
+    std::span<const sim::CounterGate> gates, bool trackHighlights) {
+  std::vector<ResidentQuad> quads;
+  if (std::none_of(gates.begin(), gates.end(), [](const auto& g) { return g.hasCounter(); })) return quads;
+  if (!counterTexturesLoaded_) {
+    counterTexturesLoaded_ = true;
+    for (int i = 0; i < 11; ++i) {
+      const auto name = i == 10 ? std::string("TEXTURES\\^LIMIT_PANEL.BMP") :
+                                std::format("TEXTURES\\_LIMIT{}.BMP", i);
+      if (auto image = loadTexture(lib, name))
+        counterTextures_[i] = {image->width, image->height, std::move(image->rgba)};
+      else missing_.push_back(name + ": " + image.error());
+    }
+  }
+  rewirePoseLevel();
+  SceneRasterOptions options{SceneFilter::Linear, SceneAddress::Clamp,
+      SceneAlphaFunction::StrictGreater, 0, true, SceneBlendFactor::SrcAlpha,
+      SceneBlendFactor::InvSrcAlpha, SceneDepthFunction::Less, true,
+      SceneShade::Gouraud, SceneRgbOperation::Modulate, SceneAlphaOperation::SelectTexture, 0.5, 0.5};
+  options.highlightTextureRgb = trackHighlights;
+  const auto decal = [&](double x, double y, double w, double h, int texture, double slab) {
+    const auto& image = counterTextures_[texture];
+    if (image.rgba.empty()) return;
+    const double xEnd = x + w;
+    const double yEnd = y + h;
+    // Split at the cylinder lattice so each patch lies on one surface facet.
+    for (double bottom = y; bottom < yEnd;) {
+      const double top = std::min(yEnd, (std::floor(bottom / 16) + 1) * 16);
+      for (double left = x; left < xEnd;) {
+        const double right = std::min(xEnd, (std::floor(left / 8) + 1) * 8);
+        ResidentQuad out;
+        out.texture = &image;
+        out.material = options;
+        const std::array corners{std::array{left, bottom}, std::array{right, bottom},
+                                 std::array{right, top}, std::array{left, top}};
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+          const auto [cx, cy] = corners[i];
+          out.corners[i] = actorPoseFromCylinderSample(poseLevel_, {cx, cy, slab}, 1).modelPosition;
+          out.uv[i] = {(cx - x) / (xEnd - x), (yEnd - cy) / (yEnd - y)};
+        }
+        quads.push_back(out);
+        left = right;
+      }
+      bottom = top;
+    }
+  };
+  // The counter rests on the fixed inner shell (slab 0). These provisional
+  // outward offsets separate the panel from the tube and the digits from the panel.
+  constexpr double panelSlab = 0.005;
+  constexpr double digitSlab = 0.010;
+  for (std::uint32_t i = 0; i < gates.size(); ++i) {
+    const auto& g = gates[i];
+    if (!g.hasCounter()) continue;
+    if (trackHighlights) options.highlight = {SceneHighlightKind::CounterGate, i};
+    // 0x423E69: panel 8.2x6.1; digits 2.1x3.5 separated by 2.7.
+    decal(g.counterX, g.counterY - 1.3, 8.2, 6.1, 10, panelSlab);
+    decal(g.counterX + 1.3, g.counterY + 0.35, 2.1, 3.5, g.remaining() / 10, digitSlab);
+    decal(g.counterX + 4.0, g.counterY + 0.35, 2.1, 3.5, g.remaining() % 10, digitSlab);
+  }
+  return quads;
+}
+
+void TubeScene::drawSceneTriangles(Raster& raster, std::span<const PreparedSceneTriangle> draws) {
+  SceneRgbaFramebuffer fb;
+  fb.width = raster.framebuffer().width;
+  fb.height = raster.framebuffer().height;
+  fb.rgb = raster.mutableFramebuffer().rgb;
+  fb.highlights = raster.highlightPixels();
+  fb.depthQueryClip = raster.clip();
+  for (const auto& draw : draws)
+    (void)rasterizeSceneTriangle(fb, raster.mutableDepthBuffer(), *draw.texture,
+                                draw.vertices, draw.material);
+}
+
+void TubeScene::drawExplosionDecals(Raster& raster, const CameraBasis& camera) const {
+  drawSceneTriangles(raster, prepareExplosionDecals(camera));
 }
 
 void TubeScene::emitMinerAxe(const sim::Lemming& lemming,
@@ -1259,24 +1473,18 @@ void TubeScene::emitDeathParticles(const sim::Lemming& lemming, bool explosion,
   if (!emitted) debris(removedCells.front());
 }
 
-void TubeScene::drawDeathParticles(Raster& raster, const CameraBasis& camera,
-                                   const AssetLibrary& lib, std::span<const double> pipeDepth) const {
+TubeScene::PreparedParticles TubeScene::prepareDeathParticles(
+    const CameraBasis& camera, const AssetLibrary& lib) const {
   profile::Scope profileParticles(profile::Particles);
-  // No allocations, asset reads, depth copies or scans on an empty frame.
-  if ((deathParticles_.empty() && forcedDeathFlights_.empty()) || !havePoseLevel_) return;
+  PreparedParticles prepared;
+  if ((deathParticles_.empty() && forcedDeathFlights_.empty()) || !havePoseLevel_) return prepared;
+  prepared.active = true;
+  prepared.footprint = actorFootprint();
   rewirePoseLevel();
-  auto& buffer = raster.mutableFramebuffer();
-  const auto& depth = raster.depthBuffer();
-  auto& actors = raster.mutableActorDepth();
-  if (actors.size() != depth.size()) actors.reset(depth.size());
   const auto bounds = tubePassBounds(camera.selectorTurns, cylinderExtent_);
-  Image overlay;
-  overlay.width = buffer.width; overlay.height = buffer.height;
-  overlay.alpha = AlphaMode::Embedded;
-  overlay.rgba.resize(std::size_t(buffer.width) * buffer.height * 4);
   for (std::size_t i = 0; i < deathParticles_.size(); ++i) {
     const auto& p = deathParticles_[i];
-    const auto owner = ActorDepth::noOwner / 2 + i;
+    const auto owner = ActorDepth::firstParticleOwner + i;
     auto sample = p.position(deathClockMs_);
     sample.x = std::fmod(sample.x, 256.0);
     if (sample.x < 0) sample.x += 256.0;
@@ -1308,43 +1516,33 @@ void TubeScene::drawDeathParticles(Raster& raster, const CameraBasis& camera,
           }
           if (selection.index >= entry.frames.size()) continue;
           auto frame = entry.frames[selection.index];
-          auto texture = loadTexture(lib, sheetAssetName(frame.sheet));
+          PreparedActorSprite sprite;
+          const bool hasTexture = prepareSpriteTexture(sprite, lib, sheetAssetName(frame.sheet));
           auto box = actorSpritePlacement(frame, pose.modelPosition, camera, selection.mirrored, -1);
-          if (texture && box) {
+          if (hasTexture && box) {
             *box = actorSpriteGravityPlacement(*box, p.verticalDir);
             if (p.minerAxe && (frame.uRight > 1.0 || frame.uBottom > 1.0)) {
               // Convert the 16 pixel-UV records in AXE.SPR using atlas dimensions.
               // The other 24 records are normalized.
-              frame.uLeft = double(frame.left) / texture->width;
-              frame.uRight = double(frame.right) / texture->width;
-              frame.uTop = double(frame.top) / texture->height;
-              frame.uBottom = double(frame.bottom) / texture->height;
+              frame.uLeft = double(frame.left) / sprite.sheet().width;
+              frame.uRight = double(frame.right) / sprite.sheet().width;
+              frame.uTop = double(frame.top) / sprite.sheet().height;
+              frame.uBottom = double(frame.bottom) / sprite.sheet().height;
             }
-            std::fill(overlay.rgba.begin(), overlay.rgba.end(), 0);
             auto colour = p.colour;
             if (p.minerAxe) {
               if (auto light = actorLightTintAt(actorLight_, sample.x, sample.y))
                 colour = *light;
             }
-            const ActorOcclusionPlane plane(camera,pose.modelPosition);
-            const auto drawn = drawActorSprite(overlay, frame, *texture, *box,
-                selection.mirrored, colour, true, p.verticalDir < 0);
-            if (drawn &&
-                clipActorToScene(overlay, *box, depth, p.minerAxe ? &plane : nullptr)) {
-              if (p.minerAxe && haveCollision_)
-                clipBodyFootprint(overlay,*box,plane,camera,mesh_,collision_,gateThickness_);
-              const double z = actorPhysicalDepth(*box,camera.width);
-              for (int y = std::max(0,int(std::ceil(box->top)));
-                   y < std::min(buffer.height,int(std::ceil(box->bottom))); ++y)
-                for (int x = std::max(0,int(std::ceil(box->left)));
-                     x < std::min(buffer.width,int(std::ceil(box->right))); ++x) {
-                  const auto at = std::size_t(y)*buffer.width+x;
-                  auto& alpha = overlay.rgba[at*4+3];
-                  const double pixelZ = p.minerAxe ? plane.depthAt(x+.5,y+.5) : z;
-                  if (actorSpriteAlphaTestPasses(alpha) && !actors.submit(at,pixelZ,owner)) alpha=0;
-                }
-              compositeActorOverlay(raster, overlay, false);
-            }
+            sprite.frame = frame;
+            sprite.placement = *box;
+            sprite.mirrored = selection.mirrored;
+            sprite.inverted = p.verticalDir < 0;
+            sprite.tint = colour;
+            sprite.worldPosition = pose.modelPosition;
+            prepared.draws.emplace_back(PreparedParticles::Sprite{std::move(sprite), owner,
+                p.minerAxe ? PreparedParticles::Sprite::Depth::AxePlane :
+                             PreparedParticles::Sprite::Depth::Origin});
             continue;
           }
         }
@@ -1398,14 +1596,13 @@ void TubeScene::drawDeathParticles(Raster& raster, const CameraBasis& camera,
           triangle[k] = projected[face[ids[k]]];
           texcoords[k] = uv[ids[k]];
         }
-        raster.triangle(triangle, texcoords, texture,
-                        {shade * tint[0], shade * tint[1], shade * tint[2]}, owner);
+        prepared.draws.emplace_back(PreparedRasterTriangle{triangle, texcoords, &texture,
+            {shade * tint[0], shade * tint[1], shade * tint[2]}, owner});
       }
     }
   }
 
   SceneOptions flightOptions;
-  flightOptions.pipeSceneDepth = pipeDepth;
   for (std::size_t i = 0; i < forcedDeathFlights_.size(); ++i) {
     const auto& flight = forcedDeathFlights_[i];
     const auto* sprites = lemmingSprites(flight.sheetType);
@@ -1429,24 +1626,79 @@ void TubeScene::drawDeathParticles(Raster& raster, const CameraBasis& camera,
     sprite.clipLoops = true;
     const double phase = flight.spinTurnsPerSecond * seconds;
     sprite.rotationPhase = phase - std::floor(phase);
-    const auto prepared = prepareInjectedWalker(poseLevel_, *sprites, actorLight_, camera,
-        flightOptions, sprite, lib, bounds, depth, &overlay,
-        nullptr, &mesh_, haveCollision_ ? &collision_ : nullptr, gateThickness_, &pose);
-    if (!prepared) continue;
-    const ActorOcclusionPlane plane(camera, pose.modelPosition);
-    const auto rect = spriteRect(overlay, prepared->placement);
-    const auto owner = ActorDepth::noOwner / 2 + deathParticles_.size() + i;
+    auto body = prepareInjectedWalker(poseLevel_, *sprites, actorLight_, camera,
+        flightOptions, sprite, lib, bounds, true, &pose);
+    if (!body) continue;
+    const auto owner = ActorDepth::firstParticleOwner + deathParticles_.size() + i;
+    prepared.draws.emplace_back(PreparedParticles::Sprite{std::move(*body), owner,
+        PreparedParticles::Sprite::Depth::FlightPlane});
+  }
+  return prepared;
+}
+
+void TubeScene::drawParticles(Raster& raster, const CameraBasis& camera, const PreparedParticles& prepared,
+    std::span<const double> pipeDepth) {
+  profile::Scope profileParticles(profile::Particles);
+  if (!prepared.active) return;
+  auto& buffer = raster.mutableFramebuffer();
+  const auto& depth = raster.depthBuffer();
+  auto& actors = raster.mutableActorDepth();
+  if (actors.size() != depth.size()) actors.reset(depth.size());
+  Image overlay;
+  overlay.width = buffer.width;
+  overlay.height = buffer.height;
+  overlay.alpha = AlphaMode::Embedded;
+  for (const auto& draw : prepared.draws) {
+    if (const auto* triangle = std::get_if<PreparedRasterTriangle>(&draw)) {
+      triangle->draw(raster);
+      continue;
+    }
+    const auto& particle = std::get<PreparedParticles::Sprite>(draw);
+    const auto& sprite = particle.sprite;
+    if (raster.clip() && !actorSpriteIntersects(sprite.placement, *raster.clip())) continue;
+    const ActorOcclusionPlane plane(camera, sprite.worldPosition);
+    if (particle.depth == PreparedParticles::Sprite::Depth::FlightPlane) {
+      std::vector<double> unusedAttachmentDepth;
+      if (!rasterizeActorBody(overlay, sprite, sprite.placement, camera, true,
+              false, {}, unusedAttachmentDepth, depth, pipeDepth, prepared.footprint.get())) continue;
+      const auto rect = spriteRect(overlay, sprite.placement);
+      for (int y = rect.top; y < rect.bottom; ++y)
+        for (int x = rect.left; x < rect.right; ++x) {
+          const auto pixel = std::size_t(y) * buffer.width + x;
+          const auto* rgba = overlay.rgba.data() + pixel * 4;
+          if (actorSpriteAlphaTestPasses(rgba[3]) &&
+              actors.submit(pixel, plane.depthAt(x + .5, y + .5), particle.owner)) {
+            raster.coverSceneHighlight(pixel);
+            std::copy_n(rgba, 3, buffer.rgb.data() + pixel * 3);
+          }
+        }
+      continue;
+    }
+
+    const bool axe = particle.depth == PreparedParticles::Sprite::Depth::AxePlane;
+    overlay.rgba.resize(depth.size() * 4);
+    std::fill(overlay.rgba.begin(), overlay.rgba.end(), 0);
+    if (!drawActorSprite(overlay, sprite.frame, sprite.sheet(), sprite.placement,
+            sprite.mirrored, sprite.tint, true, sprite.inverted) ||
+        !clipActorToScene(overlay, sprite.placement, depth, axe ? &plane : nullptr)) continue;
+    if (axe && prepared.footprint)
+      clipBodyFootprint(overlay, sprite.placement, plane, camera, *prepared.footprint);
+    const double z = actorPhysicalDepth(sprite.placement, camera.width);
+    const auto rect = spriteRect(overlay, sprite.placement);
     for (int y = rect.top; y < rect.bottom; ++y)
       for (int x = rect.left; x < rect.right; ++x) {
-        const auto pixel = std::size_t(y) * buffer.width + x;
-        const auto* rgba = overlay.rgba.data() + pixel * 4;
-        if (actorSpriteAlphaTestPasses(rgba[3]) &&
-            actors.submit(pixel, plane.depthAt(x + .5, y + .5), owner)) {
-          raster.coverSceneHighlight(pixel);
-          std::copy_n(rgba, 3, buffer.rgb.data() + pixel * 3);
-        }
+        const auto at = std::size_t(y) * buffer.width + x;
+        auto& alpha = overlay.rgba[at*4+3];
+        const double pixelZ = axe ? plane.depthAt(x+.5,y+.5) : z;
+        if (actorSpriteAlphaTestPasses(alpha) && !actors.submit(at, pixelZ, particle.owner)) alpha = 0;
       }
+    compositeActorOverlay(raster, overlay, false);
   }
+}
+
+void TubeScene::drawDeathParticles(Raster& raster, const CameraBasis& camera,
+    const AssetLibrary& lib, std::span<const double> pipeDepth) const {
+  drawParticles(raster, camera, prepareDeathParticles(camera, lib), pipeDepth);
 }
 
 bool TubeScene::drawHoveredWalker(Image& target, std::size_t walker, const CameraBasis& camera,
@@ -1459,19 +1711,45 @@ bool TubeScene::drawHoveredWalker(Image& target, std::size_t walker, const Camer
   if (!sprites) return false;
   rewirePoseLevel();
 
-  // 454ACA..454B5C copies the body quad and uses ONE/ONE with neutral RGB 255.
-  // Keep the clone's physical depth and body mask for the late redraw.
-  Image sprite;
   const auto bounds = tubePassBounds(camera.selectorTurns, cylinderExtent_);
   const auto prepared = prepareInjectedWalker(poseLevel_, *sprites, ActorLightMap{}, camera,
-      options, injected, lib, bounds, sceneRaster.depthBuffer(), &sprite,
-      nullptr, &mesh_, haveCollision_ ? &collision_ : nullptr, gateThickness_);
-  if (!prepared || sprite.rgba.empty()) return false;
+      options, injected, lib, bounds, true);
+  if (!prepared || options.composeSkipActorVisibility || options.composeSkipActorPose) return false;
+  std::vector<HoverFragment> fragments;
+  Image sprite;
+  const bool marked = prepareBodyHighlight(fragments, walker, camera, sprite, *prepared, sceneRaster,
+        injected.drownFluidKind >= 0 && !options.fluidDrownSceneDepth.empty() ?
+            options.fluidDrownSceneDepth : std::span<const double>(sceneRaster.depthBuffer()),
+        options.pipeSceneDepth, actorFootprint().get());
+  drawHoverFragments(target, fragments);
+  return marked;
+}
 
-  const ActorOcclusionPlane plane(camera, prepared->worldPosition);
+bool TubeScene::prepareHoveredWalker(std::vector<HoverFragment>& fragments, std::size_t walker,
+    const CameraBasis& camera, const PreparedActors& actors, const Raster& raster,
+    std::span<const double> drowningDepth, std::span<const double> pipeDepth, Image* scratch) const {
+  if (!actors.physical) return false;
+  const auto actor = std::ranges::find(actors.draws, walker, &PreparedActors::Actor::owner);
+  if (actor == actors.draws.end()) return false;
+  Image sprite;
+  return prepareBodyHighlight(fragments, walker, camera, scratch ? *scratch : sprite, actor->body, raster,
+      actor->drowning && !drowningDepth.empty() ? drowningDepth : std::span<const double>(raster.depthBuffer()),
+      pipeDepth, actors.footprint.get());
+}
+
+bool TubeScene::prepareBodyHighlight(std::vector<HoverFragment>& fragments, std::size_t walker,
+    const CameraBasis& camera, Image& sprite, const PreparedActorSprite& prepared, const Raster& sceneRaster,
+    std::span<const double> depth, std::span<const double> pipeDepth, const ActorFootprint* footprint) {
+  // 454ACA..454B5C copies the body quad and uses ONE/ONE with neutral RGB 255.
+  // Keep the physical depth and body mask for the late redraw.
+  std::vector<double> unusedAttachmentDepth;
+  constexpr std::array<std::uint8_t, 3> white{255, 255, 255};
+  if (!rasterizeActorBody(sprite, prepared, prepared.placement, camera,
+        true, false, {}, unusedAttachmentDepth, depth, pipeDepth, footprint, &white)) return false;
+  const ActorOcclusionPlane plane(camera, prepared.worldPosition);
   const auto& actorDepth = sceneRaster.actorDepth();
-  const auto rect = spriteRect(sprite, prepared->placement);
-  bool marked = false;
+  const auto rect = spriteRect(sprite, prepared.placement);
+  const auto first = fragments.size();
   for (int y = rect.top; y < rect.bottom; ++y) {
     for (int x = rect.left; x < rect.right; ++x) {
       const auto pixel = std::size_t(y) * sprite.width + x;
@@ -1479,11 +1757,10 @@ bool TubeScene::drawHoveredWalker(Image& target, std::size_t walker, const Camer
       if (!actorSpriteAlphaTestPasses(sprite.rgba[at + 3]) ||
           !actorDepth.owns(pixel, walker) ||
           actorDepth.depthAt(pixel) != plane.depthAt(x + .5, y + .5)) continue;
-      addHoverRgb(target.rgba.data() + at, sprite.rgba.data() + at);
-      marked = true;
+      fragments.push_back({pixel, {sprite.rgba[at], sprite.rgba[at + 1], sprite.rgba[at + 2]}});
     }
   }
-  return marked;
+  return fragments.size() != first;
 }
 
 std::vector<std::optional<ActorSpritePlacement>> TubeScene::injectedWalkerScreenBoxes(
@@ -1508,15 +1785,81 @@ std::vector<std::optional<ActorSpritePlacement>> TubeScene::injectedWalkerScreen
     const auto* sprites = lemmingSprites(options.injectedWalkers[i].sheetType);
     if (!sprites) continue;
     if (auto prepared = prepareInjectedWalker(poseLevel_, *sprites, actorLight_, camera,
-          options, options.injectedWalkers[i], lib, bounds, sceneRaster.depthBuffer()))
+          options, options.injectedWalkers[i], lib, bounds, false))
       boxes[i] = prepared->placement;
   }
   return boxes;
 }
 
-void TubeScene::render(Raster& raster, const CameraBasis& camera,
-                       const SceneOptions& options, const AssetLibrary* composeAssets) const {
-  raster.setDepthEnabled(options.depthTest);
+std::optional<TubeScene::ResidentRoute> TubeScene::residentRoute(const SceneOptions& options) const {
+  if (options.drawCellRoute && options.depthTest && !options.flat && !options.drawWall &&
+      !options.drawSurface && !options.drawCellMesh && !options.drawPolyList &&
+      !options.routeSwapBanks && !options.routeNoInner && !options.routeFlipCentre &&
+      !options.routeTexBankSwap && !options.composeActorsBeforeRoute)
+    return ResidentRoute{this, options.outerContext, options.innerContext};
+  return std::nullopt;
+}
+
+TubeScene::RouteTexture TubeScene::routeTexture(std::uint32_t material, bool inner) const {
+  const auto tile = material % 24;
+  if (const auto* entry = findTile(!inner, static_cast<int>(tile % 8), static_cast<int>(tile / 8)))
+    return {&entry->texture, entry->routeAddress};
+  return {nullptr, SceneAddress::Wrap};
+}
+
+void TubeScene::refreshRouteCellBounds() const {
+  if (routeBoundsRevision_ == routeRevision_) return;
+  routeCellBounds_.resize(cellMesh_.cells.size());
+  for (std::size_t i = 0; i < cellMesh_.cells.size(); ++i) {
+    if (routeBoundsRevision_ && routeCellRevisions_[i] <= *routeBoundsRevision_) continue;
+    const auto& cell = cellMesh_.cells[i];
+    auto& bounds = routeCellBounds_[i];
+    bounds.low.fill(std::numeric_limits<double>::infinity());
+    bounds.high.fill(-std::numeric_limits<double>::infinity());
+    bool hasPoint = false, finite = true;
+    const auto include = [&](const CellMeshQuad& quad) {
+      for (const auto index : quad.index) {
+        if (index >= mesh_.surface.size()) continue;
+        const auto& v = mesh_.surface[index];
+        const std::array point{v.x, v.y, v.z};
+        hasPoint = true;
+        for (int axis = 0; axis < 3; ++axis) {
+          finite &= std::isfinite(point[axis]);
+          bounds.low[axis] = std::min(bounds.low[axis], point[axis]);
+          bounds.high[axis] = std::max(bounds.high[axis], point[axis]);
+        }
+      }
+    };
+    if (cell.hasInner) include(cell.inner);
+    for (const auto& quad : cell.mesh0) include(quad);
+    for (const auto& quad : cell.mesh4) include(quad);
+    bounds.bounded = hasPoint && finite;
+  }
+  routeBoundsRevision_ = routeRevision_;
+}
+
+void TubeScene::drawResidentRouteDepth(Raster& raster, const CameraBasis& camera,
+                                       const ResidentRoute& route) const {
+  SceneOptions options;
+  options.drawWall = false;
+  options.drawCellRoute = true;
+  options.outerContext = route.outerBias;
+  options.innerContext = route.innerBias;
+  drawTube(raster, prepareTube(camera, options, false, false, true, raster.clip()));
+}
+
+TubeScene::PreparedTube TubeScene::prepareTube(const CameraBasis& camera,
+    const SceneOptions& options, bool trackHighlights, bool recordBlocks, bool reuseRouteProjection,
+    std::optional<PickBox> routeClip) const {
+  PreparedTube prepared;
+  prepared.depthTest = options.depthTest;
+  using Bank = PreparedTube::Bank;
+  const auto recordBlock = [&](const CellMeshCell& cell, Bank bank, std::size_t first) {
+    const auto end = prepared.triangles.size();
+    if (recordBlocks && first < end)
+      prepared.blocks.push_back({first, end, cell.bucket, cell.band, bank,
+                                 cell.material + (bank == Bank::Inner ? 24u : 0u)});
+  };
   const int steps = static_cast<int>(mesh_.angularSteps);
   const int bands = static_cast<int>(mesh_.bandCount());
   const int cols = static_cast<int>(CylinderMesh::kTileColumns);
@@ -1545,14 +1888,14 @@ void TubeScene::render(Raster& raster, const CameraBasis& camera,
         std::array<std::array<double, 4>, 3> p = {
             {{x0, y0, 0, 1}, {x0, y0 + cellH, 0, 1}, {x0 + cellW, y0 + cellH, 0, 1}}};
         std::array<std::array<double, 2>, 3> uv = {{{u0, v0}, {u0, v1}, {u1, v1}}};
-        raster.triangle(p, uv, tile->texture, {1.0, 1.0, 1.0});
+        prepared.triangles.push_back({p, uv, &tile->texture, {1.0, 1.0, 1.0}});
         std::array<std::array<double, 4>, 3> p2 = {
             {{x0, y0, 0, 1}, {x0 + cellW, y0 + cellH, 0, 1}, {x0 + cellW, y0, 0, 1}}};
         std::array<std::array<double, 2>, 3> uv2 = {{{u0, v0}, {u1, v1}, {u1, v0}}};
-        raster.triangle(p2, uv2, tile->texture, {1.0, 1.0, 1.0});
+        prepared.triangles.push_back({p2, uv2, &tile->texture, {1.0, 1.0, 1.0}});
       }
     }
-    return;
+    return prepared;
   }
 
   const auto drawQuad = [&](const Vec3 corners[4], const Tile* tile, double context,
@@ -1573,7 +1916,7 @@ void TubeScene::render(Raster& raster, const CameraBasis& camera,
         p[i] = projected[ids[i]];
         t[i] = uv[ids[i]];
       }
-      raster.triangle(p, t, tile->texture, modulate);
+      prepared.triangles.push_back({p, t, &tile->texture, modulate});
     }
   };
 
@@ -1607,7 +1950,7 @@ void TubeScene::render(Raster& raster, const CameraBasis& camera,
           t[i] = uv[ids[i]];
         }
         // Deferred raster commands borrow this scene-owned texture through flush.
-        raster.triangle(p, t, tile->texture, mod);
+        prepared.triangles.push_back({p, t, &tile->texture, mod});
       }
     }
   };
@@ -1679,7 +2022,8 @@ void TubeScene::render(Raster& raster, const CameraBasis& camera,
                                   static_cast<int>(cell.material / 8));
       if (tile == nullptr)
         continue;
-      const auto drawBank = [&](const std::vector<CellMeshQuad>& bank) {
+      const auto drawBank = [&](const std::vector<CellMeshQuad>& bank, Bank name) {
+        const auto first = prepared.triangles.size();
         for (const auto& quad : bank) {
           std::array<std::array<double, 4>, 4> projected{};
           bool ok = true;
@@ -1701,25 +2045,46 @@ void TubeScene::render(Raster& raster, const CameraBasis& camera,
               p[i] = projected[ids[i]];
               t[i] = quad.uv[ids[i]];
             }
-            raster.triangle(p, t, tile->texture, modulate);
+            prepared.triangles.push_back({p, t, &tile->texture, modulate});
           }
         }
+        recordBlock(cell, name, first);
       };
-      drawBank(cell.mesh0);
-      drawBank(cell.mesh4);
+      drawBank(cell.mesh0, Bank::Mesh0);
+      drawBank(cell.mesh4, Bank::Mesh4);
     }
   }
 
-  const auto maybeCompose = [&]() {
-    if (!options.drawCellRoute || options.injectedWalkers.empty() || composeAssets == nullptr)
-      return;
-    drawInjectedWalkers(raster, camera, options, *composeAssets);
-  };
-
-  if (options.drawCellRoute && options.composeActorsBeforeRoute)
-    maybeCompose();
+  prepared.beforeRoute = prepared.triangles.size();
 
   if (options.drawCellRoute && cellMesh_.buckets > 0 && cellMesh_.bands > 0) {
+    if (reuseRouteProjection) {
+      // The CPU still resolves depth for native GL input. Reuse each surface
+      // point's projection across quads in this preparation only.
+      if (++routeProjectionGeneration_ == 0) {
+        routeProjection_.clear();
+        ++routeProjectionGeneration_;
+      }
+      routeProjection_.resize(mesh_.surface.size());
+      if (!routeClip) prepared.triangles.reserve(routeTriangleCount_);
+    }
+    std::array<std::array<double, 4>, 4> clipPlanes{};
+    if (routeClip) {
+      refreshRouteCellBounds();
+      // For corners at positive depth, the padded screen box becomes four
+      // linear inequalities in world space. A whole cell outside any plane
+      // cannot contribute depth in the query, including at a near-plane crossing.
+      const auto& m = camera.worldToView;
+      const auto plane = [&](int axis, double focal, double offset) {
+        std::array<double, 4> coefficients;
+        for (int i = 0; i < 4; ++i) coefficients[i] = focal * m[3 * i + axis] + offset * m[3 * i + 2];
+        return coefficients;
+      };
+      clipPlanes = {plane(0, camera.focalX, camera.cx - routeClip->left + 1),
+                    plane(0, -camera.focalX, routeClip->right - camera.cx + 1),
+                    plane(1, -camera.focalY, camera.cy - routeClip->top + 1),
+                    plane(1, camera.focalY, routeClip->bottom - camera.cy + 1)};
+    }
     // 0x43A4EC centres the bucket range from the camera turn fraction
     // (`0x43c990 -> fsub 0.5, fmul 32.0`). Bracket it by the extent and
     // 0.7 of the extent, truncate with 0x49C5AC, then shift together by 32s.
@@ -1736,9 +2101,7 @@ void TubeScene::render(Raster& raster, const CameraBasis& camera,
       return findTile(outer, static_cast<int>(tile % 8), static_cast<int>(tile / 8));
     };
 
-    const auto drawRouteQuad = [&](const CellMeshQuad& quad, std::uint32_t materialIndex,
-                                   double context) {
-      const Tile* tile = tileFor(materialIndex);
+    const auto drawRouteQuad = [&](const CellMeshQuad& quad, const Tile* tile, double context) {
       if (tile == nullptr)
         return;
       std::array<std::array<double, 4>, 4> projected{};
@@ -1746,14 +2109,23 @@ void TubeScene::render(Raster& raster, const CameraBasis& camera,
         const std::uint32_t index = quad.index[i];
         if (index >= mesh_.surface.size())
           return;
-        if (!project(camera, mesh_.surface[index], projected[i]))
+        if (reuseRouteProjection) {
+          auto& cached = routeProjection_[index];
+          if (cached.generation != routeProjectionGeneration_) {
+            cached.visible = project(camera, mesh_.surface[index], cached.point);
+            cached.generation = routeProjectionGeneration_;
+          }
+          if (!cached.visible) return;
+          projected[i] = cached.point;
+        } else if (!project(camera, mesh_.surface[index], projected[i])) {
           return;
+        }
         projected[i][2] -= context;
       }
       const double cc = std::clamp(quad.colour / 255.0, 0.0, 1.0);
       const std::array<double, 3> modulate = {cc, cc, cc};
       SceneHighlightId highlight;
-      if (quad.gate && !raster.highlightPixels().empty()) {
+      if (quad.gate && trackHighlights) {
         for (const auto vertex : quad.index) {
           if (vertex < counterGateVertexOwners_.size() &&
               counterGateVertexOwners_[vertex].kind == SceneHighlightKind::CounterGate) {
@@ -1769,21 +2141,39 @@ void TubeScene::render(Raster& raster, const CameraBasis& camera,
           p[i] = projected[ids[i]];
           t[i] = quad.uv[ids[i]];
         }
-        raster.triangle(p, t, tile->texture, modulate, ActorDepth::noOwner, tile->routeAddress, highlight);
+        prepared.triangles.push_back({p, t, &tile->texture, modulate,
+                                      ActorDepth::noOwner, tile->routeAddress, highlight});
       }
     };
 
     const int bands = static_cast<int>(cellMesh_.bands);
     const bool swap = options.routeSwapBanks;
-    const auto cellAt = [&](int bucket, int band) {
-      return cellMesh_.at(bucket & 31, band);
+    const auto cellAt = [&](int bucket, int band) -> const CellMeshCell* {
+      const auto* cell = cellMesh_.at(bucket & 31, band);
+      if (!routeClip || !cell) return cell;
+      const auto& bounds = routeCellBounds_[cell - cellMesh_.cells.data()];
+      if (!bounds.bounded) return cell;
+      for (const auto& plane : clipPlanes) {
+        double farthest = plane[3];
+        double magnitude = std::abs(plane[3]);
+        for (int i = 0; i < 3; ++i) {
+          const double term = plane[i] * (plane[i] < 0 ? bounds.low[i] : bounds.high[i]);
+          farthest += term;
+          magnitude += std::abs(term);
+        }
+        if (farthest < -1e-9 * std::max(1.0, magnitude)) return nullptr;
+      }
+      return cell;
     };
     // The side routes draw their bank from the last element back to the first
     // (`0x4623A5` / `0x462404`); the centre route walks both banks forward.
     const auto drawBankReversed = [&](const CellMeshCell& cell, bool useMesh4) {
       const auto& bank = useMesh4 ? cell.mesh4 : cell.mesh0;
+      const auto first = prepared.triangles.size();
+      const Tile* tile = bank.empty() ? nullptr : tileFor(cell.material);
       for (auto it = bank.rbegin(); it != bank.rend(); ++it)
-        drawRouteQuad(*it, cell.material, options.outerContext);
+        drawRouteQuad(*it, tile, options.outerContext);
+      recordBlock(cell, useMesh4 ? Bank::Mesh4 : Bank::Mesh0, first);
     };
 
     // 1. INN (`0x4622FD`): buckets c..b descending, all bands, the entry+8
@@ -1792,8 +2182,11 @@ void TubeScene::render(Raster& raster, const CameraBasis& camera,
       for (int i = c; i >= b; --i)
         for (int j = 0; j < bands; ++j) {
           const CellMeshCell* cell = cellAt(i, j);
-          if (cell != nullptr && cell->hasInner)
-            drawRouteQuad(cell->inner, cell->material + 24, options.innerContext);
+          if (cell != nullptr && cell->hasInner) {
+            const auto first = prepared.triangles.size();
+            drawRouteQuad(cell->inner, tileFor(cell->material + 24), options.innerContext);
+            recordBlock(*cell, Bank::Inner, first);
+          }
         }
     }
 
@@ -1822,15 +2215,21 @@ void TubeScene::render(Raster& raster, const CameraBasis& camera,
         continue;
       const auto& first = swap ? cell->mesh4 : cell->mesh0;
       const auto& second = swap ? cell->mesh0 : cell->mesh4;
+      const Tile* tile = tileFor(cell->material);
+      const auto firstBank = prepared.triangles.size();
       for (const auto& quad : first)
         if (options.routeFlipCentre ? (quad.coord >= centreColumn)
                                     : (quad.coord < centreColumn))
-          drawRouteQuad(quad, cell->material, options.outerContext);
+          drawRouteQuad(quad, tile, options.outerContext);
+      recordBlock(*cell, swap ? Bank::Mesh4 : Bank::Mesh0, firstBank);
+      const auto secondBank = prepared.triangles.size();
       for (const auto& quad : second)
         if (options.routeFlipCentre ? (quad.coord < centreColumn)
                                     : (quad.coord >= centreColumn))
-          drawRouteQuad(quad, cell->material, options.outerContext);
+          drawRouteQuad(quad, tile, options.outerContext);
+      recordBlock(*cell, swap ? Bank::Mesh0 : Bank::Mesh4, secondBank);
     }
+    if (reuseRouteProjection && !routeClip) routeTriangleCount_ = prepared.triangles.size();
   }
 
   if (options.drawPolyList) {
@@ -1851,11 +2250,30 @@ void TubeScene::render(Raster& raster, const CameraBasis& camera,
       if (tile == nullptr)
         continue;
       std::array<std::array<double, 2>, 3> t = {{{0, 0}, {0.5, 1}, {1, 0}}};
-      raster.triangle(p, t, tile->texture, face.modulate);
+      prepared.triangles.push_back({p, t, &tile->texture, face.modulate});
     }
   }
-  if (options.drawCellRoute && !options.composeActorsBeforeRoute)
-    maybeCompose();
+  return prepared;
+}
+
+void TubeScene::drawTube(Raster& raster, const PreparedTube& prepared) {
+  raster.setDepthEnabled(prepared.depthTest);
+  for (const auto& triangle : prepared.triangles) triangle.draw(raster);
+}
+
+void TubeScene::render(Raster& raster, const CameraBasis& camera,
+                       const SceneOptions& options, const AssetLibrary* composeAssets) const {
+  const auto prepared = prepareTube(camera, options, !raster.highlightPixels().empty());
+  if (!options.drawCellRoute || options.flat || options.injectedWalkers.empty() || !composeAssets) {
+    drawTube(raster, prepared);
+    return;
+  }
+  raster.setDepthEnabled(prepared.depthTest);
+  const auto triangles = std::span(prepared.triangles);
+  const auto split = options.composeActorsBeforeRoute ? prepared.beforeRoute : triangles.size();
+  for (const auto& triangle : triangles.first(split)) triangle.draw(raster);
+  drawInjectedWalkers(raster, camera, options, *composeAssets);
+  for (const auto& triangle : triangles.subspan(split)) triangle.draw(raster);
 }
 
 // Missing keys use bilinear cylinder vertices (0x43A31D, 0x43D2B8).
@@ -1925,6 +2343,7 @@ void TubeScene::syncTerrain(const sim::Terrain& terrain, std::span<const sim::Co
   }
   if (changed == 0)
     return;
+  footprint_.reset();
 
   if (editKeys_.empty())
     editKeys_ = poseGrid0_;
@@ -1949,6 +2368,9 @@ void TubeScene::syncTerrain(const sim::Terrain& terrain, std::span<const sim::Co
   terrainUnresolved_ = cellMesh_.rebuildUnresolved;
   terrainCellsChanged_ += changed;
   terrainBlocksRebuilt_ += blocks.size();
+  ++routeRevision_;
+  for (const auto& [bucket, band] : blocks)
+    routeCellRevisions_[std::size_t(bucket) * cellMesh_.bands + band] = routeRevision_;
 }
 
 void TubeScene::syncCounterGates(std::span<const sim::CounterGate> gates) {
@@ -1958,7 +2380,9 @@ void TubeScene::syncCounterGates(std::span<const sim::CounterGate> gates) {
   if (fractions == counterGateFractions_ && counterGateMeshedBlocks_ == terrainBlocksRebuilt_) return;
   counterGateFractions_ = fractions;
   counterGateMeshedBlocks_ = terrainBlocksRebuilt_;
+  footprint_.reset();
   ++counterGateRevision_;
+  std::set<std::uint32_t> movedVertices;
   counterGateVertexOwners_.assign(mesh_.surface.size(), {});
   if (haveCollision_) gateThickness_.assign(collision_.cells.size(), 1.0);
   for (std::size_t i = 0; i < gates.size(); ++i) {
@@ -1979,9 +2403,14 @@ void TubeScene::syncCounterGates(std::span<const sim::CounterGate> gates) {
       const auto a = cylinderTemplateVertex(mesh_, x, y, 0, static_cast<int>(mesh_.faceCount));
       const auto b = cylinderTemplateVertex(mesh_, x, y, 1, static_cast<int>(mesh_.faceCount));
       if (!a || !b) return;
-      mesh_.surface[index] = {a->x + (b->x - a->x) * fractions[i],
-                              a->y + (b->y - a->y) * fractions[i],
-                              a->z + (b->z - a->z) * fractions[i]};
+      const Vec3 position{a->x + (b->x - a->x) * fractions[i],
+                          a->y + (b->y - a->y) * fractions[i],
+                          a->z + (b->z - a->z) * fractions[i]};
+      auto& old = mesh_.surface[index];
+      if (old.x != position.x || old.y != position.y || old.z != position.z) {
+        movedVertices.insert(index);
+        old = position;
+      }
       counterGateVertexOwners_[index] = {SceneHighlightKind::CounterGate, static_cast<std::uint32_t>(i)};
     };
     // The original binds these exact extra-vertex indices. They can alias
@@ -1989,57 +2418,44 @@ void TubeScene::syncCounterGates(std::span<const sim::CounterGate> gates) {
     for (const auto& t : counterGateCoordinates_)
       place(t[2], static_cast<int>(t[0]), static_cast<int>(t[1]));
   }
+  if (!movedVertices.empty()) {
+    ++routeRevision_;
+    const auto moves = [&](const CellMeshQuad& quad) {
+      return std::ranges::any_of(quad.index, [&](auto index) { return movedVertices.contains(index); });
+    };
+    for (std::size_t i = 0; i < cellMesh_.cells.size(); ++i) {
+      const auto& cell = cellMesh_.cells[i];
+      if ((cell.hasInner && moves(cell.inner)) || std::ranges::any_of(cell.mesh0, moves) ||
+          std::ranges::any_of(cell.mesh4, moves))
+        routeCellRevisions_[i] = routeRevision_;
+    }
+  }
+}
+
+std::vector<PreparedSceneTriangle> TubeScene::prepareCounterGates(const CameraBasis& camera,
+    const AssetLibrary& lib, std::span<const sim::CounterGate> gates) {
+  const auto quads = prepareCounterGateQuads(lib, gates, true);
+  std::vector<PreparedSceneTriangle> draws;
+  draws.reserve(quads.size() * 2);
+  for (const auto& quad : quads) {
+    std::array<SceneRasterVertex, 4> v;
+    std::size_t i = 0;
+    for (; i < v.size(); ++i) {
+      const auto& [x, y, z] = quad.corners[i];
+      std::array<double, 4> p;
+      if (!project(camera, {x, y, z}, p)) break;
+      v[i] = {p[0], p[1], p[2], p[3], {255,255,255,255}, quad.uv[i][0], quad.uv[i][1]};
+    }
+    if (i != v.size()) continue;
+    for (const auto ids : {std::array<int,3>{0,1,2}, std::array<int,3>{0,2,3}})
+      draws.push_back({quad.texture, {v[ids[0]], v[ids[1]], v[ids[2]]}, quad.material});
+  }
+  return draws;
 }
 
 void TubeScene::renderCounterGates(Raster& raster, const CameraBasis& camera,
     const AssetLibrary& lib, std::span<const sim::CounterGate> gates) {
-  if (std::none_of(gates.begin(), gates.end(), [](const auto& g) { return g.hasCounter(); })) return;
-  if (!counterTexturesLoaded_) {
-    counterTexturesLoaded_ = true;
-    for (int i = 0; i < 11; ++i) {
-      const auto name = i == 10 ? std::string("TEXTURES\\^LIMIT_PANEL.BMP") :
-                                std::format("TEXTURES\\_LIMIT{}.BMP", i);
-      if (auto image = loadTexture(lib, name))
-        counterTextures_[i] = {image->width, image->height, std::move(image->rgba)};
-      else missing_.push_back(name + ": " + image.error());
-    }
-  }
-  rewirePoseLevel();
-  SceneRgbaFramebuffer fb;
-  fb.width = camera.width; fb.height = camera.height; fb.rgb = raster.mutableFramebuffer().rgb;
-  fb.highlights = raster.highlightPixels();
-  SceneRasterOptions options{SceneFilter::Linear, SceneAddress::Clamp,
-      SceneAlphaFunction::StrictGreater, 0, true, SceneBlendFactor::SrcAlpha,
-      SceneBlendFactor::InvSrcAlpha, SceneDepthFunction::Less, true,
-      SceneShade::Gouraud, SceneRgbOperation::Modulate, SceneAlphaOperation::SelectTexture, 0.5, 0.5};
-  const auto quad = [&](double x, double y, double w, double h, int texture, double slab) {
-    const auto& image = counterTextures_[texture];
-    if (image.rgba.empty()) return;
-    std::array<SceneRasterVertex, 4> v;
-    const std::array<std::array<double, 2>, 4> uv{{{0,1},{1,1},{1,0},{0,0}}};
-    for (int i = 0; i < 4; ++i) {
-      const auto at = actorPoseFromCylinderSample(poseLevel_,
-          {x + (i == 1 || i == 2 ? w : 0.0), y + (i >= 2 ? h : 0.0), slab}, 1);
-      std::array<double, 4> p;
-      if (!project(camera, {at.modelPosition[0], at.modelPosition[1], at.modelPosition[2]}, p)) return;
-      // PROVISIONAL clone decal separation. The original's inherited device
-      // depth state is unproved; offset the cylinder slab slightly outward.
-      v[i] = {p[0], p[1], p[2], p[3], {255,255,255,255}, uv[i][0], uv[i][1]};
-    }
-    for (const auto ids : {std::array<int,3>{0,1,2}, std::array<int,3>{0,2,3}})
-      (void)rasterizeSceneTriangle(fb, raster.mutableDepthBuffer(), image,
-          {v[ids[0]],v[ids[1]],v[ids[2]]}, options);
-  };
-  for (std::uint32_t i = 0; i < gates.size(); ++i) {
-    const auto& g = gates[i];
-    if (!g.hasCounter()) continue;
-    options.highlight = {SceneHighlightKind::CounterGate, i};
-    options.highlightTextureRgb = true;
-    // 0x423E69: panel 8.2x6.1; digits 2.1x3.5 separated by 2.7.
-    quad(g.counterX, g.counterY - 1.3, 8.2, 6.1, 10, 1.005);
-    quad(g.counterX + 1.3, g.counterY + 0.35, 2.1, 3.5, g.remaining() / 10, 1.01);
-    quad(g.counterX + 4.0, g.counterY + 0.35, 2.1, 3.5, g.remaining() % 10, 1.01);
-  }
+  drawSceneTriangles(raster, prepareCounterGates(camera, lib, gates));
 }
 
 std::vector<SceneOptions::InjectedNativeWalker> defaultMmClimb002InjectedWalkers() {

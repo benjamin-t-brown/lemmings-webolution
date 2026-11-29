@@ -52,6 +52,7 @@ std::string_view stateName(State s) {
     case State::Splatter: return "splatter";
     case State::Exited: return "exited";
     case State::Teleporting: return "teleporting";
+    case State::TeleportArrival: return "teleport-arrival";
     case State::Dead: return "dead";
     case State::Bounce: return "bounce";
     case State::Drown: return "drown";
@@ -445,8 +446,8 @@ void World::stepTeleporting(Lemming& l) {
       if (gadgetObserver_) gadgetObserver_(GadgetUse::TeleportArrival, i, l);
     }
   }
-  l.state = State::Walker;
-  l.frame = 0;
+  l.state = State::TeleportArrival;
+  l.frame = -1;  // The shared step tail puts the new state at frame zero.
   l.bricksLeft = 0;
   l.fallDistance = 0;
 }
@@ -698,7 +699,8 @@ bool World::groundAt(int x, int y, int verticalDir) const {
 }
 
 bool World::attachFluidHazard(Lemming& l) {
-  if (!l.active() || l.state == State::Drown || l.state == State::Teleporting)
+  if (!l.active() || l.state == State::Drown || l.state == State::Teleporting ||
+      l.state == State::TeleportArrival)
     return false;
   // 0x41C321..0x41C36F spares sheet 1 in water (kind 0) and sheet 2
   // in acid (2). Lava (1) kills any tribe. 0x404261 enters "drown".
@@ -1248,6 +1250,16 @@ void World::step(Lemming& l) {
 
   if (l.state == State::Drown) {
     stepDrown(l);
+    return;
+  }
+
+  if (l.state == State::TeleportArrival) {
+    // Hold the clone's partner pose through the spin. Resume ordinary
+    // movement and terrain contacts on the next update after it ends.
+    if (++l.frame >= rules_.teleportArrivalTicks) {
+      l.state = State::Walker;
+      l.frame = 0;
+    }
     return;
   }
 
@@ -2047,7 +2059,7 @@ bool World::canAssign(std::size_t index, Skill skill) const {
   if (index >= lemmings_.size() || slot >= setup_.skills.size() || setup_.skills[slot] == 0)
     return false;
   const Lemming& l = lemmings_[index];
-  if (!l.active())
+  if (!l.active() || l.state == State::TeleportArrival)
     return false;
   switch (skill) {
     // Retail 45A0E0 allows these three during type-0x13 fall with the

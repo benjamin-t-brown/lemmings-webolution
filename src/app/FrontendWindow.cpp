@@ -1,4 +1,5 @@
 #include "app/FrontendWindow.h"
+#include "app/PreparedLevelLayers.h"
 
 #include "assets/Png.h"
 #include <cstdio>
@@ -39,7 +40,9 @@ bool supportsPortrait(shell::Screen screen) {
     case shell::Screen::Confirm:
     case shell::Screen::Language:
     case shell::Screen::SoundOptions:
-    case shell::Screen::KeyboardShortcuts: return true;
+    case shell::Screen::KeyboardShortcuts:
+    case shell::Screen::Map:
+    case shell::Screen::Results: return true;
     default: return false;
   }
 }
@@ -65,13 +68,23 @@ void updateFrontendCursorInput(FrontendSession& session, const SDL_Event& event)
   }
 }
 
+bool updateFrontendPointer(FrontendSession& session, const SDL_Event& event, LevelLayout viewport) {
+  if (event.type == SDL_MOUSEMOTION)
+    session.setPointer(event.motion.x, event.motion.y, viewport);
+  else if (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP)
+    session.setPointer(event.button.x, event.button.y, viewport);
+  else
+    return false;
+  return true;
+}
+
 void handleSoundOptionsInput(FrontendSession& session, const SDL_Event& event,
                               const SdlWindow& presentation, LevelLayout viewport) {
   session.setWindowScaleMenu(presentation.windowScaleMenu());
   if (event.type == SDL_MOUSEMOTION) {
-    session.hoverSound(event.motion.x, event.motion.y, viewport);
+    session.hoverSound(session.pointerX(), session.pointerY(), viewport);
   } else if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT) {
-    session.click(event.button.x, event.button.y, viewport);
+    session.click(session.pointerX(), session.pointerY(), viewport);
   } else if (event.type == SDL_KEYDOWN) {
     const auto key = event.key.keysym.sym;
     if (key == SDLK_LEFT || key == SDLK_RIGHT) session.adjustSound(key == SDLK_LEFT ? -1 : 1, viewport);
@@ -99,11 +112,14 @@ std::expected<std::optional<std::string>, std::string> runFrontendWindow(
   if (auto ready = presentation.ensure(); !ready) return std::unexpected(ready.error());
   auto* renderer = presentation.renderer();
   using Texture = std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)>;
-  Texture texture(SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING,
-                                    kGameWidth, kGameHeight), SDL_DestroyTexture);
-  if (!texture) return std::unexpected(sdlError("SDL_CreateTexture"));
-  if (SDL_SetTextureScaleMode(texture.get(), SDL_ScaleModeNearest) != 0)
-    return std::unexpected(sdlError("SDL_SetTextureScaleMode"));
+  Texture texture(nullptr, SDL_DestroyTexture);
+  if (renderer) {
+    texture.reset(SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32,
+                                    SDL_TEXTUREACCESS_STREAMING, kGameWidth, kGameHeight));
+    if (!texture) return std::unexpected(sdlError("SDL_CreateTexture"));
+    if (SDL_SetTextureScaleMode(texture.get(), SDL_ScaleModeNearest) != 0)
+      return std::unexpected(sdlError("SDL_SetTextureScaleMode"));
+  }
   Texture portraitTexture(nullptr, SDL_DestroyTexture);
   LevelLayout viewport;
 
@@ -123,8 +139,9 @@ std::expected<std::optional<std::string>, std::string> runFrontendWindow(
   int portraitTextureHeight = 0;
   const auto updateViewport = [&] {
     auto wanted = webCanvasLayout(supportsPortrait(session.screen()) && !portraitUnavailable);
-    if (wanted.portraitHeight == viewport.portraitHeight) return;
-    if (wanted.portrait() && portraitTextureHeight != wanted.height()) {
+    if (wanted.portraitHeight == viewport.portraitHeight &&
+        wanted.portraitCssWidth == viewport.portraitCssWidth) return;
+    if (renderer && wanted.portrait() && portraitTextureHeight != wanted.height()) {
       portraitTexture.reset(SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING,
                                               wanted.width(), wanted.height()));
       if (!portraitTexture || SDL_SetTextureScaleMode(portraitTexture.get(), SDL_ScaleModeNearest) != 0) {
@@ -146,9 +163,7 @@ std::expected<std::optional<std::string>, std::string> runFrontendWindow(
   const auto routeEvent = [&](const SDL_Event& event) {
     updateFrontendCursorInput(session, event);
     if (!session.focused()) return;
-    if (event.type == SDL_MOUSEMOTION) session.setPointer(event.motion.x, event.motion.y, viewport);
-    if (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP)
-      session.setPointer(event.button.x, event.button.y, viewport);
+    updateFrontendPointer(session, event, viewport);
     if (session.screen() == shell::Screen::SoundOptions ||
         session.screen() == shell::Screen::KeyboardShortcuts) {
       handleSoundOptionsInput(session, event, presentation, viewport);
@@ -158,10 +173,10 @@ std::expected<std::optional<std::string>, std::string> runFrontendWindow(
       session.click(session.pointerX(), session.pointerY(), viewport);
     } else if (event.type == SDL_KEYDOWN && !event.key.repeat) {
       const auto key = event.key.keysym.sym;
-      if (key == SDLK_RETURN) session.pressReturn();
+      if (key == SDLK_RETURN) session.pressReturn(viewport);
       else if (key == SDLK_ESCAPE && session.screen() == shell::Screen::Language)
         session.pressEscape();
-      else if (key == SDLK_UP || key == SDLK_DOWN) session.moveMenuFocus(key == SDLK_UP ? -1 : 1);
+      else if (key == SDLK_UP || key == SDLK_DOWN) session.moveMenuFocus(key == SDLK_UP ? -1 : 1, viewport);
     }
   };
   while (running && (options.maxFrames == 0 || frames < options.maxFrames)) {
@@ -199,18 +214,45 @@ std::expected<std::optional<std::string>, std::string> runFrontendWindow(
 #endif
     if (session.screen() == shell::Screen::SoundOptions)
       session.setWindowScaleMenu(presentation.windowScaleMenu());
-    const Image image = session.composeFrame(viewport);
-    if (image.width != viewport.width() || image.height != viewport.height() ||
-        image.rgba.size() != image.pixelCount() * 4)
-      return std::unexpected("frontend image must be tightly packed RGBA at the viewport size");
-    auto* output = viewport.portrait() ? portraitTexture.get() : texture.get();
-    if (SDL_UpdateTexture(output, nullptr, image.rgba.data(), image.width * 4) != 0)
-      return std::unexpected(sdlError("SDL_UpdateTexture"));
-    if (SDL_RenderClear(renderer) != 0 ||
-        SDL_RenderCopy(renderer, output, nullptr, nullptr) != 0)
-      return std::unexpected(sdlError("SDL_RenderCopy"));
-    SDL_RenderPresent(renderer);
-    if (!options.finalFramePath.empty()) lastPresented = image;
+    const bool finalShot = !options.finalFramePath.empty() && frames + 1 == options.maxFrames;
+    bool presented = false;
+    if (auto* gl = presentation.glCompositor()) {
+      PreparedLevelLayers layers;
+      const auto page = session.prepareFrame(layers, viewport);
+      auto shown = gl->composeGl({0, 0, viewport.width(), viewport.height()}, page, layers);
+      const bool compare = presentation.compareGlFrame(session.screen(), frames);
+      if (shown && (finalShot || compare)) shown = gl->readGl(lastPresented.emplace());
+      if (shown) shown = gl->showGl();
+      if (shown) {
+        presented = true;
+        if (compare)
+          presentation.reportGlFrame(session.screen(), frames, session.composeFrame(viewport), *lastPresented);
+      } else {
+        const auto fallback = presentation.fallbackToSoftware(shown.error());
+        if (!fallback) return std::unexpected(fallback.error());
+        if (!*fallback) return std::unexpected(shown.error());
+      }
+    }
+    if (!presented) {
+      const Image image = session.composeFrame(viewport);
+      if (image.width != viewport.width() || image.height != viewport.height() ||
+          image.rgba.size() != image.pixelCount() * 4)
+        return std::unexpected("frontend image must be tightly packed RGBA at the viewport size");
+      if (presentation.usesGl()) {
+        Image* shot = finalShot ? &lastPresented.emplace() : nullptr;
+        if (auto shown = presentation.presentGl(image, session.screen(), frames, shot); !shown)
+          return std::unexpected(shown.error());
+      } else {
+        auto* output = viewport.portrait() ? portraitTexture.get() : texture.get();
+        if (SDL_UpdateTexture(output, nullptr, image.rgba.data(), image.width * 4) != 0)
+          return std::unexpected(sdlError("SDL_UpdateTexture"));
+        if (SDL_RenderClear(renderer) != 0 ||
+            SDL_RenderCopy(renderer, output, nullptr, nullptr) != 0)
+          return std::unexpected(sdlError("SDL_RenderCopy"));
+        SDL_RenderPresent(renderer);
+        if (finalShot) lastPresented = image;
+      }
+    }
     const int frame = frames++;
     if (observer) observer(session, frame);
     if (options.maxFrames > 0 && frames >= options.maxFrames) break;

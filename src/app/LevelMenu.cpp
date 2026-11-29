@@ -22,14 +22,6 @@ LevelButton portraitMenuRow(int baseY, int row, std::string_view label) {
   return portraitTextButton(label, baseY + row * kPortraitRowStep, kPortraitRowHeight);
 }
 
-bool containsStrict(int x, int y, int baseY, std::size_t row, std::string_view label) {
-  const auto& cells = shell::fontCells();
-  const int width = shell::textWidth(label, cells);
-  const int left = shell::labelLeft(label, cells, kGameWidth);
-  const int top = baseY + static_cast<int>(row) * shell::kLineHeight;
-  return left < x && x < left + width && top < y && y < top + shell::kLineHeight;
-}
-
 // Use the same literal glyph advances as drawHud, including a literal '^'.
 std::pair<std::size_t, int> fitTitleLine(std::string_view title, int maxWidth) {
   const auto& cells = shell::fontCells();
@@ -135,10 +127,18 @@ int LevelMenu::rowAt(int x, int y, LevelLayout layout) const {
   if (!open_) return -1;
   const int baseY = layout.portrait() ? portraitMenuTop(layout) + portraitTitle_.rowBaseY
                                       : landscapeTitle_.rowBaseY;
-  for (int i = 0; i < static_cast<int>(kRows.size()); ++i)
-    if (layout.portrait() ? portraitMenuRow(baseY, i, labels_[i]).contains(x, y)
-                          : containsStrict(x, y, baseY, i, labels_[i]))
-      return i;
+  const auto& cells = shell::fontCells();
+  const shell::MenuParams params{.baseY = baseY};
+  for (int i = 0; i < static_cast<int>(kRows.size()); ++i) {
+    const auto& label = labels_[i];
+    if (layout.portrait()) {
+      if (portraitMenuRow(baseY, i, label).contains(x, y)) return i;
+    } else {
+      const auto plate = shell::menuPlateBounds(shell::labelLeft(label, cells, params.xWord),
+          baseY + i * params.rowStep, shell::textWidth(label, cells), params);
+      if (shell::menuPanelAt(std::span(&plate, 1), x, y) == 0) return i;
+    }
+  }
   return -1;
 }
 
@@ -160,25 +160,37 @@ LevelMenuAction LevelMenu::focusedAction() const {
 
 void LevelMenu::draw(Image& frame, LevelLayout layout) const {
   if (!open_) return;
+  shell::drawHud(frame, font_, titleLines(layout), shell::fontCells());
+  shell::drawMenuRows(frame, prepareRows(layout));
+}
+
+std::vector<shell::HudLine> LevelMenu::titleLines(LevelLayout layout) const {
+  if (!layout.portrait()) return landscapeTitle_.lines;
+  const int top = portraitMenuTop(layout);
+  auto lines = portraitTitle_.lines;
+  for (auto& line : lines) line.y += top;
+  return lines;
+}
+
+shell::PreparedMenuRows LevelMenu::prepareRows(LevelLayout layout) const {
   const auto& cells = shell::fontCells();
   if (layout.portrait()) {
     const int top = portraitMenuTop(layout);
-    auto lines = portraitTitle_.lines;
-    for (auto& line : lines) line.y += top;
-    shell::drawHud(frame, font_, lines, cells);
+    shell::PreparedMenuRows prepared{.font = &font_, .rows = {}};
     for (int i = 0; i < static_cast<int>(kRows.size()); ++i) {
       const auto row = portraitMenuRow(top + portraitTitle_.rowBaseY, i, labels_[i]);
       auto params = portraitButtonParams(row, labels_[i]);
       params.highlight = i == focusedIndex_ ? 0 : -1;
-      shell::drawMenuRows(frame, font_, std::span(&labels_[i], 1), params, cells);
+      auto one = shell::prepareMenuRows(font_, std::span(&labels_[i], 1), params, cells);
+      prepared.rows.insert(prepared.rows.end(), std::make_move_iterator(one.rows.begin()),
+                           std::make_move_iterator(one.rows.end()));
     }
-    return;
+    return prepared;
   }
-  shell::drawHud(frame, font_, landscapeTitle_.lines, cells);
   shell::MenuParams params;
   params.baseY = landscapeTitle_.rowBaseY;
   params.highlight = focusedIndex_;
-  shell::drawMenuRows(frame, font_, labels_, params, cells);
+  return shell::prepareMenuRows(font_, labels_, params, cells);
 }
 
 bool LevelMenu::touchButtonAt(int x, int y, bool portrait) const {
@@ -191,9 +203,13 @@ bool LevelMenu::touchButtonAt(int x, int y, bool portrait) const {
 }
 
 void LevelMenu::drawTouchButton(Image& frame, bool portrait) const {
+  shell::drawMenuRows(frame, prepareTouchButton(portrait));
+}
+
+shell::PreparedMenuRows LevelMenu::prepareTouchButton(bool portrait) const {
   const auto params = portrait ? portraitButtonParams(kPortraitMenu, kTouchButtonLabel.front())
                                : kTouchButtonParams;
-  shell::drawMenuRows(frame, font_, kTouchButtonLabel, params, shell::fontCells());
+  return shell::prepareMenuRows(font_, kTouchButtonLabel, params, shell::fontCells());
 }
 
 } // namespace webo::app

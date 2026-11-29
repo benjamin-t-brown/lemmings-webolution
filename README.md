@@ -1,8 +1,8 @@
 # Lemmings Webolution
 
 An unofficial reimplementation of **Lemmings Revolution** (2000) in C++23.
-It uses SDL2 and a software 3D renderer. This project is independent of the
-owners of Lemmings Revolution and has no affiliation with them.
+It uses SDL2, OpenGL in the native build, and WebGL2 in the browser with a software fallback.
+This project is independent of the owners of Lemmings Revolution and has no affiliation with them.
 
 The game aims for 1 to 1 replication of the original Lemmings Revolution with some small quality of life improvements.  It is close, but not there yet. 
 
@@ -24,7 +24,7 @@ This project was primarily implemented with ai development tools.
 
 ### Main menu
 
-![Main menu with the Lemmings Revolution logo and game options](docs/screenshots/main-menu.png)
+![Main menu with the Lemmings Webolution logo and game options](docs/screenshots/main-menu.png)
 
 ### Gameplay
 

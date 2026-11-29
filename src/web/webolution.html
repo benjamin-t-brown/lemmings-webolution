@@ -44,7 +44,8 @@
   #data-notes { margin: 0; color: #e4d3ad; }
   #change-data { font-size: .875rem; padding: .35rem .65rem; }
   /* Clone addition. Preset canvas widths use CSS pixels and may require scrolling. */
-  canvas {
+  #game-display { position: relative; }
+  #canvas {
     display: block;
     width: min(100vw, calc(100vh * 4 / 3));
     width: min(100dvw, calc(100dvh * 4 / 3));
@@ -52,14 +53,18 @@
     touch-action: none; -webkit-user-select: none; user-select: none;
     -webkit-touch-callout: none;
   }
-  canvas[data-window-scale="1"] { width: 640px; }
-  canvas[data-window-scale="2"] { width: 1280px; }
-  canvas[data-window-scale="3"] { width: 1920px; }
-  canvas[data-portrait-level] {
+  #canvas[data-window-scale="1"] { width: 640px; }
+  #canvas[data-window-scale="2"] { width: 1280px; }
+  #canvas[data-window-scale="3"] { width: 1920px; }
+  #canvas[data-portrait-level] {
     width: 100vw; width: 100dvw;
     height: 100vh; height: 100dvh;
   }
-  canvas:focus { outline: none; }
+  #canvas:focus { outline: none; }
+  #webgl-canvas {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    image-rendering: pixelated; pointer-events: none;
+  }
   [hidden] { display: none; }
 </style>
 <main>
@@ -103,12 +108,15 @@
   <output id="status" role="status">Loading game…</output>
   <p id="data-notes" role="status" hidden></p>
   <button id="start" type="button" hidden>Start game</button>
-  <canvas id="canvas" width="640" height="480" tabindex="0" aria-label="Lemmings Webolution" hidden></canvas>
+  <div id="game-display" hidden>
+    <canvas id="canvas" width="640" height="480" tabindex="0" aria-label="Lemmings Webolution"></canvas>
+  </div>
   <button id="change-data" type="button" hidden>Change game data</button>
 </main>
 <script>
   const statusLine = document.querySelector('#status');
   const startButton = document.querySelector('#start');
+  const gameDisplay = document.querySelector('#game-display');
   const canvas = document.querySelector('#canvas');
   const openingLogo = document.querySelector('#opening-logo');
   const setup = document.querySelector('#setup');
@@ -165,7 +173,7 @@
     changeButton.hidden = true;
     notesLine.hidden = true;
     openingLogo.hidden = true;
-    canvas.hidden = false;
+    gameDisplay.hidden = false;
     canvas.focus();
     try {
       // Open audio in the click gesture and hold the save lock until main returns across Asyncify yields.
@@ -176,7 +184,7 @@
       message('Game stopped. ' + error);
     } finally {
       releaseStore();
-      canvas.hidden = true;
+      gameDisplay.hidden = true;
       openingLogo.hidden = false;
       changeButton.hidden = false;
     }
@@ -385,6 +393,8 @@
 
   var Module = {
     canvas, noInitialRun: true,
+    // Developer override for software renderer checks and comparisons.
+    'forceSoftwareRenderer': new URLSearchParams(location.search).get('renderer') === 'software',
     preRun() {
       // libc snapshots the environment on first use, including in constructors.
       Module.ENV.XDG_DATA_HOME = '/store';

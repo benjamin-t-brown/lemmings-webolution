@@ -39,8 +39,8 @@ HudBox lineBox(const HudLine& line, std::span<const GlyphCell> cells) {
           line.y + static_cast<int>(std::lround(kLineHeight * line.scale))};
 }
 
-void drawHud(webo::Image& target, const webo::Image& sheet, std::span<const HudLine> lines,
-             std::span<const GlyphCell> cells) {
+void appendHudGlyphs(std::vector<HudGlyph>& draws, std::span<const HudLine> lines,
+    std::span<const GlyphCell> cells, std::optional<double> comparisonDepth) {
   for (const HudLine& line : lines) {
     const int height = static_cast<int>(std::lround(kLineHeight * line.scale));
     int advance = 0, x = line.x;
@@ -51,24 +51,22 @@ void drawHud(webo::Image& target, const webo::Image& sheet, std::span<const HudL
       const GlyphCell& g = cells[idx];
       advance += g.width;
       const int nextX = line.x + static_cast<int>(std::lround(advance * line.scale));
-      const int width = nextX - x;
-      for (int dy = 0; dy < height; ++dy) {
-        for (int dx = 0; dx < width; ++dx) {
-          const int sx = g.x + dx * g.width / width, sy = g.y + dy * kLineHeight / height;
-          if (sx >= sheet.width || sy >= sheet.height)
-            continue;
-          const int a = sheet.rgba[(static_cast<std::size_t>(sy) * sheet.width + sx) * 4 + 3];
-          const int ox = x + dx, oy = line.y + dy;
-          if (a == 0 || ox < 0 || oy < 0 || ox >= target.width || oy >= target.height)
-            continue;
-          std::uint8_t* px = target.rgba.data() + (static_cast<std::size_t>(oy) * target.width + ox) * 4;
-          for (int k = 0; k < 3; ++k)
-            px[k] = static_cast<std::uint8_t>((px[k] * (255 - a) + line.colour[k] * a + 127) / 255);
-        }
+      HudGlyph draw{{g.x, g.y, g.width}, x, line.y, line.colour, kLineHeight, comparisonDepth};
+      if (line.scale != 1) {
+        draw.scaledWidth = nextX - x;
+        draw.scaledHeight = height;
       }
+      draws.push_back(draw);
       x = nextX;
     }
   }
+}
+
+void drawHud(webo::Image& target, const webo::Image& sheet, std::span<const HudLine> lines,
+             std::span<const GlyphCell> cells) {
+  std::vector<HudGlyph> draws;
+  appendHudGlyphs(draws, lines, cells);
+  drawHudGlyphs(target, sheet, draws);
 }
 
 }  // namespace webo::shell

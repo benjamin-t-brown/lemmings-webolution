@@ -32,6 +32,9 @@ class Raster {
   Raster(int width, int height);
 
   void clear(std::uint8_t r, std::uint8_t g, std::uint8_t b);
+  // Query pixels use the same coverage and depth tests as a full draw.
+  void setDepthQueryClip(PickBox clip) { clip_ = clip; }
+  const std::optional<PickBox>& clip() const { return clip_; }
   void trackSceneHighlights(bool on) { highlights_.assign(on ? depth_.size() : 0, {}); }
   std::span<const SceneHighlightPixel> highlightPixels() const { return highlights_; }
   std::span<SceneHighlightPixel> highlightPixels() { return highlights_; }
@@ -45,6 +48,11 @@ class Raster {
   // Cached layers reuse storage but count only their current geometry build.
   void resetDrawCounts() { triangles_ = pixels_ = 0; }
 
+  struct DrawOwners {
+    std::span<std::uint32_t> pixels{};
+    std::uint32_t id = 0;
+  };
+
   // p[i] = {screenX, screenY, viewDepth - context, 1 / viewDepth}.
   // uv[i] = texture coordinates in tile units.
   // An actor owner uses the shared actor coverage after the strict scenery
@@ -55,14 +63,16 @@ class Raster {
                 const std::array<std::array<double, 2>, 3>& uv, const Texture& texture,
                 const std::array<double, 3>& modulate,
                 std::size_t actorOwner = ActorDepth::noOwner,
-                SceneAddress address = SceneAddress::Wrap, SceneHighlightId highlight = {});
+                SceneAddress address = SceneAddress::Wrap, SceneHighlightId highlight = {},
+                DrawOwners drawOwners = DrawOwners{{}, 0});
   // Reject temporaries even in synchronous calls so the same caller is safe
   // when enclosed in a deferred batch.
   void triangle(const std::array<std::array<double, 4>, 3>& p,
                 const std::array<std::array<double, 2>, 3>& uv, const Texture&& texture,
                 const std::array<double, 3>& modulate,
                 std::size_t actorOwner = ActorDepth::noOwner,
-                SceneAddress address = SceneAddress::Wrap, SceneHighlightId highlight = {}) = delete;
+                SceneAddress address = SceneAddress::Wrap, SceneHighlightId highlight = {},
+                DrawOwners drawOwners = DrawOwners{{}, 0}) = delete;
 
   const Framebuffer& framebuffer() const { return color_; }
   Framebuffer& mutableFramebuffer() { return color_; }
@@ -81,8 +91,24 @@ class Raster {
   std::vector<double> depth_;
   ActorDepth actorDepth_;
   std::vector<SceneHighlightPixel> highlights_;
+  std::optional<PickBox> clip_;
   std::size_t triangles_ = 0;
   std::size_t pixels_ = 0;
+};
+
+// Projected RGB geometry. A texture handle borrows a leg-owned tile.
+struct PreparedRasterTriangle {
+  std::array<std::array<double, 4>, 3> vertices;
+  std::array<std::array<double, 2>, 3> uv;
+  const Texture* texture;
+  std::array<double, 3> diffuse;
+  std::size_t actorOwner = ActorDepth::noOwner;
+  SceneAddress address = SceneAddress::Wrap;
+  SceneHighlightId highlight{};
+
+  void draw(Raster& target) const {
+    target.triangle(vertices, uv, *texture, diffuse, actorOwner, address, highlight);
+  }
 };
 
 }  // namespace webo::app

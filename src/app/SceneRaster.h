@@ -2,12 +2,15 @@
 // device-state defaults and is separate from the legacy Raster path.
 #pragma once
 
+#include "app/Pick.h"
+
 #include <array>
 #include <cstdint>
 #include <expected>
 #include <string>
 #include <vector>
 #include <functional>
+#include <optional>
 #include <span>
 
 namespace webo::app {
@@ -46,6 +49,15 @@ struct SceneHighlightId {
   std::uint32_t index = 0;
   bool operator==(const SceneHighlightId&) const = default;
 };
+
+// High byte carries the kind, low bits carry the serialized root or gate index.
+inline std::uint32_t packSceneHighlight(SceneHighlightId id) {
+  return (std::uint32_t(id.kind) << 24) | id.index;
+}
+
+inline SceneHighlightId unpackSceneHighlight(std::uint32_t value) {
+  return {static_cast<SceneHighlightKind>(value >> 24), value & 0x00ffffffu};
+}
 
 // The completed frame keeps the last visible fragment and its additive RGB.
 struct SceneHighlightPixel {
@@ -105,6 +117,15 @@ struct SceneRgbaFramebuffer {
   // diagnostic observers retain the RGBA path so their alpha events stay exact.
   std::span<std::uint8_t> rgb{};
   std::span<SceneHighlightPixel> highlights{};
+  std::optional<PickBox> depthQueryClip{};
+};
+
+// A prepared draw holds material state. Output planes in SceneRasterOptions
+// are bound by the consumer for its own target.
+struct PreparedSceneTriangle {
+  const SceneRgbaImage* texture;
+  std::array<SceneRasterVertex, 3> vertices;
+  SceneRasterOptions material;
 };
 
 // Software conventions, not asserted native D3D measurements:

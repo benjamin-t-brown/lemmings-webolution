@@ -1,8 +1,9 @@
 #pragma once
 
+#include "app/LevelLayout.h"
 #include "app/Pick.h"
-#include "app/WindowScale.h"
 #include "assets/Bitmap.h"
+#include "shell/HudText.h"
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -20,6 +21,19 @@ inline bool pointerOverSceneBounds(int x, int y, int left, int top, int right, i
 inline void addHoverRgb(std::uint8_t* destination, const std::uint8_t* source) {
   for (int c = 0; c < 3; ++c)
     destination[c] = std::min(255, destination[c] + source[c]);
+}
+struct HoverFragment {
+  std::size_t pixel;
+  std::array<std::uint8_t, 3> rgb;
+  bool operator==(const HoverFragment&) const = default;
+};
+struct SensorFragment {
+  HoverFragment fragment;
+  double depth;
+};
+inline void drawHoverFragments(Image& target, std::span<const HoverFragment> fragments) {
+  for (const auto& fragment : fragments)
+    addHoverRgb(target.rgba.data() + fragment.pixel * 4, fragment.rgb.data());
 }
 
 // Displayed hatch geometry, in framebuffer pixels; index is the serialized
@@ -46,18 +60,22 @@ void drawHatchHover(Image&, const Image& font, const HatchHoverTarget&,
                     std::optional<int> adjustingRate = std::nullopt,
                     std::optional<int> noticeRate = std::nullopt);
 
-// Clone addition: tap text flanking each entrance. Direction +1 raises the
+// Clone addition: portrait touch buttons flanking each entrance. Direction +1 raises the
 // release rate and -1 lowers it; hatch is the serialized entrance index.
 struct HatchRateButton {
   std::size_t hatch = 0;
   int direction = 0;
 };
-std::optional<HatchRateButton> hatchRateButtonAt(std::span<const HatchHoverTarget> targets,
-                                                 int x, int y, int width = kGameWidth,
-                                                 int height = kGameHeight);
-void drawHatchRateButtons(Image&, const Image& font, std::span<const HatchHoverTarget> targets,
-                          std::optional<std::pair<int, int>> hover = std::nullopt);
+std::optional<HatchRateButton> hatchRateButtonAt(LevelLayout layout,
+                                                 std::span<const HatchHoverTarget> targets, int x, int y);
 
 void drawExitHover(Image&, const Image& font, const PickBox&, int saveTarget);
+std::vector<shell::HudLine> layoutHatchHover(int width, int height, const HatchHoverTarget&,
+                                            std::optional<int> adjustingRate,
+                                            std::optional<int> noticeRate = std::nullopt);
+std::vector<shell::HudLine> layoutHatchRateButtons(LevelLayout layout,
+                                                  std::span<const HatchHoverTarget> targets,
+                                                  std::optional<std::pair<int, int>> hover = std::nullopt);
+shell::HudLine layoutExitHover(int width, int height, const PickBox&, int saveTarget);
 
 } // namespace webo::app

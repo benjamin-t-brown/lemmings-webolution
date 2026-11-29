@@ -1,6 +1,9 @@
 # Lemmings Webolution
 
 An unofficial reimplementation of **Lemmings Revolution** (2000) in C++23.
+
+Quick Link to [play on the web](https://benjamin-t-brown.github.io/lemmings-webolution/).
+
 It uses SDL2, OpenGL in the native build, and WebGL2 in the browser with a software fallback.
 This project is independent of the owners of Lemmings Revolution and has no affiliation with them.
 

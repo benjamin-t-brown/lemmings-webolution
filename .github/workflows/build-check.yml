@@ -45,7 +45,25 @@ jobs:
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
-            mingw-w64-ucrt-x86_64-SDL2
+      - name: Install pinned SDL2 2.32.10
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          pacman -U --noconfirm https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-SDL2-2.32.10-1-any.pkg.tar.zst
+          if pacman -Qq | grep -Eqi 'sdl2[-_]compat|(^|-)sdl3([_-]|$)'; then
+            echo "Unexpected sdl2-compat or sdl3 package installed:"
+            pacman -Q | grep -Ei 'sdl2[-_]compat|(^|-)sdl3([_-]|$)' || true
+            exit 1
+          fi
+          installed_sdl2=$(pacman -Q mingw-w64-ucrt-x86_64-SDL2)
+          if [ "$installed_sdl2" != "mingw-w64-ucrt-x86_64-SDL2 2.32.10-1" ]; then
+            echo "Expected mingw-w64-ucrt-x86_64-SDL2 2.32.10-1, got: $installed_sdl2"
+            exit 1
+          fi
+          if tr -d '\0' < /ucrt64/bin/SDL2.dll | grep -Fqi 'SDL3.dll'; then
+            echo "UCRT64 SDL2.dll references SDL3.dll"
+            exit 1
+          fi
       - name: Build Windows x64
         shell: msys2 {0}
         run: |
@@ -53,4 +71,83 @@ jobs:
           cmake --preset gcc-release -DWEBOLUTION_BUILD_TESTS=OFF
           cmake --build --preset gcc-release --target webolution --parallel 4
           objdump -p build/cmake/gcc-release/webolution.exe | grep 'DLL Name: SDL2.dll'
-          build/cmake/gcc-release/webolution.exe --version
+          if objdump -p build/cmake/gcc-release/webolution.exe | grep -qi 'DLL Name: SDL3.dll'; then
+            echo "webolution.exe unexpectedly imports SDL3.dll"
+            exit 1
+          fi
+          echo "UCRT64_BIN=$(cygpath -w /ucrt64/bin)" >> "$GITHUB_ENV"
+      - name: Check built executable
+        shell: pwsh
+        run: |
+          $buildDir = (Resolve-Path 'build/cmake/gcc-release').Path
+          $stagedFiles = @(Get-ChildItem -LiteralPath $buildDir -File -Force | Sort-Object Name | ForEach-Object { $_.Name })
+          $stagedList = if ($stagedFiles.Count -gt 0) { $stagedFiles -join ', ' } else { '(none)' }
+          $ucrtBin = $env:UCRT64_BIN
+          if ([string]::IsNullOrEmpty($ucrtBin)) {
+            throw "UCRT64_BIN is not set. Build files: $stagedList"
+          }
+          $sdl2Dll = Join-Path $ucrtBin 'SDL2.dll'
+          if (!(Test-Path -LiteralPath $sdl2Dll -PathType Leaf)) {
+            throw "Built SDL2 runtime is missing at $sdl2Dll. Build files: $stagedList"
+          }
+          $sdl2Version = (Get-Item -LiteralPath $sdl2Dll).VersionInfo
+          if ($sdl2Version.FileVersionRaw -ne [version]'2.32.10.0' -or $sdl2Version.ProductVersionRaw -ne [version]'2.32.10.0') {
+            throw "Expected built SDL2.dll 2.32.10.0, got FileVersion=$($sdl2Version.FileVersionRaw) ProductVersion=$($sdl2Version.ProductVersionRaw). Build files: $stagedList"
+          }
+          $sdl2Bytes = [System.IO.File]::ReadAllBytes($sdl2Dll)
+          $sdl2Ascii = [System.Text.Encoding]::ASCII.GetString($sdl2Bytes)
+          $sdl2Utf16 = [System.Text.Encoding]::Unicode.GetString($sdl2Bytes)
+          if ($sdl2Ascii.IndexOf('SDL3.dll', [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+              $sdl2Utf16.IndexOf('SDL3.dll', [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            throw "Built SDL2.dll references SDL3.dll. Build files: $stagedList"
+          }
+          $cmakeText = Get-Content -Raw -LiteralPath 'CMakeLists.txt'
+          $cmakeMatch = [regex]::Match($cmakeText, '(?ms)^\s*project\s*\(\s*webolution\b[^)]*?\bVERSION\s+([^\s)#]+)')
+          if (!$cmakeMatch.Success) {
+            throw 'Could not read project VERSION from CMakeLists.txt.'
+          }
+          $expectedVersion = "Lemmings Webolution $($cmakeMatch.Groups[1].Value)"
+          if (-not ('Win32ErrorMode' -as [type])) {
+            Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class Win32ErrorMode { [DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint uMode); }'
+          }
+          $exePath = Join-Path $buildDir 'webolution.exe'
+          $previousPath = $env:PATH
+          $previousErrorMode = [Win32ErrorMode]::SetErrorMode(0x8003)
+          try {
+            [void][Win32ErrorMode]::SetErrorMode($previousErrorMode -bor 0x0001 -bor 0x0002 -bor 0x8000)
+            $env:PATH = "$ucrtBin;$env:SystemRoot\System32;$env:SystemRoot"
+            $psi = [System.Diagnostics.ProcessStartInfo]::new()
+            $psi.FileName = $exePath
+            $psi.Arguments = '--version'
+            $psi.UseShellExecute = $false
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.CreateNoWindow = $true
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            if ($null -eq $proc) {
+              throw "Failed to start $exePath. Build files: $stagedList"
+            }
+            try {
+              $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+              $stderrTask = $proc.StandardError.ReadToEndAsync()
+              if (-not $proc.WaitForExit(60000)) {
+                try { $proc.Kill() } catch {}
+                [void]$proc.WaitForExit(5000)
+                $exitInfo = if ($proc.HasExited) { "$($proc.ExitCode) (0x$($proc.ExitCode.ToString('X8')))" } else { 'unknown (still running)' }
+                throw "Timed out after 60 seconds waiting for $exePath --version (exit code: $exitInfo). Build files: $stagedList"
+              }
+              $proc.WaitForExit()
+              $printed = ($stdoutTask.GetAwaiter().GetResult()) -replace "(\r?\n)+$", ''
+              $stderr = ($stderrTask.GetAwaiter().GetResult()).Trim()
+              $exitCode = $proc.ExitCode
+              if ($exitCode -ne 0 -or $printed -cne $expectedVersion) {
+                $hex = '0x' + $exitCode.ToString('X8')
+                throw "Version check failed for $exePath --version: exit code $exitCode ($hex), expected '$expectedVersion', stdout '$printed', stderr '$stderr'. Build files: $stagedList"
+              }
+            } finally {
+              $proc.Dispose()
+            }
+          } finally {
+            [void][Win32ErrorMode]::SetErrorMode($previousErrorMode)
+            $env:PATH = $previousPath
+          }

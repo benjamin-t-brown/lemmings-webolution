@@ -41999,7 +41999,7 @@
     {
       "id": "web-gl-only-001",
       "title": "Web build always uses WebGL2: remove the Start page renderer choice",
-      "status": "ready",
+      "status": "needs_review",
       "depends_on": [
         "gl-web-001"
       ],
@@ -42016,11 +42016,30 @@
         "The native build is unchanged, the native and Emscripten builds compile, python scripts/export_main.py reports Export scan passed, the smoke profile passes, and the report ends with a what-to-check note."
       ],
       "loop_attempts": 0,
-      "run_id": "20261129T075348-49200-2467a5e1",
-      "started": "2026-11-29T07:53:49.230324+00:00",
-      "finished": "2026-11-29T07:53:57.294146+00:00",
-      "last_run": "build/agent-runs/20261129T075348-49200-2467a5e1",
-      "lead_note": "2026-11-29 lead: attempt 1 (20261129T075348-49200-2467a5e1, agy) was stopped by the user before any edit; not counted. User decision: run on Codex. The Codex sandbox cannot start Chrome (2026-11-28), so do not try. Implement the change, build the native and Emscripten targets, run export_main.py, and write build/web-gl-only-001/browser-check.mjs (start from build/gl-web-001/browser-check.mjs; keep --headless --mute-audio and the SwiftShader flags; use the new override for software) so that one node command produces the evidence for criteria 1 and 2 under build/web-gl-only-001/lead/. State the exact command in the report. The lead runs it after the worker exits and before review; the reviewer reads those logs and frames as the headless run."
+      "run_id": "20261129T075822-66672-beae128d",
+      "started": "2026-11-29T07:58:22.848088+00:00",
+      "finished": "2026-11-29T08:08:00.850121+00:00",
+      "last_run": "build/agent-runs/20261129T075822-66672-beae128d",
+      "lead_note": "2026-11-29 lead: attempt 1 (20261129T075348-49200-2467a5e1, agy) was stopped by the user before any edit; not counted. User decision: run on Codex. The Codex sandbox cannot start Chrome (2026-11-28), so do not try. Implement the change, build the native and Emscripten targets, run export_main.py, and write build/web-gl-only-001/browser-check.mjs (start from build/gl-web-001/browser-check.mjs; keep --headless --mute-audio and the SwiftShader flags; use the new override for software) so that one node command produces the evidence for criteria 1 and 2 under build/web-gl-only-001/lead/. State the exact command in the report. The lead runs it after the worker exits and before review; the reviewer reads those logs and frames as the headless run. 2026-11-29 lead: the worker (Codex, 20261129T075822-66672-beae128d) finished needs_review with smoke passed. The lead ran the browser check; build/web-gl-only-001/lead/LEAD.md records the command, a first run whose gl and loss modes failed only on a stale observer counter (no product change), the corrected task-local observer, and the second run in build/web-gl-only-001/lead/ where gl, unavailable, loss and software all pass. Reviewers: read those logs and frames as the headless run for criteria 1 and 2."
+    },
+    {
+      "id": "main-export-gl-001",
+      "title": "Main export includes the OpenGL, WebGL2 and menu logo sources and builds standalone",
+      "status": "ready",
+      "depends_on": [
+        "web-gl-only-001"
+      ],
+      "requires_original_execution": false,
+      "verification": "smoke",
+      "stop_after_review": false,
+      "kind": "implementation",
+      "user_authorized": true,
+      "scope": "Lead (2026-11-29), found by web-gl-only-001: scripts/export_main.py SOURCE_GROUPS predates the OpenGL work, so an export of this branch omits sources that CMake builds, at least src/app/HardwareLevelScene.cpp, src/app/NativeGlPresenter.cpp, src/app/NativeOpaqueComparison.cpp, src/app/OpaqueSceneComparison.cpp and src/app/MenuLogo.cpp, and likely their headers, the GL shader and API headers (for example PresentationShaders.h, CompositorShaders.h, HardwareSceneShaders.h, NativeGlApi.h, NativeCompositor.h, PresentationBackend.h) and src/web WebGL2 presenter files. Compare every source and header that the native and Emscripten game targets compile or include against the export lists, add the missing game files to the right SOURCE_GROUPS entries with the existing reasons, and keep tests, decomp notes, dev tooling and game data out as export_main.py already does. Then export to its usual output and configure and build the exported tree on its own, native with the registered GCC and the Emscripten release preset, to show it is complete. Do not publish, commit or change release/main/README.md beyond what export_main.py already copies. User requirement (2026-11-29): no run may be audible on this machine. Difficulty: routine. Recommended model: Sonnet. Reason: list maintenance plus two standalone builds. Playable v1, per agent/IMPLEMENTATION_PLAN.md and AGENTS.md 'Project lead direction'. Evidence of failure: the playtest ledgers under docs/playtest/. Use retained evidence and the static REA profile for what the original does; where static evidence is insufficient choose the simplest behavior that is correct for a player and label it provisional. No original execution, debugger, hooks or capture. Use a private temporary save path; never the installed or normal user save. No subagents or concurrent writers; no queue, verifier, controller or shared-instruction edits. Short report under docs/scratch/ with the production call path, limitations and a two-line handoff. Finish needs_review. Replay policy: a promoted recording that diverges only because of this task's intended fix does not block acceptance; name it with step and reason in the report and the lead retires it. Never edit, rename or weaken a recording or the replay check. Gate (AGENTS.md \"Verification tiers\"): the supervisor runs the smoke profile. Do not add before/after replay fixtures, frozen-source builds, identity checks or per-task scripted routes. The recorded human wins under docs/playtest/replays/ are the regression routes: run `webolution --game-dir \"Lemmings Revolution\" --replay <file>` on the ones for levels this change can affect and report each result; if an intended change makes one diverge, say why and leave the file alone. Before finishing, build the smoke_tests target and run the smoke-labelled tests, not only the game executable. End the report with a what-to-check note: level, action, expected result. Disk space: never copy the game installation or its large files (lemmings.box, the AVI files, the disc image); read them from the registered Lemmings Revolution folder, or hard-link them with os.link when a separate game folder is needed. Before finishing, delete the probe and scratch executables and object files you built under build/<task-id>/; keep their sources, logs and frames.",
+      "acceptance": [
+        "scripts/export_main.py lists every game source and header that the native and Emscripten game targets compile or include, including the OpenGL, WebGL2 and menu logo files, and still excludes tests, decomp notes, dev tooling and game data, shown by the changed file and a list of the added files in the report.",
+        "python scripts/export_main.py reports Export scan passed, and the exported tree configures and builds on its own for native with the registered GCC and for Emscripten with the release preset, shown by logs under build/.",
+        "The smoke profile passes and the report ends with a what-to-check note."
+      ]
     }
   ]
 }

@@ -14,12 +14,12 @@ EM_JS(bool, browserCanvasAvailable, (), {
   return typeof document !== 'undefined' && !!Module['canvas'];
 });
 
-EM_JS(bool, webGlSelectedAtStart, (), {
-  return Module['preferredRenderer'] === 'gl';
+EM_JS(bool, browserRequestsWebGl, (), {
+  return Module['forceSoftwareRenderer'] !== true;
 });
 
 bool hasBrowserCanvas() { return browserCanvasAvailable(); }
-bool requestedWebGl() { return webGlSelectedAtStart(); }
+bool requestedWebGl() { return browserRequestsWebGl(); }
 
 // Optional comparison observer supplied by the browser harness before Start.
 // The normal page does not request readbacks or software reference frames.

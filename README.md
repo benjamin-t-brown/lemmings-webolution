@@ -1,7 +1,8 @@
 # Lemmings Webolution
 
 A work-in-progress 1:1 reimplementation of **Lemmings Revolution** (2000), in
-C++23 with SDL2 presentation and a software 3D rasterizer at native 640x480.
+C++23 with SDL2, OpenGL in the native build, and WebGL2 in the browser with a software fallback.
+The default logical resolution is 640x480.
 The stock executable is the authority, not classic Lemmings or our own tests.
 
 **No game data is shipped.** Supply your own installation; the asset library

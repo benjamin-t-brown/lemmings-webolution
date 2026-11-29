@@ -23,7 +23,6 @@
   #start:enabled, button:enabled:is(:hover, :focus-visible, :active) { background: #e08000; }
   button:focus-visible { outline: 2px solid #ffda78; outline-offset: 2px; }
   button:disabled { background: #474747; color: #ddd; cursor: wait; }
-  select { padding: .35rem; font: inherit; }
   #setup, #status, #data-notes {
     width: min(40rem, calc(100vw - 2rem)); overflow-wrap: anywhere;
   }
@@ -108,12 +107,6 @@
   </section>
   <output id="status" role="status">Loading game…</output>
   <p id="data-notes" role="status" hidden></p>
-  <label id="renderer-choice" hidden>Renderer
-    <select id="renderer">
-      <option value="gl" selected>WebGL2</option>
-      <option value="software">Software</option>
-    </select>
-  </label>
   <button id="start" type="button" hidden>Start game</button>
   <div id="game-display" hidden>
     <canvas id="canvas" width="640" height="480" tabindex="0" aria-label="Lemmings Webolution"></canvas>
@@ -123,8 +116,6 @@
 <script>
   const statusLine = document.querySelector('#status');
   const startButton = document.querySelector('#start');
-  const rendererChoice = document.querySelector('#renderer-choice');
-  const renderer = document.querySelector('#renderer');
   const gameDisplay = document.querySelector('#game-display');
   const canvas = document.querySelector('#canvas');
   const openingLogo = document.querySelector('#opening-logo');
@@ -173,20 +164,16 @@
     notesLine.textContent = notes.join(' ');
     notesLine.hidden = notes.length === 0;
     changeButton.hidden = false;
-    renderer.value = 'gl';
-    rendererChoice.hidden = false;
     startButton.hidden = false;
     startButton.focus();
   }
 
   startButton.onclick = async () => {
     startButton.hidden = true;
-    rendererChoice.hidden = true;
     changeButton.hidden = true;
     notesLine.hidden = true;
     openingLogo.hidden = true;
     gameDisplay.hidden = false;
-    Module['preferredRenderer'] = renderer.value;
     canvas.focus();
     try {
       // Open audio in the click gesture and hold the save lock until main returns across Asyncify yields.
@@ -406,6 +393,8 @@
 
   var Module = {
     canvas, noInitialRun: true,
+    // Developer override for software renderer checks and comparisons.
+    'forceSoftwareRenderer': new URLSearchParams(location.search).get('renderer') === 'software',
     preRun() {
       // libc snapshots the environment on first use, including in constructors.
       Module.ENV.XDG_DATA_HOME = '/store';

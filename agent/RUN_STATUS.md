@@ -12,7 +12,8 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 - rat-hit-sound-002: **blocked** — A lemming punched off by a rat plays the original's sound, not Ohno
 - gl-presenter-web-001: **blocked** — OpenGL phase 2b: WebGL2 presenter, Start-page renderer choice and software fallback
 - gl-perf-001: **blocked** — OpenGL performance: native GL frame cost far below software, no per-frame GPU stalls
-- web-gl-only-001: **ready** — Web build always uses WebGL2: remove the Start page renderer choice
+- web-gl-only-001: **needs_review** — Web build always uses WebGL2: remove the Start page renderer choice
+- main-export-gl-001: **ready** — Main export includes the OpenGL, WebGL2 and menu logo sources and builds standalone
 
 ## Recently completed queue entries
 

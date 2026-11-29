@@ -47,3 +47,8 @@ User playtest (2026-11-28, after gl-perf-004 with gl-perf-005 attempt 1 edits, r
 17:22): native GL is "very fast"; the user won a level. Profile build/playtest/profile-gl.csv
 (M01_KF_1, 868,391 frames, uncapped): total mean 0.49 ms, p95 1.04 ms, max 231 ms; preparation
 mean 0.17 ms; upload 0. Occasional CPU backdrop/tube raster spikes (max 18.5 ms / 9.1 ms) remain.
+
+User decision (2026-11-29): native GL performance is good where it is; no further frame-time work.
+gl-perf-005 accepted by the lead on attempt 2 (smoke and review passed; its two fast-forward p95
+misses are within the lead's 0.15 ms run-noise allowance). Attempt 3's unverified renderer changes
+are not kept. Next: menu logo, portrait map/results, then gl-web-001 brings GL to the browser.

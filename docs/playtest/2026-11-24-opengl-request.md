@@ -52,3 +52,8 @@ User decision (2026-11-29): native GL performance is good where it is; no furthe
 gl-perf-005 accepted by the lead on attempt 2 (smoke and review passed; its two fast-forward p95
 misses are within the lead's 0.15 ms run-noise allowance). Attempt 3's unverified renderer changes
 are not kept. Next: menu logo, portrait map/results, then gl-web-001 brings GL to the browser.
+
+User request (2026-11-29): remove the renderer select from the web version; the web build just uses
+WebGL2. Lead: the automatic software fallback on WebGL2 failure or context loss stays, with no
+visible control, and software stays reachable for tests through a hidden developer override.
+Queued web-gl-only-001.

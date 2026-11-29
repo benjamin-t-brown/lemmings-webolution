@@ -43309,7 +43309,7 @@
     {
       "id": "release-sdl2-pin-001",
       "title": "Windows release and build check pin real SDL2 2.32.10 and the package check cannot hang",
-      "status": "ready",
+      "status": "done",
       "depends_on": [
         "release-version-001"
       ],
@@ -43323,7 +43323,109 @@
         "release/main/.github/workflows/release.yml and build-check.yml install the pinned signed mingw-w64-ucrt-x86_64-SDL2-2.32.10-1 package with pacman -U instead of SDL2 by name, and fail when sdl2-compat or sdl3 is installed or the SDL2.dll is not 2.32.10, shown by the diff and a YAML parse of both files.",
         "The Windows version checks suppress error dialogs, time out after at most 60 seconds and fail with the exit code and staged file list, shown by the diff and by local runs of the guard logic on a scratch install under build/release-sdl2-pin-001/ that pass with the full package and fail within 60 seconds with SDL2.dll removed.",
         "Release validation, packaging, checksums, artifact names and the Linux and Pages jobs are unchanged, python scripts/export_main.py reports Export scan passed, the native build compiles, the smoke profile passes, and the report ends with a what-to-check note."
-      ]
+      ],
+      "loop_attempts": 1,
+      "run_id": "20261129T194100-38896-7ab649d7",
+      "started": "2026-11-29T19:41:01.237196+00:00",
+      "finished": "2026-11-29T19:48:38.237204+00:00",
+      "last_run": "build/agent-runs/20261129T194100-38896-7ab649d7",
+      "review": {
+        "checks": [
+          {
+            "criterion": "release/main/.github/workflows/release.yml and build-check.yml install the pinned signed mingw-w64-ucrt-x86_64-SDL2-2.32.10-1 package with pacman -U instead of SDL2 by name, and fail when sdl2-compat or sdl3 is installed or the SDL2.dll is not 2.32.10, shown by the diff and a YAML parse of both files.",
+            "evidence": [
+              {
+                "detail": "Shows mingw-w64-ucrt-x86_64-SDL2 removed from msys2/setup-msys2 install lists in both workflows and replaced with an Install pinned SDL2 2.32.10 step before configuring, plus objdump import checks and pwsh SDL2.dll version/SDL3 checks.",
+                "path": "build/agent-runs/loop-5c551de8d91d45dfba0b0ebba19a10ff/0002-review-d910bb/before-diff.txt"
+              },
+              {
+                "detail": "Lines 113-131 install https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-SDL2-2.32.10-1-any.pkg.tar.zst via pacman -U --noconfirm (preserving signature verification), fail if sdl2-compat or sdl3 is installed, assert pacman -Q mingw-w64-ucrt-x86_64-SDL2 equals 2.32.10-1, and reject SDL3.dll references; lines 139-143 check objdump imports; lines 152-169 require staged SDL2.dll, reject staged SDL3.dll, assert FileVersionRaw and ProductVersionRaw equal 2.32.10.0, and reject ASCII/UTF-16 SDL3.dll strings.",
+                "path": "release/main/.github/workflows/release.yml"
+              },
+              {
+                "detail": "Lines 48-66 install the same pinned signed 2.32.10-1 package via pacman -U --noconfirm and reject sdl2-compat, sdl3, non-2.32.10-1 SDL2, or SDL3.dll references; lines 73-78 check objdump imports and export UCRT64_BIN; lines 89-103 verify UCRT64 SDL2.dll exists with FileVersionRaw/ProductVersionRaw 2.32.10.0 and no SDL3.dll string.",
+                "path": "release/main/.github/workflows/build-check.yml"
+              },
+              {
+                "detail": "Valid canonical YAML 1.2 parse output for release/main/.github/workflows/release.yml.",
+                "path": "build/release-sdl2-pin-001/release-yaml-canonical.txt"
+              },
+              {
+                "detail": "Valid canonical YAML 1.2 parse output for release/main/.github/workflows/build-check.yml.",
+                "path": "build/release-sdl2-pin-001/build-check-yaml-canonical.txt"
+              }
+            ],
+            "passed": true
+          },
+          {
+            "criterion": "The Windows version checks suppress error dialogs, time out after at most 60 seconds and fail with the exit code and staged file list, shown by the diff and by local runs of the guard logic on a scratch install under build/release-sdl2-pin-001/ that pass with the full package and fail within 60 seconds with SDL2.dll removed.",
+            "evidence": [
+              {
+                "detail": "Lines 170-214 set Win32 SetErrorMode flags 0x0001 | 0x0002 | 0x8000 (restoring previousErrorMode in finally), run lemmings_webolution.exe --version with ProcessStartInfo under system-only PATH, enforce WaitForExit(60000) with Kill() on timeout, and throw with decimal+hex exit code and Staged files list on timeout, non-zero exit, or version mismatch.",
+                "path": "release/main/.github/workflows/release.yml"
+              },
+              {
+                "detail": "Lines 110-153 apply the identical SetErrorMode (0x0001 | 0x0002 | 0x8000), ProcessStartInfo, WaitForExit(60000) + Kill(), and exit-code + Build files error reporting to build/cmake/gcc-release/webolution.exe --version against CMakeLists.txt VERSION.",
+                "path": "release/main/.github/workflows/build-check.yml"
+              },
+              {
+                "detail": "Shows the exported source built with WEBOLUTION_VERSION=1.0.2 and installed via cmake --install into build/release-sdl2-pin-001/stage.",
+                "path": "build/release-sdl2-pin-001/export-install.log"
+              },
+              {
+                "detail": "Exercises both the release and build-check guard functions against build/release-sdl2-pin-001/stage and export-build, including removing SDL2.dll with and without -SkipDllPreflight.",
+                "path": "build/release-sdl2-pin-001/run-guard-tests.ps1"
+              },
+              {
+                "detail": "Shows full stage passed ('Lemmings Webolution 1.0.2') in 437 ms, build-check guard passed in 171 ms, removing SDL2.dll failed preflight in 8 ms with staged file list, removing SDL2.dll with -SkipDllPreflight $true failed in 25 ms with exit code -1073741515 (0xC0000135) and staged file list without hanging, and wrong version failed in 70 ms with exit code 0 (0x00000000) and staged file list.",
+                "path": "build/release-sdl2-pin-001/guard-checks.log"
+              }
+            ],
+            "passed": true
+          },
+          {
+            "criterion": "Release validation, packaging, checksums, artifact names and the Linux and Pages jobs are unchanged, python scripts/export_main.py reports Export scan passed, the native build compiles, the smoke profile passes, and the report ends with a what-to-check note.",
+            "evidence": [
+              {
+                "detail": "Shows only build-check.yml, release.yml, docs/scratch/release-sdl2-pin-001.md, agent/RUN_STATUS.md, and agent/tasks.json modified/added; pages.yml is untouched.",
+                "path": "build/agent-runs/loop-5c551de8d91d45dfba0b0ebba19a10ff/0002-review-d910bb/before-status.txt"
+              },
+              {
+                "detail": "Confirms validate (lines 25-90), zip packaging, sha256 generation, windows-x64 artifact upload (lines 215-229), linux job (lines 231-274), and publish job (lines 276-335) remain unchanged.",
+                "path": "release/main/.github/workflows/release.yml"
+              },
+              {
+                "detail": "Confirms linux job (lines 13-31) remains unchanged.",
+                "path": "release/main/.github/workflows/build-check.yml"
+              },
+              {
+                "detail": "Confirms GitHub Pages workflow remains unchanged.",
+                "path": "release/main/.github/workflows/pages.yml"
+              },
+              {
+                "detail": "Ends with 'Export scan passed (264 files).' from python scripts/export_main.py.",
+                "path": "build/release-sdl2-pin-001/export-main.log"
+              },
+              {
+                "detail": "Supervisor verification log confirming native main builds smoke_tests cleanly, 95/95 smoke-labelled CTests pass in 31.62 sec, recovery builds cleanly with 84/84 tests passing in 24.10 sec, and git diff --check succeeds.",
+                "path": "build/agent-runs/20261129T194100-38896-7ab649d7/verification.log"
+              },
+              {
+                "detail": "Ends on line 30 with the '**What to check**' note covering level, action, and expected result.",
+                "path": "docs/scratch/release-sdl2-pin-001.md"
+              }
+            ],
+            "passed": true
+          }
+        ],
+        "decision": "accept",
+        "reason": "All three acceptance criteria for release-sdl2-pin-001 are satisfied: both Windows workflow files pin and verify signed mingw-w64-ucrt-x86_64-SDL2 2.32.10-1 without sdl2-compat/sdl3, both parse cleanly as YAML, the pwsh version checks suppress Windows error dialogs and fail fast within 60 seconds with exit code and file list as verified on a scratch install under build/release-sdl2-pin-001/, release validation/packaging/checksums/artifacts/Linux/Pages remain unchanged, export_main.py passes, and the supervisor smoke profile (95 main smoke tests + 84 recovery tests) passes."
+      },
+      "accepted_at": "2026-11-29T19:49:40.332950+00:00",
+      "accepted_verification": {
+        "log": "build\\agent-runs\\20261129T194100-38896-7ab649d7\\verification.log",
+        "verified_content": "e3841d8327af00c778f9cb7cd7ea8e03924b6d268f894f9d39c373720033321d"
+      }
     }
   ]
 }

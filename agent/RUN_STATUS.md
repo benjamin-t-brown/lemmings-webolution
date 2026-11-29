@@ -12,14 +12,9 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 - rat-hit-sound-002: **blocked** — A lemming punched off by a rat plays the original's sound, not Ohno
 - gl-presenter-web-001: **blocked** — OpenGL phase 2b: WebGL2 presenter, Start-page renderer choice and software fallback
 - gl-perf-001: **blocked** — OpenGL performance: native GL frame cost far below software, no per-frame GPU stalls
-- release-sdl2-pin-001: **ready** — Windows release and build check pin real SDL2 2.32.10 and the package check cannot hang
 
 ## Recently completed queue entries
 
-- counter-panel-flush-001: Lock In quota counter sits flush on the cylinder instead of floating outside it
-  Accepted: 2026-11-29T16:34:36.187145+00:00
-  Verification evidence: `build/agent-runs/20261129T161802-66784-9691e16e/verification.log`
-  Verification evidence: `build\agent-runs\20261129T161802-66784-9691e16e\verification.log`
 - teleport-spin-out-001: Lemmings spin out of the arrival portal, not only into the departure portal
   Accepted: 2026-11-29T17:20:42.082281+00:00
   Verification evidence: `build/agent-runs/20261129T170159-52396-741ee8e0/verification.log`
@@ -36,14 +31,18 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
   Accepted: 2026-11-29T18:20:52.491833+00:00
   Verification evidence: `build/agent-runs/20261129T181210-58984-cd54a585/verification.log`
   Verification evidence: `build\agent-runs\20261129T181210-58984-cd54a585\verification.log`
+- release-sdl2-pin-001: Windows release and build check pin real SDL2 2.32.10 and the package check cannot hang
+  Accepted: 2026-11-29T19:49:40.332950+00:00
+  Verification evidence: `build/agent-runs/20261129T194100-38896-7ab649d7/verification.log`
+  Verification evidence: `build\agent-runs\20261129T194100-38896-7ab649d7\verification.log`
 
 ## Latest loop
 
-- Result: `build/agent-runs/loop-a4a8f7a5030646d98de2f15d598c09d1/result.json`
+- Result: `build/agent-runs/loop-5c551de8d91d45dfba0b0ebba19a10ff/result.json`
 - Status: **blocked**
-- Duration: 0h 13m 36s
-- Completed in this invocation: release-version-001
-- Reason: No authorized, unparked task remains in the current queue. All Playtest 1-31 defects and requests (including Playtest 31 H1-H6 and Release versioning in docs/playtest/2026-11-29-playtest-31.md), mobile requests (docs/playtest/2026-11-23-mobile-request.md), and OpenGL Phases 1-7 / native performance / WebGL2 tasks (docs/playtest/2026-11-24-opengl-request.md) are done in agent/tasks.json, ending with release-version-001. All six remaining queue items in agent/RUN_STATUS.md (oracle-001, native-006,
+- Duration: 0h 10m 54s
+- Completed in this invocation: release-sdl2-pin-001
+- Reason: No authorized, unparked implementation task remains in the queue, and full-project completion is blocked by remaining Playable v1 human playtesting and user-parked fidelity/original-execution gates. All Playtest 31 defects and release tasks (menu-pointer-001, hatch-rate-buttons-portrait-001, counter-panel-flush-001, teleport-spin-out-001, options-accept-hitbox-001, options-escape-keeps-001, release-version-001, and release-sdl2-pin-001) are done, leaving only the six blocked tasks in agent/tasks
 
 ## Documentation handoff
 

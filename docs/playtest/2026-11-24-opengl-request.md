@@ -42,3 +42,8 @@ User decision (2026-11-25): ordinary GL play uses normal GPU drawing; the exact 
 comparison mode. Queued gl-perf-002 (GL p95 at most 1.5 ms and at most half the software mean in every
 workload, GPU p95 at most 0.5 ms, no hitch above 6.9 ms, first present no slower than software);
 gl-web-001 follows it.
+
+User playtest (2026-11-28, after gl-perf-004 with gl-perf-005 attempt 1 edits, release build of
+17:22): native GL is "very fast"; the user won a level. Profile build/playtest/profile-gl.csv
+(M01_KF_1, 868,391 frames, uncapped): total mean 0.49 ms, p95 1.04 ms, max 231 ms; preparation
+mean 0.17 ms; upload 0. Occasional CPU backdrop/tube raster spikes (max 18.5 ms / 9.1 ms) remain.

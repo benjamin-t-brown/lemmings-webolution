@@ -110,8 +110,8 @@
   <p id="data-notes" role="status" hidden></p>
   <label id="renderer-choice" hidden>Renderer
     <select id="renderer">
-      <option value="software" selected>Software</option>
-      <option value="gl">WebGL2</option>
+      <option value="gl" selected>WebGL2</option>
+      <option value="software">Software</option>
     </select>
   </label>
   <button id="start" type="button" hidden>Start game</button>
@@ -173,7 +173,7 @@
     notesLine.textContent = notes.join(' ');
     notesLine.hidden = notes.length === 0;
     changeButton.hidden = false;
-    renderer.value = 'software';
+    renderer.value = 'gl';
     rendererChoice.hidden = false;
     startButton.hidden = false;
     startButton.focus();

@@ -2,6 +2,7 @@
 
 #include "app/AppEntry.h"
 #include "app/RuntimePick.h"
+#include "app/WindowScale.h"
 #include "sim/World.h"
 
 #include <algorithm>
@@ -65,6 +66,9 @@ app::LevelFrameObserver glLevelFrameObserver() {
   return [](const app::LevelFrameView& frame) {
     const auto skill = static_cast<sim::Skill>(frame.selectedSkillIndex);
     const auto& lemmings = frame.world.lemmings();
+    const int width = static_cast<int>(frame.displayedPose.width);
+    const int height = static_cast<int>(frame.displayedPose.height);
+    const bool portrait = width != app::kGameWidth;
     std::vector<int> targets;
     for (const auto& actor : frame.actors) {
       if (!frame.world.canAssign(actor.index, skill)) continue;
@@ -73,7 +77,8 @@ app::LevelFrameObserver glLevelFrameObserver() {
       const auto& p = actor.placement;
       const int x = static_cast<int>((p.left + p.right) * 0.5);
       const int y = static_cast<int>((p.top + p.bottom) * 0.5);
-      if (x < 100 || x >= 640 || y < 0 || y >= 480) continue;
+      if (portrait ? (x < 0 || x >= width || y < 120 || y >= height - 140)
+                   : (x < 100 || x >= 640 || y < 0 || y >= 480)) continue;
       targets.push_back(static_cast<int>(actor.index));
       targets.push_back(x);
       targets.push_back(y);

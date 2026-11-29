@@ -285,6 +285,8 @@ class HardwareScene final : public HardwareLevelScene {
     gl_.ActiveTexture(GL_TEXTURE0);
     constexpr std::array<std::uint8_t, 4> white{255, 255, 255, 255};
     textureImage(images_[White], 1, 1, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, white.data());
+    constexpr std::array<std::uint32_t, 2> emptyUint{0, 0};
+    textureImage(images_[EmptyUint], 1, 1, GL_RG32UI, GL_RG_INTEGER, GL_UNSIGNED_INT, emptyUint.data());
     return status("initialize hardware scene");
   }
 
@@ -414,7 +416,7 @@ class HardwareScene final : public HardwareLevelScene {
  private:
   enum ImageSlot {
     SceneColour, SceneDepth, Pipe, ActorDepthImage, CarriedColour, CarriedDepth, Before, After,
-    SkyColour, White, Rings, Collision, StreamAtlas, ProbeCoverage, ProbeVisible, ImageCount
+    SkyColour, White, EmptyUint, Rings, Collision, StreamAtlas, ProbeCoverage, ProbeVisible, ImageCount
   };
   enum Target { Scene, Actors, Brick, BeforeFluid, AfterFluid, Sky, Probe, Visibility, TargetCount };
   enum class SpriteMode { Body, Drowning, Bubble, Origin, Axe, DrowningProbe };
@@ -1459,7 +1461,8 @@ class HardwareScene final : public HardwareLevelScene {
     gl_.Uniform2f(uniforms.viewport, 2.0f / width_, -2.0f / height_);
     gl_.Uniform2f(uniforms.depth, minimum_, scale_);
     gl_.Uniform1i(uniforms.occlusion, occlusion != 0);
-    bind(1, occlusion);
+    bind(1, occlusion ? occlusion : images_[White]);
+    if (program != meshProgram_ && program != brickProgram_) bind(2, images_[White]);
     gl_.ActiveTexture(GL_TEXTURE0);
     if (uniforms.centreSide >= 0) gl_.Uniform1i(uniforms.centreSide, 0);
     gl_.DrawBuffers(1, &kColourOnly);
@@ -1750,13 +1753,13 @@ class HardwareScene final : public HardwareLevelScene {
     }
     bind(1, images_[SceneDepth]);
     bind(2, images_[Pipe]);
-    bind(3, images_[Before]);
-    bind(4, images_[After]);
-    bind(5, images_[CarriedDepth]);
-    bind(6, images_[CarriedColour]);
-    bind(7, images_[Rings]);
-    bind(8, images_[Collision]);
-    bind(9, images_[ProbeVisible]);
+    bind(3, fluidDepthReady_ ? images_[Before] : images_[White]);
+    bind(4, fluidDepthReady_ ? images_[After] : images_[White]);
+    bind(5, brickReady_ ? images_[CarriedDepth] : images_[White]);
+    bind(6, brickReady_ ? images_[CarriedColour] : images_[White]);
+    bind(7, footprint ? images_[Rings] : images_[White]);
+    bind(8, footprint ? images_[Collision] : images_[EmptyUint]);
+    bind(9, probeReady_ ? images_[ProbeVisible] : images_[White]);
   }
 
   PickBox spriteBox(const ActorSpritePlacement& bounds) const {
@@ -2069,12 +2072,15 @@ class HardwareScene final : public HardwareLevelScene {
           append(effect_, opaqueRasterDraw(std::get<PreparedRasterTriangle>(draws[j]), true), false);
         upload(effect_, GL_STREAM_DRAW);
         drawGeometry(effect_, images_[SceneDepth]);
+        bind(2, images_[Pipe]);
+        gl_.ActiveTexture(GL_TEXTURE0);
       }
     }
   }
 
   void end() {
     actorDepthReady_ = false;
+    for (int unit = 9; unit >= 1; --unit) bind(unit, 0);
     gl_.ActiveTexture(GL_TEXTURE0);
     gl_.BindFramebuffer(GL_FRAMEBUFFER, 0);
     gl_.Disable(GL_BLEND);

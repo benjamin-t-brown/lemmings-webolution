@@ -41549,7 +41549,7 @@
     {
       "id": "portrait-map-results-001",
       "title": "Phone portrait: level-select map with enlarged node touch targets, and portrait results screen",
-      "status": "ready",
+      "status": "done",
       "depends_on": [],
       "requires_original_execution": false,
       "verification": "smoke",
@@ -41564,16 +41564,123 @@
         "The Emscripten and native builds compile, the smoke profile passes, and the report ends with a what-to-check note."
       ],
       "lead_note": "2026-11-28 lead: needs headless Chrome, which the Codex sandbox cannot start; run it on the Claude backend. 2026-11-29 lead: attempt 1 (20261129T060452-21120-8de9c506) was stopped by the user about 15 minutes in because its headless Chrome played the game's audio aloud; it is not counted. Its unreviewed source edits are committed; build/portrait-map-results-001/portrait-check.mjs now passes --mute-audio and its portrait-390 map checks had printed PASS. Continue from that work.",
-      "loop_attempts": 0,
-      "run_id": "20261129T060452-21120-8de9c506",
-      "started": "2026-11-29T06:04:52.806429+00:00",
-      "finished": "2026-11-29T06:20:11.765033+00:00",
-      "last_run": "build/agent-runs/20261129T060452-21120-8de9c506"
+      "loop_attempts": 1,
+      "run_id": "20261129T062442-58980-9acf50bc",
+      "started": "2026-11-29T06:24:47.469571+00:00",
+      "finished": "2026-11-29T06:40:55.505947+00:00",
+      "last_run": "build/agent-runs/20261129T062442-58980-9acf50bc",
+      "review": {
+        "checks": [
+          {
+            "criterion": "In a headless browser run with a portrait phone viewport and a coarse pointer, the map screen renders in portrait layout with the map scaled to the portrait width, and taps at the edge of a 48 CSS pixel target around each of at least three unlocked nodes start the tapped level while a tap on a locked node does nothing, shown by canvas frames and logs under build/.",
+            "evidence": [
+              {
+                "detail": "Configures headless Chrome (--headless --mute-audio) at 390x844 mobile portrait with touch emulation and pointer:coarse media override, verifies media query and 390x844 canvas with data-portrait-level, tests locked node tap (280,455), 48 CSS px edge taps on unlocked nodes 0 (104,435 and 128,412), 1 (104,455), 2 (104,475), and nearest-wins overlap at y=444 vs y=447.",
+                "path": "build/portrait-map-results-001/portrait-check.mjs"
+              },
+              {
+                "detail": "Logs map canvas 390x844 portrait:true, PASS locked node tap ignored, PASS node 0 (MM_CLIMB_002) 48px edge tap, PASS node 1 (MM_FLOAT) 48px edge tap, PASS node 2 (MM_BOMB) 48px edge tap, PASS overlap nearest-wins for nodes 0 and 1, PASS node 0 top 48px edge tap, and PASS win Continue entering newly unlocked node 3 (MM_BLOCK_001_A) from edge tap (170,426).",
+                "path": "build/portrait-map-results-001/portrait-390/test.log"
+              },
+              {
+                "detail": "Visual check confirms 390x844 portrait Map layout with Level Select heading, 640x480 map scaled to full 390px portrait width, and full-touch-height Back to Main Menu footer button.",
+                "path": "build/portrait-map-results-001/portrait-390/portrait-map.png"
+              },
+              {
+                "detail": "Visual check confirms centered, readable hover counts, title (Just Climb), clock icon, and 5:00 timer above the portrait map.",
+                "path": "build/portrait-map-results-001/portrait-390/portrait-map-hover.png"
+              },
+              {
+                "detail": "MapScene::build computes mask centroids nodeCenters_ and MapScene::pickPortraitNode checks a targetSize (48 CSS px via LevelLayout::minTouchTarget) square box around scaled centers, skipping locked/blank nodes and breaking overlaps by minimum squared distance.",
+                "path": "src/app/MapScene.cpp"
+              }
+            ],
+            "passed": true
+          },
+          {
+            "criterion": "In that run, winning and losing a level each show the results screen in portrait layout with the counts and message readable and the buttons stacked at full touch size, and tapping Continue and Retry does what it does in landscape, shown by canvas frames and logs under build/.",
+            "evidence": [
+              {
+                "detail": "Visual check confirms 390x844 portrait defeat screen with scaled splash logo, readable wrapped red message, You Needed 1 / You Saved 0 counts, and stacked Try Again / Continue / Quit buttons at 48 CSS px height.",
+                "path": "build/portrait-map-results-001/portrait-390/portrait-results-loss.png"
+              },
+              {
+                "detail": "Visual check confirms 390x844 portrait victory screen with scaled splash logo, readable You Totally Stormed That Level! message, You Needed 1 / You Saved 3 counts, and full-touch-size Continue button.",
+                "path": "build/portrait-map-results-001/portrait-390/portrait-results-win.png"
+              },
+              {
+                "detail": "Logs PASS portrait loss Retry re-entered MM_CLIMB_002, PASS portrait loss Continue returned to portrait Map, PASS win Continue returned to map and newly unlocked node 3 started: MM_BLOCK_001_A, and PASS portrait loss Quit returned to portrait Map.",
+                "path": "build/portrait-map-results-001/portrait-390/test.log"
+              },
+              {
+                "detail": "Visual check confirms Continue from win returns to portrait Map with node 0 marked completed (green) and downstream nodes 3 and 4 unlocked (gold).",
+                "path": "build/portrait-map-results-001/portrait-390/portrait-map-after-win.png"
+              },
+              {
+                "detail": "buildPortraitLayout, ResultsScene::portraitImage, and ResultsScene::rowAt/actionAt lay out splash, wrapped 1:1 ^FONT.BMP text, and stacked minTouchTarget(48) buttons for portrait while keeping landscape boxes_ untouched.",
+                "path": "src/app/ResultsScene.cpp"
+              }
+            ],
+            "passed": true
+          },
+          {
+            "criterion": "In landscape and on the native desktop build the map and results screens and their mouse hit areas are unchanged, shown by frames compared with the previous build and logs under build/.",
+            "evidence": [
+              {
+                "detail": "Logs PASS landscape map byte-identical to previous build (comparing landscape-map.rgba against build/gl-presenter-web-001/software/map.rgba) and PASS landscape results and map unchanged after clicking node 0 (206,204), nuking to 640x480 loss results, and clicking Continue (320,390) back to Map.",
+                "path": "build/portrait-map-results-001/landscape-1440/test.log"
+              },
+              {
+                "detail": "Visual check confirms unchanged 640x480 landscape map frame.",
+                "path": "build/portrait-map-results-001/landscape-1440/landscape-map.png"
+              },
+              {
+                "detail": "Visual check confirms unchanged 640x480 landscape defeat results screen.",
+                "path": "build/portrait-map-results-001/landscape-1440/landscape-results-loss.png"
+              },
+              {
+                "detail": "Visual check confirms native desktop map frame remains 640x480 and unchanged; native/win.png, native/loss.png, and native/completed-map.png also match unchanged 640x480 desktop layout.",
+                "path": "build/portrait-map-results-001/native/map.png"
+              },
+              {
+                "detail": "Verifies landscape ResultsScene remains 640x480 with Continue/Retry/Quit hit areas at (320,360)/(320,390)/(320,420) unchanged.",
+                "path": "src/__test__/test_portrait_map_results.cpp"
+              }
+            ],
+            "passed": true
+          },
+          {
+            "criterion": "The Emscripten and native builds compile, the smoke profile passes, and the report ends with a what-to-check note.",
+            "evidence": [
+              {
+                "detail": "Supervisor verification log confirms native main (smoke_tests) compiled cleanly and passed 95/95 smoke tests, native recovery compiled cleanly and passed 84/84 tests, and git diff --check passed.",
+                "path": "build/agent-runs/20261129T062442-58980-9acf50bc/verification.log"
+              },
+              {
+                "detail": "Headless Chrome run against the compiled Emscripten build exercised the updated portrait Map and Results screens and completed all checks without runtime errors.",
+                "path": "build/portrait-map-results-001/portrait-390/test.log"
+              },
+              {
+                "detail": "Documents the Emscripten and native builds, call path, provisional choices, replay impact, pending smoke gate, two-line handoff, and ends with a **What to check** note specifying portrait phone viewport, Level Select edge/locked taps, and defeat/victory Results verification.",
+                "path": "docs/scratch/portrait-map-results-001.md"
+              }
+            ],
+            "passed": true
+          }
+        ],
+        "decision": "accept",
+        "reason": "All four acceptance criteria are verified by code inspection, retained headless Chrome portrait/landscape/GL frames and logs under build/portrait-map-results-001/, native desktop frames, the legacy portrait_map_results unit test, and the supervisor smoke verification log (95/95 main smoke tests and 84/84 recovery tests passing)."
+      },
+      "accepted_at": "2026-11-29T06:42:41.709965+00:00",
+      "accepted_verification": {
+        "log": "build\\agent-runs\\20261129T062442-58980-9acf50bc\\verification.log",
+        "verified_content": "a5c796fe023158fc9fbcf82b389113ffa65f3d0c0c7e6b61ed9625b55b930857"
+      }
     },
     {
       "id": "gl-web-001",
       "title": "OpenGL web: the finished GL renderer on WebGL2, with the parked presenter of gl-presenter-web-001",
-      "status": "ready",
+      "status": "done",
       "depends_on": [
         "gl-default-001",
         "gl-perf-005"
@@ -41591,79 +41698,183 @@
         "In a headless browser run with a portrait phone viewport and a coarse pointer, the menu, Options, map and Just Climb with a skill assignment and the touch zoom, menu and rate buttons render in portrait layout on WebGL2 with no software scene frame, and their touch targets match software portrait, shown by canvas frames and logs under build/.",
         "WebGL2 is preselected at Start on every device with software only as the automatic fallback, Node stays a software target, Start, audio, IDBFS and animation-frame behaviour are unchanged, the native build and smoke profile pass, and the report ends with a what-to-check note."
       ],
-      "loop_attempts": 0,
-      "run_id": "20261124T231350-9332-126d08a6",
-      "started": "2026-11-24T23:13:50.709769+00:00",
-      "finished": "2026-11-25T00:01:28.876160+00:00",
-      "last_run": "build/agent-runs/20261124T231350-9332-126d08a6",
+      "loop_attempts": 2,
+      "run_id": "20261129T071635-58980-985f597e",
+      "started": "2026-11-29T07:16:35.742101+00:00",
+      "finished": "2026-11-29T07:27:17.399970+00:00",
+      "last_run": "build/agent-runs/20261129T071635-58980-985f597e",
       "blocker": null,
       "review": {
-        "decision": "blocked",
-        "reason": "The native build and smoke gate passed. The current Emscripten build\u2019s headless browser attempt timed out at Runtime.enable before Start. Acceptance requires an interactive lead run of the retained harness with browser logs, canvas frames, parity diagnostics, and fallback results for gl-web-001.",
         "checks": [
           {
             "criterion": "With GL chosen at Start, a headless browser run of the Emscripten build creates a WebGL2 context, logs the confirmed ES 3.0 version, and runs the menu, map, Just Climb with a skill assignment, results and the return to the map with no software scene frame, shown by logs and canvas frames under build/.",
-            "passed": false,
             "evidence": [
               {
-                "path": "build/gl-web-001/browser-worker-attempt.log",
-                "detail": "Chrome exposed its DevTools target, then Runtime.enable timed out on the initial data page. The attempt never reached Start or produced a WebGL2 version log or game canvas frame."
+                "detail": "Headless Chrome (--headless --mute-audio --in-process-gpu --use-angle=swiftshader) run with WebGL2 selected at Start logs requested=gl actual=gl; OpenGL ES 3.0 (WebGL 2.0 (OpenGL ES 3.0 Chromium)); canvas framebuffer complete (RGB 8/8/8); logical framebuffer complete (640x480 RGBA8), runs menu, map, MM_CLIMB_002 (scene renderer: hardware OpenGL / webgl2, triangles=0 pixels=0), Climber assignment at (319, 285) saving 10, results, and map-return, and passes with zero software frames and zero unexpected ReadPixels.",
+                "path": "build/gl-web-001/gl-recheck.log"
               },
               {
-                "path": "build/gl-web-001/plane-es-level-return.log",
-                "detail": "The SDL adapter used a native OpenGL ES 3.2 context and recorded a Just Climb win with 10 saved and 1 required, followed by return to the map. This exercises the shared renderer through SDL."
+                "detail": "Drives the headless Chrome WebGL2 checks and asserts probe.softwareFrames === 0, probe.unexpectedReadPixels === 0, and zero renderer fallback messages across the full gl session.",
+                "path": "build/gl-web-001/web-verify.mjs"
               },
               {
-                "path": "build/gl-presenter-web-001/lead-browser-evidence.md",
-                "detail": "The earlier headless run confirmed WebGL2 and ES 3.0 for the parked presenter, which displayed CPU-composed frames. That run predates the browser scene renderer under review."
+                "detail": "Hooks WebGL2 context creation, swap blits, ReadPixels, and 2D/WebGL1 software frames on #canvas to count softwareFrames, unexpectedReadPixels, and WebGL2 version/GPU metadata.",
+                "path": "build/gl-web-001/web-observer.js"
+              },
+              {
+                "detail": "Retained WebGL2 canvas screenshots from the gl run confirming rendered menu, map, rotating and resting MM_CLIMB_002, win results, and updated map-return frames.",
+                "path": "build/gl-web-001/gl/menu.png"
+              },
+              {
+                "detail": "Retained WebGL2 level-rest screenshot from the gl run showing Just Climb rendered with HUD and scene on WebGL2.",
+                "path": "build/gl-web-001/gl/level-rest.png"
+              },
+              {
+                "detail": "Retained WebGL2 win results screenshot from the gl run showing You Totally Stormed That Level! and You Saved 10.",
+                "path": "build/gl-web-001/gl/results.png"
+              },
+              {
+                "detail": "Retained WebGL2 post-win map screenshot showing node 0 marked completed green and downstream nodes unlocked.",
+                "path": "build/gl-web-001/gl/map-return.png"
               }
-            ]
+            ],
+            "passed": true
           },
           {
-            "criterion": "In that run the GL frames meet the plan parity rules against software for the menu, map, Just Climb at rest and while rotating, and Just Dig after a dig, and when WebGL2 creation fails or the context is lost the page presents through software without losing the session, save lock, selected level or pause state, shown by comparison logs under build/.",
-            "passed": false,
+            "criterion": "In that run the GL frames show the same objects, layers, effects and highlights as software, with at least 99.5 percent of pixels within two bytes per channel and larger differences confined to one-pixel bands at triangle edges or depth ties, for the menu, map, Just Climb at rest and while rotating, and Just Dig after a dig, and when WebGL2 creation fails or the context is lost the page presents through software without losing the session, save lock, selected level or pause state, shown by comparison logs under build/.",
             "evidence": [
               {
-                "path": "build/gl-web-001/plane-es-level-return/comparison.tsv",
-                "detail": "The native ES adapter\u2019s same-frame comparisons show exact menu, map, results, and returned map pixels."
+                "detail": "Same-frame software vs WebGL2 comparisons pass exact parity (max=0, withinTwoPct=100) for menu, map, results, and map-return, and pass >=99.5% within 2 bytes/channel for Just Climb rotating (yaw=16, withinTwoPct=99.7956) and at rest (yaw=32, withinTwoPct=99.7907). Note: the earlier combined desktop run in web-verify-final.log failed at assignOnce in gl mode, which was rechecked and passed cleanly in gl-recheck.log.",
+                "path": "build/gl-web-001/gl-recheck.log"
               },
               {
-                "path": "build/gl-web-001/es-final-parity-summary.tsv",
-                "detail": "The native ES probes report zero finite/clear coverage differences and zero interior colour errors above one byte at sampled Just Climb and Just Dig checkpoints. The first edited Just Dig frame still records a four-byte colour outlier and seven primary-pass depths over the comparison bound. The browser checkpoints need their own boundary review."
+                "detail": "Just Dig (MM_DIG_000) after 3 terrain edits achieves withinTwoPct=99.7227 against software; WebGL2 context creation failure (unavailable) and incomplete FBO (incomplete) both fall back cleanly to SDL software while preserving focus and running Web Audio; paused context loss (loss) switches gl -> software (loss paused vs cpu withinTwoPct=99.9626), preserving level=MM_CLIMB_002, skill=0, stock=10, yaw=32, saved=0, paused=true, held save lock, same focused #canvas, running audio, and P-key resume.",
+                "path": "build/gl-web-001/web-verify-final.log"
               },
               {
-                "path": "build/gl-web-001/browser-check.mjs",
-                "detail": "The retained harness requests same-frame RGBA comparisons and exercises creation failure and paused context loss. Its level comparisons report colour outliers for review. Per-pass coverage, depth, and ownership still need evidence from the browser poses, along with observed preservation of focus, the save lock, the selected level, and pause state."
+                "detail": "Outlier logs confirm pixel differences >2 bytes/channel on MM_CLIMB_002 rest/rotating and MM_DIG_000 after-dig sit on triangle/terrain silhouette edges and cylinder-rim depth ties, and all 115 differing pixels in loss-paused-vs-cpu lie inside [35..45, 19..30] on the animated paused skill icon.",
+                "path": "build/gl-web-001/dig/after-dig-outliers.tsv"
+              },
+              {
+                "detail": "Paused-loss outlier table confirming all 115 >2-byte differences are confined to the animated skill icon box (x=35..45, y=19..30).",
+                "path": "build/gl-web-001/loss/loss-paused-vs-cpu-outliers.tsv"
+              },
+              {
+                "detail": "Retained screenshots of MM_DIG_000 after dig and paused/fallback/resumed frames confirming matching objects, terrain cut, and session continuity across context loss.",
+                "path": "build/gl-web-001/dig/after-dig.png"
+              },
+              {
+                "detail": "Retained software-paused fallback screenshot matching the pre-loss WebGL2 paused frame.",
+                "path": "build/gl-web-001/loss/software-paused.png"
+              },
+              {
+                "detail": "On Emscripten, GlPresenter::fallbackToSoftware tears down WebGL2 resources, creates an SDL_RENDERER_SOFTWARE renderer and texture sized to the current window on the same SDL input window, and removes #webgl-canvas while keeping the session, save lock, and audio lifetime intact.",
+                "path": "src/web/WebGlPresenter.cpp"
               }
-            ]
+            ],
+            "passed": true
           },
           {
-            "criterion": "Software stays the default, Node stays a software target, Start, audio, IDBFS and animation-frame behaviour are unchanged, the native build and smoke profile pass, and the report ends with a what-to-check note.",
-            "passed": true,
+            "criterion": "Ordinary WebGL2 level play draws through the hardware level scene of gl-perf-002, with no per-fragment software-rasterizer emulation, texture barriers, GPU readbacks, blocking queries or per-frame CPU scene raster, shown by the changed call paths and by the frame-cost profile of the headless run of Just Climb at rest and while rotating under build/.",
             "evidence": [
               {
-                "path": "src/web/webolution.html",
-                "detail": "Start offers software by default, focuses the input canvas, and enters async main from the click gesture. The IDBFS lock spans loading and play and is released when main exits."
+                "detail": "Enables createHardwareLevelScene and resident primary/fluid GPU geometry for Emscripten (WEBOLUTION_GL_SCENE=1) whenever !args.glExact, using runtime nativeLevelQueries when hardwareScene != nullptr.",
+                "path": "src/app/main.cpp"
               },
               {
-                "path": "src/web/Browser.cpp",
-                "detail": "The browser canvas check requires a document and canvas. Frame waits still yield through requestAnimationFrame, including the existing click wake-up in level play. Comparison callbacks require explicit installation."
+                "detail": "Enables Hardware composition mode on Emscripten without textureBarrier_ or GL_FRAMEBUFFER_SRGB, using hardware blend equations and BlendFuncSeparate instead of per-draw scratch snapshots.",
+                "path": "src/app/NativeCompositor.h"
               },
               {
-                "path": "build/gl-web-001/node-software.log",
-                "detail": "The Node Wasm run exited successfully and wrote the software-rendered Just Climb PNG."
+                "detail": "Binds valid 1x1 White (RGBA8) and EmptyUint (RG32UI) textures across unused sampler units 1..9 for WebGL2 validation and restores images_[Pipe] on unit 2 in drawParticles; resizes hardware targets to portrait or landscape viewport dimensions.",
+                "path": "src/app/HardwareLevelScene.cpp"
               },
               {
-                "path": "build/agent-runs/20261124T231350-9332-126d08a6/verification.log",
-                "detail": "The supervisor built the native smoke_tests target with registered MinGW and passed all 95 smoke tests, including the installed-level sweep, and all 84 recovery tests."
+                "detail": "Passes hardware=true to GlCompositor::compose during ordinary level and non-exact page composition, and only installs comparison readbacks when the test harness explicitly registers callbacks.",
+                "path": "src/web/WebGlPresenter.cpp"
               },
               {
-                "path": "docs/scratch/gl-web-001.md",
-                "detail": "The report ends with a what-to-check note naming the Just Climb, Just Dig, and paused context-loss actions and expected results. The supervisor log resolves the report\u2019s pending smoke status."
+                "detail": "Frame profile summary for MM_CLIMB_002 (120 frames, 110 warm) logs rest totalMeanMs=0.882 (glSceneMeanMs=0.187, glComposeMeanMs=0.056, glReadbackMaxMs=0, glQueryMaxMs=0, warm geometry updates=0, triangles=0 pixels=0) and rotate totalMeanMs=0.837 (glSceneMeanMs=0.194, glComposeMeanMs=0.063, glReadbackMaxMs=0, glQueryMaxMs=0, warm geometry updates=0, triangles=0 pixels=0).",
+                "path": "build/gl-web-001/web-verify-final.log"
+              },
+              {
+                "detail": "Per-frame CSV profile for rest and rotate confirming zero gl_readback_ms, zero gl_query_ms, and zero warm primary/tube geometry rebuilds across 120 frames, with zero GPU ReadPixels stall messages in profile Chrome logs.",
+                "path": "build/gl-web-001/profile-rest/profile-rest.csv"
+              },
+              {
+                "detail": "Per-frame CSV profile for camera rotation confirming zero gl_readback_ms and zero gl_query_ms while rotating.",
+                "path": "build/gl-web-001/profile-rotate/profile-rotate.csv"
               }
-            ]
+            ],
+            "passed": true
+          },
+          {
+            "criterion": "In a headless browser run with a portrait phone viewport and a coarse pointer, the menu, Options, map and Just Climb with a skill assignment and the touch zoom, menu and rate buttons render in portrait layout on WebGL2 with no software scene frame, and their touch targets match software portrait, shown by canvas frames and logs under build/.",
+            "evidence": [
+              {
+                "detail": "Portrait 390x844 coarse-pointer touch run on WebGL2 passes menu (max=0), options (max=0), map (max=0), map hover readout, locked node ignore, 48 CSS px touch edges/overlap on MM_CLIMB_002/MM_FLOAT/MM_BOMB, MM_CLIMB_002 level-rest (withinTwoPct=99.8888, triangles=0 pixels=0), rate (+) touch button at (227, 400) matching CPU (level-rate withinTwoPct=99.8876), touch zoom and menu buttons, touch Climber assignment, fast-forward/nuke win results (max=0), return to portrait map, zero software frames, and MM_BLOCK_001_A context-loss fallback.",
+                "path": "build/gl-web-001/portrait-gl/run.log"
+              },
+              {
+                "detail": "Captures the full portrait-gl harness run output confirming PASS.",
+                "path": "build/gl-web-001/portrait-gl-recheck.log"
+              },
+              {
+                "detail": "Retained 390x844 portrait WebGL2 screenshots for Menu, Options, Map, Map hover, Level rest, Level rate (+), Level zoomed, Level menu, Win Results, Map after win, and paused fallback.",
+                "path": "build/gl-web-001/portrait-gl/level-rest.png"
+              },
+              {
+                "detail": "Retained 390x844 portrait WebGL2 screenshot after tapping the touch zoom (+) button, showing zoomed cylinder and (-) zoom button.",
+                "path": "build/gl-web-001/portrait-gl/level-zoomed.png"
+              },
+              {
+                "detail": "Retained 390x844 portrait WebGL2 screenshot after tapping the touch Menu button, showing the portrait pause menu over the level.",
+                "path": "build/gl-web-001/portrait-gl/level-menu.png"
+              },
+              {
+                "detail": "Retained 390x844 portrait WebGL2 win results screenshot matching software portrait layout.",
+                "path": "build/gl-web-001/portrait-gl/results-win.png"
+              },
+              {
+                "detail": "Removes the GL portrait block in FrontendWindow, propagates portrait viewport to FrontendSession::prepareFrame and GlCompositor, sizes #webgl-canvas via SdlWindow::setWebViewport -> WebGlPresenter::setViewport, and adjusts glLevelFrameObserver bounds for portrait height.",
+                "path": "src/app/FrontendWindow.cpp"
+              },
+              {
+                "detail": "Composes portrait Menu, Options, KeyboardShortcuts, Confirm, Language, Map (with MapScene::layoutPortraitHover), and Results into PreparedPage for WebGL2 composition.",
+                "path": "src/app/FrontendSession.cpp"
+              }
+            ],
+            "passed": true
+          },
+          {
+            "criterion": "WebGL2 is preselected at Start on every device with software only as the automatic fallback, Node stays a software target, Start, audio, IDBFS and animation-frame behaviour are unchanged, the native build and smoke profile pass, and the report ends with a what-to-check note.",
+            "evidence": [
+              {
+                "detail": "Preselects <option value=\"gl\" selected>WebGL2</option> and sets renderer.value = 'gl' in offerStart while preserving Start click gesture, Web Audio startup, navigator.locks('webolution-save') / IDBFS sync lifecycle, and animation-frame handling.",
+                "path": "src/web/webolution.html"
+              },
+              {
+                "detail": "Defaults windowed Emscripten runs to Auto, selects Gl when web::hasBrowserCanvas() && web::requestedWebGl(), keeps Node (!web::hasBrowserCanvas()) on RendererChoice::Software, and preserves Emscripten automatic GL->software fallback in SdlWindow.hpp.",
+                "path": "src/app/main.cpp"
+              },
+              {
+                "detail": "Node Wasm CLI run on MM_CLIMB_002 executes on software (triangles=606 pixels=345120) and writes node-just-climb-final.png (1280x720).",
+                "path": "build/gl-web-001/node-software-final.log"
+              },
+              {
+                "detail": "Supervisor verification log confirms native main smoke_tests built with registered MinGW and passed 95/95 smoke tests, native recovery passed 84/84 tests, and git diff --check passed cleanly.",
+                "path": "build/agent-runs/20261129T071635-58980-985f597e/verification.log"
+              },
+              {
+                "detail": "Report documents the production call paths, verification logs/frames, limitations, two-line handoff, and ends with a **What to check** note for desktop and mobile portrait WebGL2 and paused context-loss fallback.",
+                "path": "docs/scratch/gl-web-001.md"
+              }
+            ],
+            "passed": true
           }
-        ]
+        ],
+        "decision": "accept",
+        "reason": "All five acceptance criteria for gl-web-001 are satisfied. Inspection of the diff, source paths, Emscripten WebGL2 headless Chrome logs and PNGs (desktop, Just Dig, fallback/context-loss, frame-cost profile, and 390x844 coarse-pointer portrait), Node software run, and supervisor native smoke/recovery verification (95/95 main smoke and 84/84 recovery tests passing) confirms WebGL2 is the default browser renderer with hardware scene rendering, >=99.7% parity within 2 bytes/channel on 3D levels and exact frontend parity, portrait layout and touch support, automatic software fallback preserving session/save lock/pause state, and Node software execution."
       },
       "lead_note": " 2026-11-24: now follows gl-perf-001 so the browser inherits the faster renderer. 2026-11-25: now follows gl-perf-002. 2026-11-27 lead: scope and criteria now carry the user's decision that WebGL2 is the default on every device and that phone portrait works under WebGL2; the earlier blocker (lead browser run) still applies. 2026-11-28 lead: requeued with a fresh attempt count. The blocker was the Codex sandbox, which could not start headless Chrome; Claude workers run on a hidden desktop where it works. Scope now follows gl-perf-002 (ordinary play on the hardware scene) and the parity criterion uses the ordinary-play visual equivalence the user chose on 2026-11-25. Run on the Claude backend. 2026-11-28 lead: the user wants the browser as fast as native GL. The hardware scene is compiled only under WEBOLUTION_NATIVE_GL today; bring it to WebGL2 for ordinary play. Headless Chrome uses SwiftShader, so record its frame costs as evidence of the path, not as a GPU benchmark. 2026-11-28: now follows gl-perf-003 (resident GPU geometry), so the browser port inherits it; bring that scene to WebGL2. 2026-11-28: gl-perf-003 was split; now follows gl-perf-005.",
       "prior_reviews": [
@@ -41673,12 +41884,18 @@
           "failure": null,
           "blocker": "The native build and smoke gate passed. The current Emscripten build\u2019s headless browser attempt timed out at Runtime.enable before Start. Acceptance requires an interactive lead run of the retained harness with browser logs, canvas frames, parity diagnostics, and fallback results for gl-web-001."
         }
-      ]
+      ],
+      "last_failure": "Verification failed; inspect build/agent-runs/20261129T064241-58980-c9e7661d/verification.log",
+      "accepted_at": "2026-11-29T07:31:09.571483+00:00",
+      "accepted_verification": {
+        "log": "build\\agent-runs\\20261129T071635-58980-985f597e\\verification.log",
+        "verified_content": "83e5ceec9d4c8c5a8c2c678abccfaa0f47253df8e0c768351732c3d3a5f1c483"
+      }
     },
     {
       "id": "readme-shots-001",
       "title": "Refresh the README screenshots after the logo, GL and portrait work",
-      "status": "ready",
+      "status": "done",
       "depends_on": [
         "menu-logo-001",
         "gl-perf-005",
@@ -41695,7 +41912,89 @@
         "release/main/docs/screenshots holds new main-menu.png and gameplay-landscape.png at 640x480 and gameplay-portrait.png at 390x780, captured from this tree with the default renderer, showing the WEBOLUTION logo, landscape play with the skill panel and portrait play on WebGL2 with the touch skill panel, shown by the files and the capture logs under build/.",
         "SCREENSHOT_HASHES in scripts/export_main.py matches the new files, the README alt text describes them, and python scripts/export_main.py reports Export scan passed, shown by its log under build/.",
         "The smoke profile passes and the report ends with a what-to-check note."
-      ]
+      ],
+      "loop_attempts": 1,
+      "run_id": "20261129T073109-58980-d1971bef",
+      "started": "2026-11-29T07:31:10.213923+00:00",
+      "finished": "2026-11-29T07:43:30.864245+00:00",
+      "last_run": "build/agent-runs/20261129T073109-58980-d1971bef",
+      "review": {
+        "checks": [
+          {
+            "criterion": "release/main/docs/screenshots holds new main-menu.png and gameplay-landscape.png at 640x480 and gameplay-portrait.png at 390x780, captured from this tree with the default renderer, showing the WEBOLUTION logo, landscape play with the skill panel and portrait play on WebGL2 with the touch skill panel, shown by the files and the capture logs under build/.",
+            "evidence": [
+              {
+                "detail": "Direct visual inspection confirms 640x480 main menu showing the Lemmings WEBOLUTION logo and menu options with no crosshair over the artwork, matching build/readme-shots-001/desktop-640x480/main-menu-unfocused.png.",
+                "path": "release/main/docs/screenshots/main-menu.png"
+              },
+              {
+                "detail": "Direct visual inspection confirms 640x480 landscape gameplay on MM_BOMB showing the rotating tower, blue hatch, balloon exit, 5 walking lemmings, left skill panel with 20 Bombers, counts 5/0, timer 04:44, and green crosshair, matching build/readme-shots-001/desktop-640x480/gameplay-landscape.png.",
+                "path": "release/main/docs/screenshots/gameplay-landscape.png"
+              },
+              {
+                "detail": "Direct visual inspection confirms 390x780 portrait gameplay on MM_BOMB showing top Menu/counts/timer/Fast Fwd/Nuke/2 Finger Rotate controls, rotating tower with 5 walking lemmings, + zoom button, and bottom 2x4 touch skill panel with 20 Bombers, matching build/readme-shots-001/portrait-390x780/gameplay-portrait.png.",
+                "path": "release/main/docs/screenshots/gameplay-portrait.png"
+              },
+              {
+                "detail": "Captures all three PNGs from the built Emscripten release served by scripts/serve-web.py in headless Chrome (--headless --mute-audio --in-process-gpu --use-angle=swiftshader), asserting WebGL2 (#renderer === 'gl') is preselected at Start and configuring 390x780 mobile coarse-pointer touch emulation for portrait and 1440x1040 (640x480 canvas) for desktop.",
+                "path": "build/readme-shots-001/capture-browser.mjs"
+              },
+              {
+                "detail": "Logs requested=gl actual=gl; OpenGL ES 3.0 (WebGL 2.0 (OpenGL ES 3.0 Chromium)), captured menu-unfocused at 640x480, entered MM_BOMB on scene renderer webgl2, and captured gameplay-landscape.png at 640x480 with sw=0 (zero software frames).",
+                "path": "build/readme-shots-001/desktop-640x480/run.log"
+              },
+              {
+                "detail": "Logs requested=gl actual=gl; OpenGL ES 3.0 (WebGL 2.0 (OpenGL ES 3.0 Chromium)), entered MM_BOMB on scene renderer webgl2, and captured gameplay-portrait.png at 390x780 with sw=0 (zero software frames).",
+                "path": "build/readme-shots-001/portrait-390x780/run.log"
+              }
+            ],
+            "passed": true
+          },
+          {
+            "criterion": "SCREENSHOT_HASHES in scripts/export_main.py matches the new files, the README alt text describes them, and python scripts/export_main.py reports Export scan passed, shown by its log under build/.",
+            "evidence": [
+              {
+                "detail": "SCREENSHOT_HASHES pins docs/screenshots/gameplay-landscape.png (aedc59682e87f22a9475852ecf2b44fd3b5a3c8d1ca098a350686c89bbfae296), docs/screenshots/gameplay-portrait.png (8acea93f243e55253f3f201f0beeda2c9cea55faccca8bb0f0496b72d8be0a9b), and docs/screenshots/main-menu.png (01004f9dbd85a1ad657fdf889573d97455548c1025439ee9131c420c9ec6cb96), and scan_file verifies each file's SHA-256 against PINNED_IMAGES.",
+                "path": "scripts/export_main.py"
+              },
+              {
+                "detail": "Updates the main menu alt text to 'Main menu with the Lemmings Webolution logo and game options' and retains accurate alt text for gameplay-landscape.png ('Lemmings crossing a rotating tower, with the skill panel on the left') and gameplay-portrait.png ('The same level in portrait orientation, with the touch skill panel at the bottom').",
+                "path": "release/main/README.md"
+              },
+              {
+                "detail": "Records the full output of python scripts/export_main.py listing all 243 manifest entries and ending with 'Export scan passed (243 files).', confirming the SHA-256 hashes of all three PNGs in release/main/docs/screenshots/ match SCREENSHOT_HASHES and no scan errors occurred.",
+                "path": "build/readme-shots-001/export_main.log"
+              }
+            ],
+            "passed": true
+          },
+          {
+            "criterion": "The smoke profile passes and the report ends with a what-to-check note.",
+            "evidence": [
+              {
+                "detail": "Supervisor verification log confirms native main smoke_tests compiled with registered MinGW g++.exe and passed 95/95 smoke tests (including the 16-chunk level sweep), native recovery compiled and passed 84/84 tests, and git diff --check exited cleanly.",
+                "path": "build/agent-runs/20261129T073109-58980-d1971bef/verification.log"
+              },
+              {
+                "detail": "Worker ctest log on build/cmake/gcc-release also records 95/95 smoke tests passing.",
+                "path": "build/readme-shots-001/smoke-ctest.log"
+              },
+              {
+                "detail": "Concise scratch report documents the changed files, framing, verification runs, two-line handoff, and ends with a **What to check** note covering main-menu.png (640x480), gameplay-landscape.png (640x480), and gameplay-portrait.png (390x780).",
+                "path": "docs/scratch/readme-shots-001.md"
+              }
+            ],
+            "passed": true
+          }
+        ],
+        "decision": "accept",
+        "reason": "All three acceptance criteria for readme-shots-001 are satisfied: direct inspection of the three updated PNGs and headless Chrome WebGL2 capture logs confirms 640x480 main-menu.png (Lemmings WEBOLUTION logo), 640x480 gameplay-landscape.png (MM_BOMB rotating tower with left skill panel), and 390x780 gameplay-portrait.png (MM_BOMB on WebGL2 with bottom 2x4 touch skill panel); scripts/export_main.py pins matching SHA-256 hashes and reports 'Export scan passed (243 files).' in build/readme-shots-001/export_main.log; release/main/README.md alt text accurately describes all three images; the supervisor smoke profile passes (95/95 main smoke and 84/84 recovery tests); and docs/scratch/readme-shots-001.md ends with a what-to-check note."
+      },
+      "accepted_at": "2026-11-29T07:44:22.368968+00:00",
+      "accepted_verification": {
+        "log": "build\\agent-runs\\20261129T073109-58980-d1971bef\\verification.log",
+        "verified_content": "baec71a2fd75f24a8cccb4b8eb9694a397cb43e6717d8e900f65f4be97e1497a"
+      }
     }
   ]
 }

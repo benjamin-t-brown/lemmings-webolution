@@ -205,6 +205,7 @@ class SdlWindow {
 #ifdef __EMSCRIPTEN__
   void setWebViewport(LevelLayout layout) {
     SDL_SetWindowSize(window_, layout.width(), layout.height());
+    if (gl_) gl_->setViewport(layout.width(), layout.height());
   }
 #endif
   void updateWindowScale(std::optional<int> choice, bool displayChanged = false) {

@@ -459,14 +459,11 @@ void MapScene::drawHover(Image& target, const Image& font, std::size_t node) con
   // Provisional clone text uses the integer alpha blit.
 }
 
-void MapScene::drawPortraitHover(Image& target, const Image& font, std::size_t node,
-                                 int topY, int width) const {
-  if (topY < 0) {
-    drawHover(target, font, node);
-    return;
-  }
+std::optional<MapScene::PortraitHoverLayout> MapScene::layoutPortraitHover(
+    std::size_t node, int topY, int width) const {
+  const int baseY = topY < 0 ? 4 : topY;
   const auto block = hoverTextForNode(node);
-  if (!block) return;
+  if (!block) return std::nullopt;
   const auto& cells = shell::fontCells();
   constexpr shell::Rgb shadow{0, 0, 0}, white{255, 255, 255}, gold{255, 216, 120};
   const int x0 = shell::labelLeft((*block)[0], cells, width);
@@ -474,15 +471,21 @@ void MapScene::drawPortraitHover(Image& target, const Image& font, std::size_t n
   const int timeWidth = shell::textWidth((*block)[2], cells);
   const int clockX = (width - (clock_.width + 6 + timeWidth)) / 2;
   const int x2 = clockX + clock_.width + 6;
-  const std::array<shell::HudLine, 6> lines{{
-      {(*block)[0], x0 + 2, topY + 2, shadow},
-      {(*block)[0], x0, topY, white},
-      {(*block)[1], x1 + 2, topY + 31, shadow},
-      {(*block)[1], x1, topY + 29, gold},
-      {(*block)[2], x2 + 2, topY + 62, shadow},
-      {(*block)[2], x2, topY + 60, white},
-  }};
-  shell::drawHud(target, font, lines, cells);
-  compositeIconRegion(target, clock_, {clockX, topY + 60, 0, 0, clock_.width, clock_.height});
+  return PortraitHoverLayout{{
+      {{(*block)[0], x0 + 2, baseY + 2, shadow},
+       {(*block)[0], x0, baseY, white},
+       {(*block)[1], x1 + 2, baseY + 31, shadow},
+       {(*block)[1], x1, baseY + 29, gold},
+       {(*block)[2], x2 + 2, baseY + 62, shadow},
+       {(*block)[2], x2, baseY + 60, white}}},
+      {clockX, baseY + 60, 0, 0, clock_.width, clock_.height}};
+}
+
+void MapScene::drawPortraitHover(Image& target, const Image& font, std::size_t node,
+                                 int topY, int width) const {
+  if (const auto hover = layoutPortraitHover(node, topY, width)) {
+    shell::drawHud(target, font, hover->lines, shell::fontCells());
+    compositeIconRegion(target, clock_, hover->clockPlacement);
+  }
 }
 }  // namespace webo::app

@@ -1,4 +1,5 @@
 #pragma once
+#include "app/SkillPanel.h"
 #include "assets/Box.h"
 #include "assets/Bitmap.h"
 #include "shell/HudText.h"
@@ -38,6 +39,11 @@ public:
   // Counts, display title, then m:ss, from the installed LEVELMAP.DAT row.
   std::optional<std::array<std::string,3>> hoverTextForNode(std::size_t node) const;
   std::optional<std::array<shell::HudLine, 6>> layoutHover(std::size_t node) const;
+  struct PortraitHoverLayout {
+    std::array<shell::HudLine, 6> lines;
+    SkillIconPlacement clockPlacement;
+  };
+  std::optional<PortraitHoverLayout> layoutPortraitHover(std::size_t node, int topY, int width) const;
   const Image& hoverClock() const { return clock_; }
   void drawHover(Image& target, const Image& font, std::size_t node) const;
   void drawPortraitHover(Image& target, const Image& font, std::size_t node, int topY, int width) const;

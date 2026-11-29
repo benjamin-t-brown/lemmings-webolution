@@ -297,8 +297,9 @@ Args parseArgs(int argc, char** argv) {
     else if (arg == "--c3-write-mask") a.c3WriteMask = next();
     else if (arg == "--c3-write-events") a.c3WriteEvents = next();
   }
-  // The source-test application and the browser keep their software default.
-#ifdef WEBOLUTION_NATIVE_GL
+  // Headless and software raster diagnostics default to software.
+  // Windowed play defaults to auto on native GL and in the browser.
+#if defined(WEBOLUTION_NATIVE_GL) || defined(__EMSCRIPTEN__)
   constexpr auto windowDefault = app::RendererChoice::Auto;
 #else
   constexpr auto windowDefault = app::RendererChoice::Software;
@@ -1235,8 +1236,11 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     glCompositor = nullptr;
     return false;
   };
+  if (glCompositor && !args.glExact
 #ifdef WEBOLUTION_NATIVE_GL
-  if (glCompositor && !args.glExact && !presentation.hasGlComparison()) {
+      && !presentation.hasGlComparison()
+#endif
+  ) {
     auto gpu = app::createHardwareLevelScene(*glCompositor->programCache());
     if (gpu) {
       hardwareScene = std::move(*gpu);
@@ -1251,7 +1255,6 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     }
     profileStartup("hardware GL mesh program ready");
   }
-#endif
   if (prepareGpuScene && !hardwareScene) {
     recordComparisonRanges = true;
     auto gpu = app::createOpaqueGpu(
@@ -1674,16 +1677,18 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
   std::optional<app::PreparedLevelFrame> displayedFrame;
   std::optional<app::DisplayedFrameQueries> displayedQueries;
 #ifdef WEBOLUTION_NATIVE_GL
-  constexpr bool nativeQueries = true;
+  [[maybe_unused]] const bool nativeQueries = true;
+#elif defined(WEBOLUTION_GL_SCENE)
+  [[maybe_unused]] const bool nativeQueries = hardwareScene != nullptr;
 #else
-  constexpr bool nativeQueries = false;
+  [[maybe_unused]] constexpr bool nativeQueries = false;
 #endif
   [[maybe_unused]] app::NativeLevelQueries nativeLevelQueries;
   const auto resetDisplayedQueries = [&] {
 #ifdef WEBOLUTION_GL_SCENE
     if (glCompositor) {
       displayedQueries.emplace(displayedCamera, [&](int x, int y) -> std::pair<std::size_t, double> {
-        if constexpr (nativeQueries) {
+        if (nativeQueries) {
           if (!displayedFrame) return {app::ActorDepth::noOwner, std::numeric_limits<double>::infinity()};
           const auto& raster = nativeLevelQueries.full(displayedFrame->scene);
           const auto p = std::size_t(y) * displayedCamera.width + x;
@@ -1775,7 +1780,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
       displayedFrame.emplace(app::PreparedLevelFrame{prepareLevelScene(displayedCamera), {}});
 #ifdef WEBOLUTION_GL_SCENE
       if (glCompositor) {
-        if constexpr (nativeQueries) {
+        if (nativeQueries) {
           auto& prepared = displayedFrame->scene;
           const auto [x, y] = scenePointer();
           prepared.trackHighlights = prepared.trackHighlights && backdrop &&
@@ -1853,7 +1858,8 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
     }
     return *displayedQueries;
   };
-  const auto hatchesAt = [&](int x, int y, bool all = false) -> std::vector<app::HatchHoverTarget> {
+  const auto hatchesAt = [&]([[maybe_unused]] int x, [[maybe_unused]] int y,
+                             [[maybe_unused]] bool all = false) -> std::vector<app::HatchHoverTarget> {
     const auto& displayed = ensureDisplayedScene();
 #ifdef WEBOLUTION_GL_SCENE
     if (nativeQueries && glCompositor && displayedFrame) {
@@ -2104,9 +2110,11 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
   bool portraitUnavailable = false;
   int portraitTextureHeight = 0;
   const auto updateLevelLayout = [&] {
-    auto wanted = app::webCanvasLayout(canShowPortrait && !portraitUnavailable && (presenter || glCompositor));
-    if (wanted.portraitHeight == levelLayout.portraitHeight) return;
-    if (!glCompositor && wanted.portrait() && portraitTextureHeight != wanted.height()) {
+    auto wanted = app::webCanvasLayout(canShowPortrait && !portraitUnavailable &&
+                                       (presenter || presentation.usesGl()));
+    if (wanted.portraitHeight == levelLayout.portraitHeight &&
+        wanted.portraitCssWidth == levelLayout.portraitCssWidth) return;
+    if (presenter && wanted.portrait() && portraitTextureHeight != wanted.height()) {
       portraitTexture.reset(makeTexture(uploadRgbx ? SDL_PIXELFORMAT_RGBX32 : SDL_PIXELFORMAT_RGB24,
                                          wanted.width(), wanted.height()));
       if (!portraitTexture || SDL_SetTextureScaleMode(portraitTexture.get(), SDL_ScaleModeNearest) != 0) {
@@ -2845,7 +2853,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
           bool switchHover = false;
 #ifdef WEBOLUTION_GL_SCENE
           const auto meshBounds = [&](std::span<const app::PreparedHatchQuery> candidates) -> std::optional<app::PickBox> {
-            if constexpr (nativeQueries) {
+            if (nativeQueries) {
               for (const auto& target : nativeLevelQueries.bounds(displayedFrame->scene, candidates,
                                                                   std::pair{cursorX, cursorY}))
                 if (app::pointerOverSceneBounds(cursorX, cursorY, target.left, target.top,
@@ -2870,7 +2878,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
               app::SceneHighlightId pointerOwner{};
               if (!portals.empty() &&
                   app::pointerOverSceneBounds(cursorX, cursorY, 0, 0, camera.width, camera.height)) {
-                if constexpr (nativeQueries) {
+                if (nativeQueries) {
                   const auto pixels = nativeLevelQueries.full(displayedFrame->scene).highlightPixels();
                   if (!pixels.empty()) pointerOwner = pixels[std::size_t(cursorY) * camera.width + cursorX].owner;
                 } else {
@@ -2895,7 +2903,7 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
                 }
                 for (const auto sensor : selected->sensors) {
                   const auto& entry = world->setup().occupancySensors[sensor];
-                  if constexpr (nativeQueries) {
+                  if (nativeQueries) {
                     scene->prepareHoveredSensor(highlights, camera,
                         nativeLevelQueries.full(displayedFrame->scene), entry);
                   } else {
@@ -3328,7 +3336,12 @@ int webo::app::runApplication(int argc, char** argv, FrontendWindowObserver obse
                             LevelFrameObserver levelObserver, ApplicationRunOptions options) {
   auto args = parseArgs(argc, argv);
 #ifdef __EMSCRIPTEN__
-  if (argc == 0 && web::requestedWebGl()) args.renderer = RendererChoice::Gl;
+  if (argc == 0)
+    args.renderer = web::hasBrowserCanvas()
+        ? (web::requestedWebGl() ? RendererChoice::Gl : RendererChoice::Software)
+        : RendererChoice::Software;
+  else if (!web::hasBrowserCanvas() && args.renderer == RendererChoice::Auto)
+    args.renderer = RendererChoice::Software;
 #endif
   if (args.invalidWindowScale) { std::fprintf(stderr, "--window-scale requires 1, 2 or 3\n"); return 1; }
   if (args.invalidRenderer) { std::fprintf(stderr, "--renderer requires software, gl or auto\n"); return 1; }

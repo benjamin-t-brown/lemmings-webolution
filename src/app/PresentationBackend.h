@@ -50,6 +50,7 @@ class GlPresenter {
   virtual std::expected<bool, std::string> fallbackToSoftware(std::string_view) { return false; }
   virtual std::expected<void, std::string> present(const Image& image, Image* readback) = 0;
   virtual bool gpuComposition() const { return false; }
+  virtual void setViewport(int, int) {}
   virtual void setExactPageComposition(bool) {}
   virtual GlProgramCache* programCache() { return nullptr; }
   virtual void beginLevelGpuProfile(int) {}

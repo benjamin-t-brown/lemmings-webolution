@@ -327,18 +327,31 @@ std::span<const std::string> FrontendSession::portraitMenuLabels() const {
   }
 }
 
+void FrontendSession::ensurePortraitMenuBackdrop(
+    LevelLayout viewport, int rowCount, bool confirming, shell::Screen backdropScreen) const {
+  if (portraitBackdrop_.width == viewport.width() && portraitBackdrop_.height == viewport.height() &&
+      portraitBackdropScreen_ == backdropScreen)
+    return;
+  const auto layout = portraitMenuLayout(viewport, rowCount, confirming);
+  portraitBackdrop_ = portraitSplash(confirming ? confirmBackdrop_ : menuBackdrop_, viewport, layout);
+  portraitBackdropScreen_ = backdropScreen;
+  ++portraitBackdropRevision_;
+}
+
 Image FrontendSession::composePortraitMenu(LevelLayout viewport) const {
   if (screen() == shell::Screen::Results && results_)
     return results_->portraitImage(viewport, menuFocus());
   if (screen() == shell::Screen::Map) {
     const auto layout = portraitMapLayout(viewport, mapFooterLabel_);
-    if (portraitBackdrop_.height != viewport.height() ||
+    if (portraitBackdrop_.width != viewport.width() ||
+        portraitBackdrop_.height != viewport.height() ||
         portraitBackdropScreen_ != shell::Screen::Map ||
         portraitMapRevision_ != mapRevision_) {
       portraitBackdrop_ = portraitScaledMap(map_.image(), viewport, layout.mapTop,
                                             layout.mapWidth, layout.mapHeight);
       portraitBackdropScreen_ = shell::Screen::Map;
       portraitMapRevision_ = mapRevision_;
+      ++portraitBackdropRevision_;
     }
     Image frame = portraitBackdrop_;
     const auto& cells = shell::fontCells();
@@ -359,12 +372,9 @@ Image FrontendSession::composePortraitMenu(LevelLayout viewport) const {
   const auto labels = portraitMenuLabels();
   const bool confirming = screen() == shell::Screen::Confirm;
   const auto backdropScreen = labels.empty() ? shell::Screen::Menu : screen();
-  const auto layout = portraitMenuLayout(
-      viewport, static_cast<int>(labels.empty() ? menuLabels_.size() : labels.size()), confirming);
-  if (portraitBackdrop_.height != viewport.height() || portraitBackdropScreen_ != backdropScreen) {
-    portraitBackdrop_ = portraitSplash(confirming ? confirmBackdrop_ : menuBackdrop_, viewport, layout);
-    portraitBackdropScreen_ = backdropScreen;
-  }
+  const int rowCount = static_cast<int>(labels.empty() ? menuLabels_.size() : labels.size());
+  const auto layout = portraitMenuLayout(viewport, rowCount, confirming);
+  ensurePortraitMenuBackdrop(viewport, rowCount, confirming, backdropScreen);
   if (screen() == shell::Screen::KeyboardShortcuts)
     return renderKeyboardShortcuts(portraitBackdrop_, viewport);
   Image frame = portraitBackdrop_;
@@ -411,8 +421,46 @@ Image FrontendSession::composeFrame(LevelLayout viewport) const {
   return composed;
 }
 
-PreparedPage FrontendSession::prepareFrame(PreparedLevelLayers& layers) const {
+PreparedPage FrontendSession::prepareFrame(PreparedLevelLayers& layers, LevelLayout viewport) const {
   const auto page = screen();
+  if (viewport.portrait()) {
+    if (page == shell::Screen::SoundOptions) {
+      ensurePortraitMenuBackdrop(viewport, static_cast<int>(menuLabels_.size()), false, shell::Screen::Menu);
+      layers.draws.emplace_back(shell::CaptionParams{.rect = {0, 0, viewport.width(), viewport.height()}, .alpha = 170});
+      layers.draws.emplace_back(prepareSoundOptions(viewport));
+      if (const auto icon = cursor_.prepare(cursorState(), pointerX_, pointerY_))
+        layers.draws.emplace_back(*icon);
+      return {&portraitBackdrop_, page, portraitBackdropRevision_};
+    }
+    const bool focusUsed = page == shell::Screen::Menu || page == shell::Screen::Confirm ||
+                           page == shell::Screen::Results;
+    if (portraitPage_.rgba.empty() || portraitPageScreen_ != page ||
+        portraitPageWidth_ != viewport.width() || portraitPageHeight_ != viewport.height() ||
+        (focusUsed && portraitPageFocus_ != menuFocus()) ||
+        (page == shell::Screen::Results && portraitPageResultsRev_ != resultsRevision_) ||
+        (page == shell::Screen::Map && portraitPageMapRev_ != mapRevision_)) {
+      portraitPage_ = composePortraitMenu(viewport);
+      portraitPageScreen_ = page;
+      portraitPageWidth_ = viewport.width();
+      portraitPageHeight_ = viewport.height();
+      portraitPageFocus_ = menuFocus();
+      portraitPageResultsRev_ = resultsRevision_;
+      portraitPageMapRev_ = mapRevision_;
+      ++portraitPageRevision_;
+    }
+    if (page == shell::Screen::Map && focused_) {
+      if (const auto node = pickMapNode(pointerX_, pointerY_, viewport)) {
+        const auto layout = portraitMapLayout(viewport, mapFooterLabel_);
+        if (const auto hover = map_.layoutPortraitHover(*node, layout.hoverTop, viewport.width())) {
+          layers.appendText(font_, hover->lines);
+          layers.draws.emplace_back(PreparedIconRegion{&map_.hoverClock(), hover->clockPlacement});
+        }
+      }
+    }
+    if (const auto icon = cursor_.prepare(cursorState(), pointerX_, pointerY_))
+      layers.draws.emplace_back(*icon);
+    return {&portraitPage_, page, portraitPageRevision_};
+  }
   const auto& base = page == shell::Screen::SoundOptions ? menuBackdrop_ : image();
   std::uint64_t revision = 0;
   switch (page) {

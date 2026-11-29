@@ -125,14 +125,13 @@ std::expected<std::optional<std::string>, std::string> runFrontendWindow(
   std::optional<Image> lastPresented;
 #ifdef __EMSCRIPTEN__
   const RestorePortraitViewport restoreViewport{presentation, viewport};
-  // The GL presenters draw a fixed 640x480 target, so portrait pages need software presentation.
-  bool portraitUnavailable = presentation.usesGl();
+  bool portraitUnavailable = false;
   int portraitTextureHeight = 0;
   const auto updateViewport = [&] {
     auto wanted = webCanvasLayout(supportsPortrait(session.screen()) && !portraitUnavailable);
     if (wanted.portraitHeight == viewport.portraitHeight &&
         wanted.portraitCssWidth == viewport.portraitCssWidth) return;
-    if (wanted.portrait() && portraitTextureHeight != wanted.height()) {
+    if (renderer && wanted.portrait() && portraitTextureHeight != wanted.height()) {
       portraitTexture.reset(SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING,
                                               wanted.width(), wanted.height()));
       if (!portraitTexture || SDL_SetTextureScaleMode(portraitTexture.get(), SDL_ScaleModeNearest) != 0) {
@@ -211,14 +210,15 @@ std::expected<std::optional<std::string>, std::string> runFrontendWindow(
     bool presented = false;
     if (auto* gl = presentation.glCompositor()) {
       PreparedLevelLayers layers;
-      const auto page = session.prepareFrame(layers);
-      auto shown = gl->composeGl({}, page, layers);
+      const auto page = session.prepareFrame(layers, viewport);
+      auto shown = gl->composeGl({0, 0, viewport.width(), viewport.height()}, page, layers);
       const bool compare = presentation.compareGlFrame(session.screen(), frames);
       if (shown && (finalShot || compare)) shown = gl->readGl(lastPresented.emplace());
       if (shown) shown = gl->showGl();
       if (shown) {
         presented = true;
-        if (compare) presentation.reportGlFrame(session.screen(), frames, session.composeFrame(), *lastPresented);
+        if (compare)
+          presentation.reportGlFrame(session.screen(), frames, session.composeFrame(viewport), *lastPresented);
       } else {
         const auto fallback = presentation.fallbackToSoftware(shown.error());
         if (!fallback) return std::unexpected(fallback.error());

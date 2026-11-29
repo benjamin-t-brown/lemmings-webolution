@@ -24,7 +24,7 @@ This project was primarily implemented with ai development tools.
 
 ### Main menu
 
-![Main menu with the Lemmings Revolution logo and game options](docs/screenshots/main-menu.png)
+![Main menu with the Lemmings Webolution logo and game options](docs/screenshots/main-menu.png)
 
 ### Gameplay
 

@@ -1552,4 +1552,11 @@ if(BUILD_TESTING AND WEBOLUTION_GAME_DIR)
   add_test(NAME explosion_decal COMMAND test_explosion_decal "${WEBOLUTION_GAME_DIR}")
 endif()
 
+if(BUILD_TESTING AND WEBOLUTION_GAME_DIR)
+  # Short portrait map/results layout and touch-target invariants; intentionally legacy.
+  add_executable(test_portrait_map_results src/__test__/test_portrait_map_results.cpp)
+  target_link_libraries(test_portrait_map_results PRIVATE webolution_app webolution_objects)
+  add_test(NAME portrait_map_results COMMAND test_portrait_map_results "${WEBOLUTION_GAME_DIR}")
+endif()
+
 include(cmake/test_tiers.cmake)

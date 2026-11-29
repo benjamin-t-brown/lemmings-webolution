@@ -27,9 +27,7 @@ class GlCompositor {
     if (target_) gl_.DeleteFramebuffers(1, &target_);
     if (vao_) gl_.DeleteVertexArrays(1, &vao_);
     if (program_) gl_.DeleteProgram(program_);
-#ifndef __EMSCRIPTEN__
     if (hardwareProgram_) gl_.DeleteProgram(hardwareProgram_);
-#endif
     if (colour_) gl_.DeleteTextures(1, &colour_);
     if (scratch_) gl_.DeleteTextures(1, &scratch_);
     if (iconTaps_) gl_.DeleteTextures(1, &iconTaps_);
@@ -48,18 +46,13 @@ class GlCompositor {
     depthWords_ = WEBO_GL_ENTRY(Uniform2ui, decltype(depthWords_));
     copy_ = WEBO_GL_ENTRY(CopyTexSubImage2D, decltype(copy_));
     blit_ = WEBO_GL_ENTRY(BlitFramebuffer, decltype(blit_));
-#ifndef __EMSCRIPTEN__
     enable_ = WEBO_GL_ENTRY(Enable, decltype(enable_));
     blend_ = WEBO_GL_ENTRY(BlendFuncSeparate, decltype(blend_));
     equation_ = WEBO_GL_ENTRY(BlendEquationSeparate, decltype(equation_));
     if (!enable_ || !blend_ || !equation_)
       return std::unexpected("OpenGL compositor blending is unavailable");
-#endif
     if (!location_ || !one_ || !four_ || !depthWords_ || !copy_ || !blit_)
       return std::unexpected("OpenGL compositor entry point is unavailable");
-#ifdef __EMSCRIPTEN__
-    if (auto linked = selectProgram(false); !linked) return linked;
-#endif
     gl_.GenFramebuffers(1, &target_);
     gl_.GenVertexArrays(1, &vao_);
     for (auto* handle : {&colour_, &scratch_, &iconTaps_, &hover_, &highlightOwners_}) *handle = newTexture();
@@ -78,15 +71,7 @@ class GlCompositor {
   }
 
   std::expected<void, std::string> allocateTarget(int width, int height, GLuint borrowedColour = 0) {
-#ifdef __EMSCRIPTEN__
-    (void)borrowedColour;
-    if (width == width_ && height == height_) return {};
-    for (const auto texture : {colour_, scratch_}) {
-      gl_.BindTexture(GL_TEXTURE_2D, texture);
-      gl_.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-    }
-    gl_.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colour_, 0);
-#else
+    gl_.BindFramebuffer(GL_FRAMEBUFFER, target_);
     const auto output = borrowedColour ? borrowedColour : colour_;
     if (!borrowedColour && (width != colourWidth_ || height != colourHeight_)) {
       allocateColour(colour_, width, height);
@@ -101,7 +86,6 @@ class GlCompositor {
     if (targetColour_ == output && width == width_ && height == height_) return {};
     gl_.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, output, 0);
     targetColour_ = output;
-#endif
     if (gl_.CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
       return std::unexpected("GL compositor logical RGBA8 framebuffer incomplete");
     width_ = width;
@@ -117,14 +101,12 @@ class GlCompositor {
     cachedHoverFragments_.clear();
     cachedHoverWidth_ = cachedHoverHeight_ = 0;
     cachedHighlightOwners_.clear();
-#ifndef __EMSCRIPTEN__
     if (targetColour_ && targetColour_ != colour_) {
       gl_.BindFramebuffer(GL_DRAW_FRAMEBUFFER, target_);
       gl_.FramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
       gl_.BindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
       targetColour_ = 0;
     }
-#endif
   }
 
   std::expected<void, std::string> compose(const GlSceneImage& scene, const PreparedPage& page,
@@ -138,15 +120,11 @@ class GlCompositor {
     gl_.ActiveTexture(GL_TEXTURE0);
     // A level redraws its consumable colour texture before further use.
     const GLuint output = !page.image && scene.consumableColour ? scene.colour : 0;
-    gl_.BindFramebuffer(GL_FRAMEBUFFER, target_);
     if (auto allocated = allocateTarget(scene.width, scene.height, output); !allocated) return allocated;
-    bool drawBase = true;
-#ifndef __EMSCRIPTEN__
-    drawBase = !output;
+    const bool drawBase = !output;
     dirty_.clear();
     snapshotReady_ = false;
     previousBlend_ = -1;
-#endif
     gl_.Disable(GL_DEPTH_TEST);
     gl_.Disable(GL_BLEND);
     gl_.Disable(GL_DITHER);
@@ -157,8 +135,8 @@ class GlCompositor {
     gl_.ReadBuffer(GL_COLOR_ATTACHMENT0);
     gl_.BindVertexArray(vao_);
 #ifdef __EMSCRIPTEN__
-    bind(1, scratch_);
-    bind(2, scene.depth ? scene.depth : emptyInteger_);
+    if (!hardware_) bind(1, scratch_);
+    bind(2, scene.depth ? scene.depth : (hardware_ ? emptyColour_ : emptyInteger_));
     bind(4, scene.highlights ? scene.highlights : emptyInteger_);
 #else
     if (!hardware_) bind(1, textureBarrier_ ? targetColour_ : scratch_);
@@ -176,12 +154,15 @@ class GlCompositor {
     alpha_ = page.image ? page.image->alpha : AlphaMode::Opaque;
     if (page.image) {
       auto& cache = pages_[page.screen];
-      if (!cache.texture || cache.image != page.image || cache.revision != page.revision) {
+      if (!cache.texture || cache.image != page.image || cache.revision != page.revision ||
+          cache.width != page.image->width || cache.height != page.image->height) {
         gl_.ActiveTexture(GL_TEXTURE0);
         if (!cache.texture) cache.texture = newTexture();
         upload(cache.texture, *page.image);
         cache.image = page.image;
         cache.revision = page.revision;
+        cache.width = page.image->width;
+        cache.height = page.image->height;
       }
       rect(full, Replace, Point, cache.texture, full);
     } else if (scene.colour && drawBase) {
@@ -191,13 +172,11 @@ class GlCompositor {
     gl_.ActiveTexture(GL_TEXTURE0);
     gl_.BindFramebuffer(GL_FRAMEBUFFER, 0);
     gl_.Disable(GL_BLEND);
-#ifndef __EMSCRIPTEN__
     if (hardware_) equation_(GL_FUNC_ADD, GL_FUNC_ADD);
     if (hardware_) {
       if (hardwareValidated_) return {};
       hardwareValidated_ = true;
     }
-#endif
     return status("compose OpenGL frame");
   }
 
@@ -222,12 +201,10 @@ class GlCompositor {
     gl_.BindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
     blit_(0, 0, width_, height_, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     gl_.BindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-#ifndef __EMSCRIPTEN__
     if (hardware_) {
       if (hardwareBlitValidated_) return {};
       hardwareBlitValidated_ = true;
     }
-#endif
     return status("scale OpenGL frame");
   }
 
@@ -239,12 +216,10 @@ class GlCompositor {
   std::expected<void, std::string> selectProgram(bool hardware) {
     GLuint* program = &program_;
     Uniforms* uniforms = &exactUniforms_;
-#ifndef __EMSCRIPTEN__
     if (hardware) {
       program = &hardwareProgram_;
       uniforms = &hardwareUniforms_;
     }
-#endif
     hardware_ = hardware;
     if (!*program) {
       auto fragment = presentationShader(kSceneShaderDialect,
@@ -297,12 +272,10 @@ class GlCompositor {
     gl_.BindTexture(GL_TEXTURE_2D, texture);
   }
 
-#ifndef __EMSCRIPTEN__
   void allocateColour(GLuint texture, int width, int height) const {
     gl_.BindTexture(GL_TEXTURE_2D, texture);
     gl_.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
   }
-#endif
 
   void upload(GLuint texture, const Image& image) const {
     gl_.BindTexture(GL_TEXTURE_2D, texture);
@@ -355,7 +328,6 @@ class GlCompositor {
       copy_(GL_TEXTURE_2D, 0, left, height_ - bottom, left, height_ - bottom, right - left, bottom - top);
 #endif
     }
-#ifndef __EMSCRIPTEN__
     if (hardware_ && blend != previousBlend_) {
       previousBlend_ = blend;
       if (blend == Replace) {
@@ -370,7 +342,6 @@ class GlCompositor {
     } else if (!hardware_) {
       dirty_.push_back({left, top, right - left, bottom - top});
     }
-#endif
 #ifdef __EMSCRIPTEN__
     if (!source) source = emptyColour_;
 #endif
@@ -544,7 +515,7 @@ class GlCompositor {
   bool depth_ = false, depth64_ = false, highlights_ = false, hardware_ = false;
   float depthMinimum_ = 0, depthScale_ = 0;
   AlphaMode alpha_ = AlphaMode::Opaque;
-  struct Page { const Image* image = nullptr; std::uint64_t revision = 0; GLuint texture = 0; };
+  struct Page { const Image* image = nullptr; std::uint64_t revision = 0; GLuint texture = 0; int width = 0, height = 0; };
   std::map<shell::Screen, Page> pages_;
   std::map<const Image*, GLuint> assets_;
   struct IconTapKey {
@@ -574,7 +545,6 @@ class GlCompositor {
   PFNGLUNIFORM2UIPROC depthWords_ = nullptr;
   decltype(&::glCopyTexSubImage2D) copy_ = nullptr;
   PFNGLBLITFRAMEBUFFERPROC blit_ = nullptr;
-#ifndef __EMSCRIPTEN__
   GLuint hardwareProgram_ = 0;
   bool hardwareValidated_ = false, hardwareBlitValidated_ = false;
   Uniforms hardwareUniforms_{};
@@ -586,7 +556,10 @@ class GlCompositor {
   int colourWidth_ = 0, colourHeight_ = 0, scratchWidth_ = 0, scratchHeight_ = 0;
   bool snapshotReady_ = false;
   std::vector<Rect> dirty_;
+#ifndef __EMSCRIPTEN__
   PFNGLTEXTUREBARRIERPROC textureBarrier_ = nullptr;
+#else
+  static constexpr void (*textureBarrier_)() = nullptr;
 #endif
 };
 

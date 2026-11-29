@@ -29,6 +29,12 @@ EM_JS(bool, addWebGlCanvas, (int width, int height), {
 });
 
 EM_JS(void, showWebGlCanvas, (), { document.getElementById('webgl-canvas').hidden = false; });
+EM_JS(void, resizeWebGlCanvas, (int width, int height), {
+  const canvas = document.getElementById('webgl-canvas');
+  if (!canvas) return;
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
+});
 EM_JS(void, removeWebGlCanvas, (), { document.getElementById('webgl-canvas')?.remove(); });
 
 std::unexpected<std::string> sdlError(const char* operation) {
@@ -75,12 +81,18 @@ class WebGlPresenter final : public GlPresenter {
     if (red < 8 || green < 8 || blue < 8 || glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
       return std::unexpected("WebGL2 canvas needs a complete RGB8 framebuffer");
 
+    glDisable(GL_BLEND);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_DITHER);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     if (auto loaded = gl_.load(); !loaded) return loaded;
+    programs_.emplace(gl_);
     compositor_.emplace(gl_);
     if (auto ready = compositor_->start(); !ready) return ready;
-    if (auto ready = compositor_->allocateTarget(kGameWidth, kGameHeight); !ready) return ready;
+    if (auto ready = compositor_->allocateTarget(width, height); !ready) return ready;
+    viewportWidth_ = width;
+    viewportHeight_ = height;
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
     window_ = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
@@ -88,7 +100,7 @@ class WebGlPresenter final : public GlPresenter {
     if (!window_) return sdlError("SDL_CreateWindow (WebGL2 input)");
     description_ = std::format("{}; canvas framebuffer complete (RGB {}/{}/{}); "
                                "logical framebuffer complete ({}x{} RGBA8)",
-                               version, red, green, blue, kGameWidth, kGameHeight);
+                               version, red, green, blue, width, height);
     return {};
   }
 
@@ -97,25 +109,42 @@ class WebGlPresenter final : public GlPresenter {
   bool gpuActive() const override { return context_ != 0; }
   bool contextLost() const override { return context_ && emscripten_is_webgl_context_lost(context_); }
   bool gpuComposition() const override { return gpuActive(); }
+  void setViewport(int width, int height) override {
+    if (width <= 0 || height <= 0 || !hasCanvas_ || !context_) return;
+    if (width != viewportWidth_ || height != viewportHeight_) {
+      resizeWebGlCanvas(width, height);
+      viewportWidth_ = width;
+      viewportHeight_ = height;
+    }
+  }
+  void setExactPageComposition(bool exact) override { exactPages_ = exact; }
+  GlProgramCache* programCache() override { return programs_ ? &*programs_ : nullptr; }
 
   std::expected<void, std::string> composeGl(const GlSceneImage& scene, const PreparedPage& page,
                                                 const PreparedLevelLayers& layers) override {
     if (!current()) return std::unexpected("WebGL2 composition lost its current context");
-    return compositor_->compose(scene, page, layers);
+    profile::Scope scope(profile::GlCompose);
+    return compositor_->compose(scene, page, layers, scene.depthScale != 0 || (!scene.colour && !exactPages_));
   }
 
   std::expected<void, std::string> readGl(Image& image) override {
     if (!current()) return std::unexpected("WebGL2 readback lost its current context");
+    profile::Scope scope(profile::GlReadback);
     return compositor_->read(image);
   }
 
   std::expected<void, std::string> showGl() override {
     if (!current()) return std::unexpected("WebGL2 presentation lost its current context");
+    if (window_) {
+      int winWidth = 0, winHeight = 0;
+      SDL_GetWindowSize(window_, &winWidth, &winHeight);
+      setViewport(winWidth, winHeight);
+    }
     int width = 0, height = 0;
     if (emscripten_webgl_get_drawing_buffer_size(context_, &width, &height) != EMSCRIPTEN_RESULT_SUCCESS)
       return std::unexpected("WebGL2 canvas has no drawable");
     {
-      profile::Scope scope(profile::Copy);
+      profile::Scope scope(profile::GlWindowCopy);
       if (auto copied = compositor_->copyToWindow(width, height); !copied) return copied;
     }
     // The browser composites when the existing animation-frame loop yields.
@@ -133,7 +162,10 @@ class WebGlPresenter final : public GlPresenter {
     const bool lost = contextLost();
     if (reason.empty() && !lost) return false;
     releaseContext();
-    if (auto ready = startSoftware(); !ready) return std::unexpected(ready.error());
+    int width = kGameWidth, height = kGameHeight;
+    if (window_) SDL_GetWindowSize(window_, &width, &height);
+    if (auto ready = startSoftware(width > 0 ? width : kGameWidth, height > 0 ? height : kGameHeight); !ready)
+      return std::unexpected(ready.error());
     removeWebGlCanvas();
     hasCanvas_ = false;
     if (lost) reason = "WebGL2 context lost";
@@ -143,11 +175,14 @@ class WebGlPresenter final : public GlPresenter {
   }
 
   std::expected<void, std::string> present(const Image& image, Image* readback) override {
-    if (!softwareTexture_) return std::unexpected("WebGL2 requires a prepared frame");
-    if (image.width != kGameWidth || image.height != kGameHeight ||
-        image.rgba.size() != std::size_t(kGameWidth) * kGameHeight * 4)
-      return std::unexpected("software presentation requires a tightly packed 640x480 RGBA image");
-    if (SDL_UpdateTexture(softwareTexture_, nullptr, image.rgba.data(), kGameWidth * 4) != 0 ||
+    if (!softwareRenderer_) return std::unexpected("WebGL2 requires a prepared frame");
+    if (image.width <= 0 || image.height <= 0 ||
+        image.rgba.size() != image.pixelCount() * 4)
+      return std::unexpected("software presentation requires a tightly packed RGBA image");
+    if (!softwareTexture_ || softwareWidth_ != image.width || softwareHeight_ != image.height) {
+      if (auto resized = resizeSoftwareTexture(image.width, image.height); !resized) return resized;
+    }
+    if (SDL_UpdateTexture(softwareTexture_, nullptr, image.rgba.data(), image.width * 4) != 0 ||
         SDL_RenderClear(softwareRenderer_) != 0 ||
         SDL_RenderCopy(softwareRenderer_, softwareTexture_, nullptr, nullptr) != 0)
       return sdlError("SDL rendering (WebGL2 fallback)");
@@ -165,20 +200,31 @@ class WebGlPresenter final : public GlPresenter {
   void releaseContext() {
     if (!context_) return;
     compositor_.reset();
+    programs_.reset();
     if (emscripten_webgl_get_current_context() == context_) emscripten_webgl_make_context_current(0);
     emscripten_webgl_destroy_context(context_);
     context_ = 0;
   }
 
-  std::expected<void, std::string> startSoftware() {
-    softwareRenderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_SOFTWARE);
-    if (!softwareRenderer_) return sdlError("SDL_CreateRenderer (WebGL2 fallback)");
+  std::expected<void, std::string> resizeSoftwareTexture(int width, int height) {
+    if (softwareTexture_) {
+      SDL_DestroyTexture(softwareTexture_);
+      softwareTexture_ = nullptr;
+    }
     softwareTexture_ = SDL_CreateTexture(softwareRenderer_, SDL_PIXELFORMAT_RGBX32,
-                                         SDL_TEXTUREACCESS_STREAMING, kGameWidth, kGameHeight);
+                                         SDL_TEXTUREACCESS_STREAMING, width, height);
     if (!softwareTexture_) return sdlError("SDL_CreateTexture (WebGL2 fallback)");
     if (SDL_SetTextureScaleMode(softwareTexture_, SDL_ScaleModeNearest) != 0)
       return sdlError("SDL_SetTextureScaleMode (WebGL2 fallback)");
+    softwareWidth_ = width;
+    softwareHeight_ = height;
     return {};
+  }
+
+  std::expected<void, std::string> startSoftware(int width, int height) {
+    softwareRenderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_SOFTWARE);
+    if (!softwareRenderer_) return sdlError("SDL_CreateRenderer (WebGL2 fallback)");
+    return resizeSoftwareTexture(width, height);
   }
 
   SDL_Window* window_ = nullptr;
@@ -186,7 +232,11 @@ class WebGlPresenter final : public GlPresenter {
   SDL_Texture* softwareTexture_ = nullptr;
   EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context_ = 0;
   GlFunctions gl_;
+  std::optional<GlProgramCache> programs_;
   std::optional<GlCompositor> compositor_;
+  bool exactPages_ = false;
+  int viewportWidth_ = 0, viewportHeight_ = 0;
+  int softwareWidth_ = 0, softwareHeight_ = 0;
   bool hasCanvas_ = false, shown_ = false;
   std::string description_;
 };

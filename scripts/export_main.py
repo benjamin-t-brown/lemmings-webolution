@@ -31,9 +31,9 @@ LOADING_IMAGE_HASHES = {
 }
 # Screenshots come from the overlay; pin them like the icons so a replacement needs review.
 SCREENSHOT_HASHES = {
-    "docs/screenshots/gameplay-landscape.png": "346c769574f2db82db5d04a4604331b42e463763d151c2ea0a265053b59faaf6",
-    "docs/screenshots/gameplay-portrait.png": "b0f8f35a98bfa348192335923a2c751c1dc08bb4a80f84f1236e3b31c7da5a7d",
-    "docs/screenshots/main-menu.png": "27ac3d80f1157d12772858d6dcaa8adccbb8bfebb7fd7493a877c81046a061a5",
+    "docs/screenshots/gameplay-landscape.png": "aedc59682e87f22a9475852ecf2b44fd3b5a3c8d1ca098a350686c89bbfae296",
+    "docs/screenshots/gameplay-portrait.png": "8acea93f243e55253f3f201f0beeda2c9cea55faccca8bb0f0496b72d8be0a9b",
+    "docs/screenshots/main-menu.png": "01004f9dbd85a1ad657fdf889573d97455548c1025439ee9131c420c9ec6cb96",
 }
 PINNED_IMAGES = CLONE_ICON_HASHES | LOADING_IMAGE_HASHES | SCREENSHOT_HASHES
 

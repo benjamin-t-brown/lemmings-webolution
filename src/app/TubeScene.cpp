@@ -1194,7 +1194,7 @@ std::vector<ResidentQuad> TubeScene::explosionDecalQuads() const {
 }
 
 std::vector<ResidentQuad> TubeScene::prepareCounterGateQuads(const AssetLibrary& lib,
-    std::span<const sim::CounterGate> gates) {
+    std::span<const sim::CounterGate> gates, bool trackHighlights) {
   std::vector<ResidentQuad> quads;
   if (std::none_of(gates.begin(), gates.end(), [](const auto& g) { return g.hasCounter(); })) return quads;
   if (!counterTexturesLoaded_) {
@@ -1208,31 +1208,49 @@ std::vector<ResidentQuad> TubeScene::prepareCounterGateQuads(const AssetLibrary&
     }
   }
   rewirePoseLevel();
-  const SceneRasterOptions options{SceneFilter::Linear, SceneAddress::Clamp,
+  SceneRasterOptions options{SceneFilter::Linear, SceneAddress::Clamp,
       SceneAlphaFunction::StrictGreater, 0, true, SceneBlendFactor::SrcAlpha,
       SceneBlendFactor::InvSrcAlpha, SceneDepthFunction::Less, true,
       SceneShade::Gouraud, SceneRgbOperation::Modulate, SceneAlphaOperation::SelectTexture, 0.5, 0.5};
-  const auto quad = [&](double x, double y, double w, double h, int texture, double slab) {
+  options.highlightTextureRgb = trackHighlights;
+  const auto decal = [&](double x, double y, double w, double h, int texture, double slab) {
     const auto& image = counterTextures_[texture];
     if (image.rgba.empty()) return;
-    ResidentQuad out;
-    out.texture = &image;
-    out.material = options;
-    const std::array<std::array<double, 2>, 4> uv{{{0,1},{1,1},{1,0},{0,0}}};
-    for (int i = 0; i < 4; ++i) {
-      const auto at = actorPoseFromCylinderSample(poseLevel_,
-          {x + (i == 1 || i == 2 ? w : 0.0), y + (i >= 2 ? h : 0.0), slab}, 1);
-      out.corners[i] = {at.modelPosition[0], at.modelPosition[1], at.modelPosition[2]};
-      out.uv[i] = uv[i];
+    const double xEnd = x + w;
+    const double yEnd = y + h;
+    // Split at the cylinder lattice so each patch lies on one surface facet.
+    for (double bottom = y; bottom < yEnd;) {
+      const double top = std::min(yEnd, (std::floor(bottom / 16) + 1) * 16);
+      for (double left = x; left < xEnd;) {
+        const double right = std::min(xEnd, (std::floor(left / 8) + 1) * 8);
+        ResidentQuad out;
+        out.texture = &image;
+        out.material = options;
+        const std::array corners{std::array{left, bottom}, std::array{right, bottom},
+                                 std::array{right, top}, std::array{left, top}};
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+          const auto [cx, cy] = corners[i];
+          out.corners[i] = actorPoseFromCylinderSample(poseLevel_, {cx, cy, slab}, 1).modelPosition;
+          out.uv[i] = {(cx - x) / (xEnd - x), (yEnd - cy) / (yEnd - y)};
+        }
+        quads.push_back(out);
+        left = right;
+      }
+      bottom = top;
     }
-    quads.push_back(out);
   };
+  // The counter rests on the fixed inner shell (slab 0). These provisional
+  // outward offsets separate the panel from the tube and the digits from the panel.
+  constexpr double panelSlab = 0.005;
+  constexpr double digitSlab = 0.010;
   for (std::uint32_t i = 0; i < gates.size(); ++i) {
     const auto& g = gates[i];
     if (!g.hasCounter()) continue;
-    quad(g.counterX, g.counterY - 1.3, 8.2, 6.1, 10, 1.005);
-    quad(g.counterX + 1.3, g.counterY + 0.35, 2.1, 3.5, g.remaining() / 10, 1.01);
-    quad(g.counterX + 4.0, g.counterY + 0.35, 2.1, 3.5, g.remaining() % 10, 1.01);
+    if (trackHighlights) options.highlight = {SceneHighlightKind::CounterGate, i};
+    // 0x423E69: panel 8.2x6.1; digits 2.1x3.5 separated by 2.7.
+    decal(g.counterX, g.counterY - 1.3, 8.2, 6.1, 10, panelSlab);
+    decal(g.counterX + 1.3, g.counterY + 0.35, 2.1, 3.5, g.remaining() / 10, digitSlab);
+    decal(g.counterX + 4.0, g.counterY + 0.35, 2.1, 3.5, g.remaining() % 10, digitSlab);
   }
   return quads;
 }
@@ -2416,49 +2434,21 @@ void TubeScene::syncCounterGates(std::span<const sim::CounterGate> gates) {
 
 std::vector<PreparedSceneTriangle> TubeScene::prepareCounterGates(const CameraBasis& camera,
     const AssetLibrary& lib, std::span<const sim::CounterGate> gates) {
+  const auto quads = prepareCounterGateQuads(lib, gates, true);
   std::vector<PreparedSceneTriangle> draws;
-  if (std::none_of(gates.begin(), gates.end(), [](const auto& g) { return g.hasCounter(); })) return draws;
-  if (!counterTexturesLoaded_) {
-    counterTexturesLoaded_ = true;
-    for (int i = 0; i < 11; ++i) {
-      const auto name = i == 10 ? std::string("TEXTURES\\^LIMIT_PANEL.BMP") :
-                                std::format("TEXTURES\\_LIMIT{}.BMP", i);
-      if (auto image = loadTexture(lib, name))
-        counterTextures_[i] = {image->width, image->height, std::move(image->rgba)};
-      else missing_.push_back(name + ": " + image.error());
-    }
-  }
-  rewirePoseLevel();
-  SceneRasterOptions options{SceneFilter::Linear, SceneAddress::Clamp,
-      SceneAlphaFunction::StrictGreater, 0, true, SceneBlendFactor::SrcAlpha,
-      SceneBlendFactor::InvSrcAlpha, SceneDepthFunction::Less, true,
-      SceneShade::Gouraud, SceneRgbOperation::Modulate, SceneAlphaOperation::SelectTexture, 0.5, 0.5};
-  const auto quad = [&](double x, double y, double w, double h, int texture, double slab) {
-    const auto& image = counterTextures_[texture];
-    if (image.rgba.empty()) return;
+  draws.reserve(quads.size() * 2);
+  for (const auto& quad : quads) {
     std::array<SceneRasterVertex, 4> v;
-    const std::array<std::array<double, 2>, 4> uv{{{0,1},{1,1},{1,0},{0,0}}};
-    for (int i = 0; i < 4; ++i) {
-      const auto at = actorPoseFromCylinderSample(poseLevel_,
-          {x + (i == 1 || i == 2 ? w : 0.0), y + (i >= 2 ? h : 0.0), slab}, 1);
+    std::size_t i = 0;
+    for (; i < v.size(); ++i) {
+      const auto& [x, y, z] = quad.corners[i];
       std::array<double, 4> p;
-      if (!project(camera, {at.modelPosition[0], at.modelPosition[1], at.modelPosition[2]}, p)) return;
-      // PROVISIONAL clone decal separation. The original's inherited device
-      // depth state is unproved; offset the cylinder slab slightly outward.
-      v[i] = {p[0], p[1], p[2], p[3], {255,255,255,255}, uv[i][0], uv[i][1]};
+      if (!project(camera, {x, y, z}, p)) break;
+      v[i] = {p[0], p[1], p[2], p[3], {255,255,255,255}, quad.uv[i][0], quad.uv[i][1]};
     }
+    if (i != v.size()) continue;
     for (const auto ids : {std::array<int,3>{0,1,2}, std::array<int,3>{0,2,3}})
-      draws.push_back({&image, {v[ids[0]], v[ids[1]], v[ids[2]]}, options});
-  };
-  for (std::uint32_t i = 0; i < gates.size(); ++i) {
-    const auto& g = gates[i];
-    if (!g.hasCounter()) continue;
-    options.highlight = {SceneHighlightKind::CounterGate, i};
-    options.highlightTextureRgb = true;
-    // 0x423E69: panel 8.2x6.1; digits 2.1x3.5 separated by 2.7.
-    quad(g.counterX, g.counterY - 1.3, 8.2, 6.1, 10, 1.005);
-    quad(g.counterX + 1.3, g.counterY + 0.35, 2.1, 3.5, g.remaining() / 10, 1.01);
-    quad(g.counterX + 4.0, g.counterY + 0.35, 2.1, 3.5, g.remaining() % 10, 1.01);
+      draws.push_back({quad.texture, {v[ids[0]], v[ids[1]], v[ids[2]]}, quad.material});
   }
   return draws;
 }

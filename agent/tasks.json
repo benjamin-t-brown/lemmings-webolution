@@ -42592,7 +42592,7 @@
     {
       "id": "counter-panel-flush-001",
       "title": "Lock In quota counter sits flush on the cylinder instead of floating outside it",
-      "status": "ready",
+      "status": "done",
       "depends_on": [
         "hatch-rate-buttons-portrait-001"
       ],
@@ -42607,7 +42607,119 @@
         "The counter panel and digits on Lock In lie on the cylinder surface in both GL and software, shown by computed corner radii against the tube surface radius at the gate and by clone frames of Lock In at at least three camera angles before and after under build/counter-panel-flush-001/, and the other installed quota-gate levels are reported with the same check.",
         "Gate behaviour, quota counting, gate faces, counter textures, digit values and the counter highlight are unchanged, shown by the diff and the report.",
         "The native and Emscripten builds compile, the smoke profile passes, the replay results for the affected levels are reported, and the report ends with a what-to-check note."
-      ]
+      ],
+      "loop_attempts": 1,
+      "run_id": "20261129T161802-66784-9691e16e",
+      "started": "2026-11-29T16:18:03.276756+00:00",
+      "finished": "2026-11-29T16:30:54.029066+00:00",
+      "last_run": "build/agent-runs/20261129T161802-66784-9691e16e",
+      "review": {
+        "decision": "accept",
+        "reason": "The Lock In counter now follows the cylinder in native GL and software. The retained radius measurements and clone frames cover all 22 quota counters on 11 installed levels. The production diff preserves gate logic and counter presentation inputs. Both builds compiled, the supervisor smoke profile passed, and the Lock In playtest recording reproduced its recorded outcome.",
+        "checks": [
+          {
+            "criterion": "The report names the cause of the floating counter on Lock In (M16_MG_1) from the production call path TubeScene::prepareCounterGateQuads and prepareCounterGates, with the static evidence used and any provisional choice labelled.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "docs/scratch/counter-panel-flush-001.md",
+                "detail": "Identifies playtest 31 H4 and traces both production preparation paths. The old slabs 1.005 and 1.010 put the panel and digits about one shell thickness off the inner wall. A single quad per texture also bridged cylinder facets. The report labels the new depth separation provisional."
+              },
+              {
+                "path": "build/counter-gates-001/static/crosscheck.md",
+                "detail": "The retained instructions at 0x423E69 corroborate the counter anchor, panel and digit dimensions, spacing, and texture choices."
+              },
+              {
+                "path": "build/counter-panel-flush-001/static-evidence.jsonl",
+                "detail": "Ghidra packets identify the registered x86 EXE by SHA-256 32675bdb49866e76502713251fdfd2b09078c2481c72ca22ff68ebf4b3737a2f. Shifts at 0x441F37 and 0x441F78 support the 16-unit row and 8-unit column splits. The call at 0x441D48 reaches 0x43FCAA, where 0x43FCFE and 0x43FD00 supply a zero third coordinate before the cylinder sample at 0x43FD35. These findings establish static placement. Original runtime depth behavior remains unverified."
+              }
+            ]
+          },
+          {
+            "criterion": "The counter panel and digits on Lock In lie on the cylinder surface in both GL and software, shown by computed corner radii against the tube surface radius at the gate and by clone frames of Lock In at at least three camera angles before and after under build/counter-panel-flush-001/, and the other installed quota-gate levels are reported with the same check.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/counter-panel-flush-001/corners-before.csv",
+                "detail": "Records actual corner radii and local inner and outer facet radii. Lock In panel corners were 10.011\u201310.014 world units above the inner facet and digit corners were 10.053\u201310.098 above it."
+              },
+              {
+                "path": "build/counter-panel-flush-001/corners-after.csv",
+                "detail": "Lock In panel corners are now 0.04981\u20130.05000 world units above the inner facet and digit corners are 0.09953\u20130.10000 above it. All 444 measured corners across the 22 installed quota counters fall within 0.04976\u20130.05000 for panels and 0.09952\u20130.10000 for digits."
+              },
+              {
+                "path": "build/counter-panel-flush-001/corners-after.log",
+                "detail": "The probe checked all 22 counters on 11 levels and confirmed software projection and UVs against the GL patch geometry."
+              },
+              {
+                "path": "build/counter-panel-flush-001/frames/before/gl-125.png",
+                "detail": "The oblique native GL view shows a visible gap between the wall and the counter."
+              },
+              {
+                "path": "build/counter-panel-flush-001/frames/after/gl-125.png",
+                "detail": "The matching GL view shows the counter on the wall. I also inspected the retained GL before-and-after pairs at yaw 170 and 215, which show the same placement change."
+              },
+              {
+                "path": "build/counter-panel-flush-001/frames/before/software-215.png",
+                "detail": "The software view from the opposite side also shows the counter beyond the wall silhouette."
+              },
+              {
+                "path": "build/counter-panel-flush-001/frames/after/software-215.png",
+                "detail": "The counter sits against the wall in the matching software view. I also inspected the retained software before-and-after pairs at yaw 125 and 170."
+              },
+              {
+                "path": "docs/scratch/counter-panel-flush-001.md",
+                "detail": "Lists all 11 affected levels and reports the same corner-radius check with one centered before-and-after view per other quota gate in each renderer."
+              }
+            ]
+          },
+          {
+            "criterion": "Gate behaviour, quota counting, gate faces, counter textures, digit values and the counter highlight are unchanged, shown by the diff and the report.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/agent-runs/loop-d188b0c7ce2f46a4b17666bac5b7a93d/0002-review-effe67/before-diff.txt",
+                "detail": "The production diff is confined to counter preparation and its declaration. World::stepCounterGates and TubeScene::syncCounterGates are untouched. Texture lookup still uses ^LIMIT_PANEL and _LIMIT0 through _LIMIT9. Digit selection still uses remaining() / 10 and remaining() % 10. Software patches preserve the original gate index and highlightTextureRgb, and the GL caller keeps its existing material behavior."
+              },
+              {
+                "path": "docs/scratch/counter-panel-flush-001.md",
+                "detail": "Documents the preserved quota and gate-face call paths, texture selection, digit source, and software highlight inputs."
+              }
+            ]
+          },
+          {
+            "criterion": "The native and Emscripten builds compile, the smoke profile passes, the replay results for the affected levels are reported, and the report ends with a what-to-check note.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/counter-panel-flush-001/native-build.log",
+                "detail": "The native smoke_tests target completed and linked webolution.exe with exit code 0."
+              },
+              {
+                "path": "build/counter-panel-flush-001/emscripten-build.log",
+                "detail": "The Emscripten build compiled the changed source and linked webolution.js with exit code 0."
+              },
+              {
+                "path": "build/agent-runs/20261129T161802-66784-9691e16e/verification.log",
+                "detail": "The supervisor verification recorded 95 of 95 main smoke tests passing, including all installed-level sweep chunks and the sweep report, followed by 84 of 84 recovery tests passing. This completes the smoke gate listed as pending in the worker handoff."
+              },
+              {
+                "path": "build/counter-panel-flush-001/replays.tsv",
+                "detail": "Reports that the 11 affected levels have no promoted recordings. The Lock In H4 session replay passed at step 67937 and reproduced the return to map with 0 of 11 saved."
+              },
+              {
+                "path": "docs/scratch/counter-panel-flush-001.md",
+                "detail": "Ends with a what-to-check note that names Lock In, asks the player to rotate past the counter and send lemmings through the gate, and specifies the expected wall placement, countdown, and gate retraction."
+              }
+            ]
+          }
+        ]
+      },
+      "accepted_at": "2026-11-29T16:34:36.187145+00:00",
+      "accepted_verification": {
+        "log": "build\\agent-runs\\20261129T161802-66784-9691e16e\\verification.log",
+        "verified_content": "55863d6bfdf02e852d37ef9649fbe6980ab120d571557eba51d79a33a98e41a0"
+      }
     }
   ]
 }

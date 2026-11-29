@@ -303,8 +303,9 @@ class TubeScene {
                          std::span<const sim::CounterGate> gates);
   std::vector<PreparedSceneTriangle> prepareCounterGates(
       const CameraBasis&, const AssetLibrary&, std::span<const sim::CounterGate>);
-  // The same panels and digits as prepareCounterGates, in world space for the hardware scene.
-  std::vector<ResidentQuad> prepareCounterGateQuads(const AssetLibrary&, std::span<const sim::CounterGate>);
+  // Shared world-space patches for both renderers. Software also records the highlight owner.
+  std::vector<ResidentQuad> prepareCounterGateQuads(
+      const AssetLibrary&, std::span<const sim::CounterGate>, bool trackHighlights = false);
   std::uint64_t counterGateRevision() const { return counterGateRevision_; }
   std::size_t terrainCellsChanged() const { return terrainCellsChanged_; }
   std::size_t terrainBlocksRebuilt() const { return terrainBlocksRebuilt_; }

@@ -13,14 +13,9 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 - gl-presenter-web-001: **blocked** — OpenGL phase 2b: WebGL2 presenter, Start-page renderer choice and software fallback
 - gl-perf-001: **blocked** — OpenGL performance: native GL frame cost far below software, no per-frame GPU stalls
 - acid-pool-start-001: **blocked** — Under and Up: the large central acid pool starts not filled (playtest 32 K2)
-- export-scan-teleport-comment-001: **ready** — Reword the teleport timing comment in World.h so the main export scan passes
 
 ## Recently completed queue entries
 
-- web-save-upload-001: Web start page: upload and download a saved game (1504-byte SavedGame.dat) before starting
-  Accepted: 2026-12-12T07:07:12.619012+00:00
-  Verification evidence: `build/agent-runs/20261212T065744-7180-ceed6c18/verification.log`
-  Verification evidence: `build\agent-runs\20261212T065744-7180-ceed6c18\verification.log`
 - teleport-timing-001: Teleport sequence: walk in, caught, sucked in, delay, reverse out of the partner (playtest 32 K1)
   Accepted: 2026-12-12T18:53:20.413885+00:00
   Verification evidence: `build/agent-runs/20261212T183220-50324-1e6c442f/verification.log`
@@ -37,14 +32,18 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
   Accepted: 2026-12-12T20:23:58.102770+00:00
   Verification evidence: `build/agent-runs/20261212T200951-49648-859a13ed/verification.log`
   Verification evidence: `build\agent-runs\20261212T200951-49648-859a13ed\verification.log`
+- export-scan-teleport-comment-001: Reword the teleport timing comment in World.h so the main export scan passes
+  Accepted: 2026-12-12T20:41:06.447265+00:00
+  Verification evidence: `build/agent-runs/20261212T203821-49844-c1960bb0/verification.log`
+  Verification evidence: `build\agent-runs\20261212T203821-49844-c1960bb0\verification.log`
 
 ## Latest loop
 
-- Result: `build/agent-runs/loop-47b1c7f65d6e4a71a3e84932a58ec46a/result.json`
+- Result: `build/agent-runs/loop-4db98f7822a640a9bb8c495b5eba523f/result.json`
 - Status: **milestone_reached**
-- Duration: 0h 14m 06s
-- Completed in this invocation: teleport-facing-001
-- Reason: Accepted teleport-facing-001; stopped at the requested review boundary
+- Duration: 0h 02m 45s
+- Completed in this invocation: export-scan-teleport-comment-001
+- Reason: Accepted export-scan-teleport-comment-001; stopped at the requested review boundary
 
 ## Documentation handoff
 

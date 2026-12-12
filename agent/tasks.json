@@ -44417,7 +44417,7 @@
     {
       "id": "export-scan-teleport-comment-001",
       "title": "Reword the teleport timing comment in World.h so the main export scan passes",
-      "status": "ready",
+      "status": "done",
       "depends_on": [
         "teleport-facing-001"
       ],
@@ -44430,7 +44430,55 @@
       "acceptance": [
         "`python scripts/export_main.py` completes with no development-history scan hits; its output is saved under build/export-scan-teleport-comment-001/ and quoted in the report.",
         "The diff changes comments only (no code, constants or behaviour), shown by the diff; the smoke profile passes."
-      ]
+      ],
+      "loop_attempts": 1,
+      "run_id": "20261212T203821-49844-c1960bb0",
+      "started": "2026-12-12T20:38:21.738504+00:00",
+      "finished": "2026-12-12T20:40:41.467776+00:00",
+      "last_run": "build/agent-runs/20261212T203821-49844-c1960bb0",
+      "review": {
+        "decision": "accept",
+        "reason": "The only source change is two comment lines in src/sim/World.h (lines 710\u2013711). They remove the \"Playtest 32 K4\" wording and keep the meaning: nominal 1.92 s, then the clone's 5 Hz phases of 1.8 s to disappear and a 2 s arrival that starts with the empty tunnel. No code or constant lines changed: teleportPullTicks=9, teleportArrivalTicks=10 and teleportArrivalLeadTicks=2 appear only as unchanged context. The saved export log ends with \"Export scan passed (264 files).\" and the report quotes that line. The supervisor's smoke log shows 95/95 main smoke tests and 84/84 recovery tests passing, with git diff --check clean. The other diffs are controller-generated (RUN_STATUS.md, tasks.json), not worker edits.",
+        "checks": [
+          {
+            "criterion": "`python scripts/export_main.py` completes with no development-history scan hits; its output is saved under build/export-scan-teleport-comment-001/ and quoted in the report.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/export-scan-teleport-comment-001/export-main.log",
+                "detail": "Lists the files in the export manifest, including src/sim/World.h, and ends with 'Export scan passed (264 files).' No line reports a development-history hit, so the earlier 'src/sim/World.h:710: development-history text Playtest' rejection no longer occurs."
+              },
+              {
+                "path": "docs/scratch/export-scan-teleport-comment-001.md",
+                "detail": "Quotes 'Export scan passed (264 files).', says the script exited 0 with zero hits, and links the export log. It ends with the two-line handoff and a what-to-check note: level Under and Up. (M17_MT_1), action send a lemming through a linked teleporter, expected result the usual entry cartwheel and exit sequence."
+              }
+            ]
+          },
+          {
+            "criterion": "The diff changes comments only (no code, constants or behaviour), shown by the diff; the smoke profile passes.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/agent-runs/loop-4db98f7822a640a9bb8c495b5eba523f/0002-review-004d32/before-diff.txt",
+                "detail": "The src/sim/World.h hunk (@@ -707,8 +707,8 @@) replaces only two '//' comment lines. 'Playtest 32 K4's capture drives the 5 Hz clone phases:' becomes 'The clone's 5 Hz phases follow the recorded teleporter sequence:'. teleportPullTicks = 9, teleportArrivalTicks = 10 and teleportArrivalLeadTicks = 2 are unchanged context. The agent/RUN_STATUS.md and agent/tasks.json changes are controller status updates, not worker edits."
+              },
+              {
+                "path": "build/export-scan-teleport-comment-001/World.h.diff",
+                "detail": "The worker's saved source diff contains the same comment-only World.h change."
+              },
+              {
+                "path": "build/agent-runs/20261212T203821-49844-c1960bb0/verification.log",
+                "detail": "The supervisor's smoke profile built smoke_tests and reports '100% tests passed, 0 tests failed out of 95' for the main smoke tier, including levelsweep chunks 00-16, teleportapp, teleportlinks and teleportsoftlock_sweep. The recovery suite reports '100% tests passed, 0 tests failed out of 84', and git diff --check printed no errors."
+              }
+            ]
+          }
+        ]
+      },
+      "accepted_at": "2026-12-12T20:41:06.447265+00:00",
+      "accepted_verification": {
+        "log": "build\\agent-runs\\20261212T203821-49844-c1960bb0\\verification.log",
+        "verified_content": "24af7616f34b8158aaf8aaf0d3241935752c43f25c56bc9594e886e3dc47ce6c"
+      }
     }
   ]
 }

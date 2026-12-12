@@ -707,8 +707,8 @@ public:
     // 0x00435467 / 0x004354CB. Type 0x28 (0x0041A310) counts down
     // from push 4 at state+0x18 before type 0x2c (0x0041B590).
     // Four 16-entry cartwheel wraps at 0.06 / 2 seconds per entry give
-    // 1.92 s nominal. Playtest 32 K4's capture drives the 5 Hz clone phases:
-    // 1.8 s to disappear, then a 2 s arrival starting with the empty tunnel.
+    // 1.92 s nominal. The clone's 5 Hz phases follow the recorded teleporter
+    // sequence: 1.8 s to disappear, then a 2 s arrival starting with the empty tunnel.
     int teleportPullTicks = 9;
     int teleportArrivalTicks = 10;
     int teleportArrivalLeadTicks = 2;

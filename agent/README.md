@@ -79,16 +79,17 @@ Models and effort are pinned in `tools.windows.json` under `agent_models`:
 | Codex | `gpt-6.2-sol` | `high` |
 | Claude | `claude-sonnet-5-5` | `high` |
 | agy (default) | `gemini-4-hydrogen-high` | `high` |
-| agy `--agy-model neon` | `gemini-4-neon-high` | `high` |
-| agy `--agy-model sonnet` | `claude-sonnet-5-5-high` | `high` |
+| agy `neon` / `sonnet` / `sonnet-medium` | `gemini-4-neon-high` / `claude-sonnet-5-5-high` / `claude-sonnet-5-5-medium` | in the ID |
+| Claude `opus-medium` | `claude-opus-5-5` | `medium` |
 
-agy runs can pick a named pin from `agent_models.agy.variants` (user request 2026-12-12);
-the choice applies to every agy pass of the run. The runner wraps the usual lead settings
-(60/60/20 minutes, 3 attempts, 30 cycles; any of them can be overridden):
+Named pins live in `agent_models.<backend>.variants` (user request 2026-12-12).
+`--worker-model` picks the implementer's pin and `--review-model` the planner/reviewer's;
+a review on the worker's backend inherits the worker's pin. `run_agy.py` wraps the usual
+lead settings (60/60/20 minutes, 3 attempts, 30 cycles; any can be overridden):
 
 ```powershell
 python tools/agent_control/run_agy.py neon                    # preview
-python tools/agent_control/run_agy.py sonnet --execute --allow-dirty
+python tools/agent_control/run_agy.py sonnet-medium --review-backend claude --review-model opus-medium --execute
 ```
 
 These apply to implementation, planning and review, including single-task runs.

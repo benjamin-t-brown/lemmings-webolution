@@ -2,9 +2,11 @@
 
     python tools/agent_control/run_agy.py neon             # preview, no AI launched
     python tools/agent_control/run_agy.py sonnet --execute [--allow-dirty]
+    python tools/agent_control/run_agy.py sonnet-medium --review-backend claude --review-model opus-medium
 
-The variant names and exact model IDs come from agent_models.agy.variants in
-agent/tools.windows.json; every agy pass (worker, planning, review) uses the chosen pin.
+The variant names and exact model IDs come from agent_models.<backend>.variants in
+agent/tools.windows.json. The agy pin is the worker's, and also the reviewer's unless
+--review-backend or --review-model chooses another.
 Other arguments go to continuous.py and override the lead's usual run settings below.
 """
 import argparse
@@ -25,7 +27,7 @@ def run_args(variant, rest):
     given = {arg for arg in rest if arg.startswith('--')}
     defaults = [arg for i, arg in enumerate(DEFAULTS)
                 if (DEFAULTS[i - (i % 2)] not in given)]
-    return ['--backend', 'agy', '--agy-model', variant, *defaults, *rest]
+    return ['--backend', 'agy', '--worker-model', variant, *defaults, *rest]
 
 
 def main(argv=None):

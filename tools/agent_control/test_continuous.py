@@ -558,9 +558,19 @@ class LoopTests(unittest.TestCase):
         for backend, variant in (('agy', 'missing'), ('agy', 'bad'), ('claude', 'neon')):
             with self.subTest(variant=variant), self.assertRaises(ValueError):
                 worker.model_settings(backend, registry, variant)
-        args = loop.argparse.Namespace(backend='agy', review_backend='claude', agy_model='neon')
-        self.assertEqual(loop.agy_variant(args, 'agy'), 'neon')
-        self.assertIsNone(loop.agy_variant(args, 'claude'))
+        registry['agent_models']['claude'] = {'model': 'claude-sonnet-5-5', 'effort': 'high', 'variants': {
+            'opus-medium': {'model': 'claude-opus-5-5', 'effort': 'medium'}}}
+        self.assertEqual(worker.model_settings('claude', registry, 'opus-medium'),
+                         {'model': 'claude-opus-5-5', 'effort': 'medium'})
+        Args = loop.argparse.Namespace
+        split = Args(backend='agy', review_backend='claude', worker_model='sonnet', review_model='opus-medium')
+        self.assertEqual(loop.model_variant(split, 'worker'), 'sonnet')
+        self.assertEqual(loop.model_variant(split, 'review'), 'opus-medium')
+        self.assertEqual(loop.requested_models(split, registry)['planner_and_reviewer']['model'], 'claude-opus-5-5')
+        same = Args(backend='agy', review_backend=None, worker_model='neon', review_model=None)
+        self.assertEqual(loop.model_variant(same, 'review'), 'neon')
+        other = Args(backend='agy', review_backend='claude', worker_model='neon', review_model=None)
+        self.assertIsNone(loop.model_variant(other, 'review'))
 
     def test_agy_structured_result_validation(self):
         good = {'status': 'SUCCESS', 'structured_output': {'decision': 'accept', 'reason': 'ok', 'checks': []}}

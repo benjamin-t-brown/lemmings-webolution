@@ -81,12 +81,10 @@ def select_task(queue, task_id):
 def model_settings(backend, registry, variant=None):
     settings = registry.get('agent_models', {}).get(backend, {})
     if variant is not None:
-        # Named agy pins (user request 2026-12-12): one agy login runs Gemini or Claude models.
-        if backend != 'agy':
-            raise ValueError('Model variants apply only to the agy backend')
+        # Named pins chosen per run and role (user request 2026-12-12); the checks below still apply.
         variants = settings.get('variants', {})
         if variant not in variants:
-            raise ValueError(f'Unknown agy model variant {variant!r}; pinned: {", ".join(sorted(variants))}')
+            raise ValueError(f'Unknown {backend} model variant {variant!r}; pinned: {", ".join(sorted(variants))}')
         settings = variants[variant]
     model, effort = settings.get('model'), settings.get('effort')
     if not isinstance(model, str) or not model.strip() or model != model.strip():
@@ -359,7 +357,7 @@ def main(argv=None, *, lease=None, result_sink=None, overall_deadline=float("inf
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--backend', choices=['claude', 'codex', 'agy'], required=True)
     parser.add_argument('--task', required=True)
-    parser.add_argument('--agy-model', help='Named agy model variant pinned in agent/tools.windows.json')
+    parser.add_argument('--worker-model', help='Named model variant of the backend, pinned in agent/tools.windows.json')
     parser.add_argument('--minutes', type=int, choices=range(1, 61), default=60, metavar='1..60')
     parser.add_argument('--verification-minutes', type=int, choices=range(1, 121), default=60, metavar='1..120')
     parser.add_argument('--execute', action='store_true', help='Actually launch the AI worker')
@@ -371,9 +369,7 @@ def main(argv=None, *, lease=None, result_sink=None, overall_deadline=float("inf
     task = select_task(queue, args.task)
     run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S') + f'-{os.getpid()}-{uuid.uuid4().hex[:8]}'
     run_dir = ROOT / 'build/agent-runs' / run_id
-    if args.agy_model and args.backend != 'agy':
-        parser.error('--agy-model needs --backend agy')
-    command = command_for(args.backend, registry, run_dir, task=task, variant=args.agy_model)
+    command = command_for(args.backend, registry, run_dir, task=task, variant=args.worker_model)
     reserve = min(600, args.minutes * 60 / 3)
     worker_seconds = args.minutes * 60 - reserve
     if not args.execute:
@@ -399,7 +395,7 @@ def main(argv=None, *, lease=None, result_sink=None, overall_deadline=float("inf
     elif lease.root != ROOT.resolve():
         raise RuntimeError('Repository lease belongs to another checkout')
     lease.check()
-    result = {'run_id': run_id, 'task': args.task, 'backend': args.backend, 'agy_model': args.agy_model,
+    result = {'run_id': run_id, 'task': args.task, 'backend': args.backend, 'worker_model': args.worker_model,
               'started': utc(), 'command': command, 'status': 'interrupted'}
     expected_queue = queue_bytes
     try:

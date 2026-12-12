@@ -80,7 +80,7 @@ Models and effort are pinned in `tools.windows.json` under `agent_models`:
 | Claude | `claude-sonnet-5-5` | `high` |
 | agy (default) | `gemini-4-hydrogen-high` | `high` |
 | agy `neon` / `sonnet` / `sonnet-medium` | `gemini-4-neon-high` / `claude-sonnet-5-5-high` / `claude-sonnet-5-5-medium` | in the ID |
-| Claude `opus-medium` | `claude-opus-5-5` | `medium` |
+| Claude `sonnet-medium` / `opus-medium` | `claude-sonnet-5-5` / `claude-opus-5-5` | `medium` |
 
 Named pins live in `agent_models.<backend>.variants` (user request 2026-12-12).
 `--worker-model` picks the implementer's pin and `--review-model` the planner/reviewer's;

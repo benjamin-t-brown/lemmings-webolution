@@ -16,6 +16,10 @@
         "opus-medium": {
           "model": "claude-opus-5-5",
           "effort": "medium"
+        },
+        "sonnet-medium": {
+          "model": "claude-sonnet-5-5",
+          "effort": "medium"
         }
       }
     },

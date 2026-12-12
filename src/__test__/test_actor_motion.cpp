@@ -132,7 +132,7 @@ void units(const fs::path& out) {
   // Existing teleport state transition must snap even if the destination is nearby.
   for(int dest:{31,180}) {
     sim::World w(flat());sim::Lemming l;l.x=30;l.y=139;l.state=sim::State::Teleporting;
-    l.frame=w.rules().teleportDelayTicks-1;l.bricksLeft=dest;l.fallDistance=139;w.place(l);
+    l.frame=w.rules().teleportPullTicks+w.teleportWaitTicks(l)-1;l.bricksLeft=dest;l.fallDistance=139;w.place(l);
     app::LemmingMotionTracker t;t.observe(w);w.advanceElapsedMs(200,false,[&](double){t.observe(w);return true;});
     auto p=t.positionOf(0,w);check(w.lemmings()[0].x==dest && near(p.x,dest),"teleport relocation snaps");
   }

@@ -43870,7 +43870,7 @@
     {
       "id": "teleport-timing-001",
       "title": "Teleport sequence: walk in, caught, sucked in, delay, reverse out of the partner (playtest 32 K1)",
-      "status": "ready",
+      "status": "done",
       "depends_on": [
         "web-save-upload-001"
       ],
@@ -43884,12 +43884,98 @@
         "The report lists the original's teleport phases (caught, sucked in, delay, emerge) with durations, citing static addresses for each, and labels anything not found statically provisional; it names the changed sim and draw call paths.",
         "A clone frame sequence under build/teleport-timing-001/ on Under and Up. (M17_MT_1) shows one lemming walking into the departure teleporter, being caught and pulled in, being absent for the delay, then emerging from the partner teleporter and walking on, with the level time of each phase.",
         "Lemmings still do not bounce between paired pads on M16_MG_1 and M17_MT_1 (teleport-softlock-001), the promoted playtest replays still reproduce or diverge only as reported, and the smoke profile passes."
-      ]
+      ],
+      "loop_attempts": 1,
+      "run_id": "20261212T183220-50324-1e6c442f",
+      "started": "2026-12-12T18:32:20.680663+00:00",
+      "finished": "2026-12-12T18:51:15.610951+00:00",
+      "last_run": "build/agent-runs/20261212T183220-50324-1e6c442f",
+      "review_feedback": {
+        "decision": "revise",
+        "reason": "Lead, 2026-12-12: attempt 1 (agy, claude-sonnet-5-5-medium) stopped after 11 minutes when agy returned RESOURCE_EXHAUSTED (5-hour third-party usage limit); it was not a task failure and never reached verification. Its partial edits are in the working tree (src/sim/World.cpp/.h stepTeleporting with teleportHiddenTicks, src/app/LemmingMotion.cpp/.h, src/app/TubeScene.cpp, three teleport tests) and its draft report is docs/scratch/teleport-timing-001.md; a copy is in build/lead/teleport-timing-001-attempt1/. Inspect what is there, keep what is sound, finish the probe frames and the report, and complete the task."
+      },
+      "review": {
+        "decision": "accept",
+        "reason": "All three acceptance criteria are covered by evidence I checked myself. The report gives each phase a duration and static addresses. I spot-checked several of those in Ghidra on the registered EXE (SHA-256 32675bdb\u2026) and the cited instructions and data match. Everything else is labelled provisional. The changed sim path (World::step \u2192 stepTeleporting / teleportWaitTicks / TeleportArrival release) and draw path (LemmingMotionTracker::positionOf, LemmingAnimTracker::poseOf, injectedWalkersFromWorld \u2192 prepareNativeSprite) are named and exist in the source. Frame sequences for M17_MT_1 follow one actor through walk-in, caught, align, pull-in, hidden wait, emerge and walk-out, each with level times. The retained PNGs show this from both camera views. The softlock sweep records zero immediate re-entries on M16_MG_1 and M17_MT_1. None of the 30 promoted replays is on a level with teleporters. The supervisor's smoke run passed 95/95 main tests and 84/84 recovery tests.",
+        "checks": [
+          {
+            "criterion": "The report lists the original's teleport phases (caught, sucked in, delay, emerge) with durations, citing static addresses for each, and labels anything not found statically provisional; it names the changed sim and draw call paths.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "docs/scratch/teleport-timing-001.md",
+                "detail": "The phase table covers Catch (AABB 0x4354CB\u21920x430BA1, attach 0x28 at 0x435675, constructor 0x41A317 pushes 4 wraps), Align (0x434D8C\u20130x434E58, two wraps, nominal 0.96 s), Pull in (0x434E5D\u20130x434F0A, 0x42E254 extents, two wraps, nominal 0.96 s), Hidden wait (0x41A35D\u21920x41B590 type 0x2C, reader 0x434952\u20130x43495D into pad +0xA0, countdown 0x4350BB\u20130x4350DB, 3.0 s authored) and Emerge/release (0x435156\u20130x435188, 0x43528C, 0x434FAE\u20130x4350B1, Walker attach at 0x434F7E\u20130x434F95, four wraps, nominal 1.92 s). A separate 'Provisional clone choices' paragraph labels the 2.0 s spins at 5 Hz, the wait quantized to 3.2 s, the 600 ms fallback, the sprite size reference, six-cell release travel and hazard handling in transit. The sim path (readTeleportLinks \u2192 loadRetailLevelReport \u2192 World::stepTeleporting / World::step) and draw path (LemmingMotionTracker::positionOf, LemmingAnimTracker::poseOf, injectedWalkersFromWorld \u2192 prepareNativeSprite) are both named."
+              },
+              {
+                "path": "build/teleport-timing-001/static-rea.json",
+                "detail": "The worker's retained REA evidence. I re-checked it in this review against the reference EXE (SHA 32675bdb\u2026, Ghidra 12.1.4). 0x41A317 is PUSH 0x4. 0x43495D is FSTP double [EDX+0xA0], following CALL 0x402580 at 0x434952. Bytes at 0x4350BB decode as fld [ecx+8]; fsub [ebp+8]; fstp [edx+8]; fcomp [0x4B0338]; fnstsw; test ah,1; je, and 0x4B0338 holds 0.0, so the visit wait is counted down until it goes below zero. 0x4350BB sits inside FUN_00434b0f (0x434b0f\u20130x4358b1), the pad updater. The session was closed without a snapshot."
+              },
+              {
+                "path": "src/sim/World.cpp",
+                "detail": "The production sim changes exist: teleportWaitTicks (line ~429) reads the source pad's waitSeconds and falls back to rules_.teleportHiddenTicks. stepTeleporting (~451) holds the actor for teleportPullTicks plus the wait, then relocates it to the partner and switches to TeleportArrival. The arrival branch (~1279) releases the actor after teleportArrivalTicks with the outward exit distance. Pad latches are kept."
+              }
+            ]
+          },
+          {
+            "criterion": "A clone frame sequence under build/teleport-timing-001/ on Under and Up. (M17_MT_1) shows one lemming walking into the departure teleporter, being caught and pulled in, being absent for the delay, then emerging from the partner teleporter and walking on, with the level time of each phase.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/teleport-timing-001/frames-final/M17_MT_1/dep/sequence.csv",
+                "detail": "One tracked actor, one row per level_ms. Walker approaches from 7600 to 8500 ms. Caught as teleporting at 8600 ms at x=27. Align from 8700 to 9500 ms (world Y 52\u219254, lane 0.75\u21920.4). Pull-in from 9600 to 10500 ms (draw x 27\u219232.4, sprite rect shrinking 28\u21922.8). Not drawn (submitted=0) from 10600 to 13700 ms. teleport-arrival at partner x=36,y=82 from 13800 ms, growing from 1.3 to 26 wide between 13900 and 15700 ms. Walker at x=42 from 15800 ms, then x=43 and onward."
+              },
+              {
+                "path": "build/teleport-timing-001/frames-final/M17_MT_1/dep/p1500ms-pull-in.png",
+                "detail": "Departure-camera image. The actor is drawn spinning beside the pad with the blue teleport effect, during the pull-in."
+              },
+              {
+                "path": "build/teleport-timing-001/frames-final/M17_MT_1/arr/p3000ms-hidden-wait.png",
+                "detail": "Partner-camera image during the delay. The partner pad is empty: no actor is drawn there."
+              },
+              {
+                "path": "build/teleport-timing-001/frames-final/M17_MT_1/arr/p6000ms-emerge.png",
+                "detail": "Partner-camera image. The actor appears out of the partner pad with the spin effect."
+              },
+              {
+                "path": "build/teleport-timing-001/frames-final/M17_MT_1/arr/p7600ms-walk-out.png",
+                "detail": "Partner-camera image. The lemming walks on to the right of the partner pad. A second spinning lemming at the pad is the next lemming arriving through the teleporter."
+              }
+            ]
+          },
+          {
+            "criterion": "Lemmings still do not bounce between paired pads on M16_MG_1 and M17_MT_1 (teleport-softlock-001), the promoted playtest replays still reproduce or diverge only as reported, and the smoke profile passes.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/teleport-timing-001/softlock-final/visits.csv",
+                "detail": "M16_MG_1: 14 entries, 11 arrivals, 8 departures, 0 immediate re-entries. M17_MT_1: 263 entries, 243 arrivals, 233 departures, 0 immediate re-entries. Max transit is 5200 ms on both levels."
+              },
+              {
+                "path": "build/teleport-timing-001/softlock-final/directed.csv",
+                "detail": "Each directed pad on M16_MG_1 and M17_MT_1 was run facing both ways. Every row records an exit (1) and no bounce (0)."
+              },
+              {
+                "path": "build/teleport-timing-001/replays-final.tsv",
+                "detail": "All 30 promoted replays under docs/playtest/replays/ are on levels with no teleporters. The change cannot affect them and no divergence is reported, which matches the report's statement."
+              },
+              {
+                "path": "build/agent-runs/20261212T183220-50324-1e6c442f/verification.log",
+                "detail": "Supervisor smoke profile: the smoke_tests target built, all 95 smoke-labelled tests passed (including all 17 levelsweep chunks, teleportsoftlock_sweep, teleportapp, teleportlinks and world), and all 84 recovery tests passed."
+              }
+            ]
+          }
+        ]
+      },
+      "accepted_at": "2026-12-12T18:53:20.413885+00:00",
+      "accepted_verification": {
+        "log": "build\\agent-runs\\20261212T183220-50324-1e6c442f\\verification.log",
+        "verified_content": "34a1ec78300d71da4372bc1c4fc6781886c6b107c79c70b18cbcdb7af80f5e64"
+      }
     },
     {
       "id": "acid-pool-start-001",
       "title": "Under and Up: the large central acid pool starts not filled (playtest 32 K2)",
-      "status": "ready",
+      "status": "blocked",
       "depends_on": [
         "web-save-upload-001"
       ],
@@ -43903,7 +43989,126 @@
         "The report names the level-data field or rule that sets the receiver's start fill, with static addresses or record offsets, and the changed load and World call path.",
         "A clone frame under build/acid-pool-start-001/ of Under and Up. (M17_MT_1) at level start shows the central acid pool not filled, and the acid hazard does not kill a lemming where no acid is drawn.",
         "A table in the report lists every installed level with a fluid receiver and its start fill before and after; the promoted playtest replays still reproduce or diverge only as reported, and the smoke profile passes."
-      ]
+      ],
+      "loop_attempts": 2,
+      "run_id": "20261212T190447-50324-7aad5c95",
+      "started": "2026-12-12T19:04:48.033939+00:00",
+      "finished": "2026-12-12T19:12:59.149903+00:00",
+      "last_run": "build/agent-runs/20261212T190447-50324-7aad5c95",
+      "review_feedback": {
+        "decision": "revise",
+        "reason": "Smoke passed: main 95/95 and recovery 84/84. The startup frame, receiver table and replays are in order. The problem is the fix itself. It does not come from a level-data field or rule. The worker's own static trace shows that the original reader starts this pool full. I confirmed this independently at 0x42ACAC. The request at +0x18C is compared with 1 at 0x42AEF6. When it equals 1, the current height at +0x1A8 is set to the low endpoint +0xA0 (0x42AF0B..0x42AF1D). Otherwise it is set to the high endpoint +0x98 (0x42AF71..0x42AF83). All 20 M17_MT_1 sections store request 0 with high 9 and low 0. H10_MT_1 and H15_MT_1 are authored with request 1 and do start empty. To get the dry start, the worker hard-coded a level-name check plus an object-ID range into the production loader (src/sim/RetailLevel.cpp:104 and :119-124: `ciEquals(levelId, \"M17_MT_1\") && gate.kind == 1 && gate.id >= 13 && gate.id <= 32`). This is the kind of per-level special case AGENTS.md rules out (\"do not add per-level offset tables\"). It also leaves criterion 1 unmet. The static data shows a mechanism that could explain why the pool looks empty, and the worker did not check it. Pad 0 sends type-5 drain requests to all 20 sections (records.txt TAG 0). The task asks \"If the original fills it during play, make that work too\", and draining during play is the same kind of question. Needed for revision: (1) Remove the level/ID override. (2) Find out whether pad 0 at original [125,127]\u00d7[80,86] lies on the route from the hatch, so that early lemmings drain the pool before the player reaches the middle ring. Use the static tracing already done for the pad handler (0x431984..0x4319A7), the receiver drain at 0x42C8EA / 0x42B24D, and the hatch position, plus the clone's drain rate. (3) If the pad explains K2, fix it through the clone's pad/drain path and report the timing. If not, say plainly in the report that static evidence shows the original starts this pool full and ask the lead/user for a decision. Do not ship a per-level override. Replays and the receiver census are fine and do not need to be redone unless behavior changes.",
+        "checks": [
+          {
+            "criterion": "The report names the level-data field or rule that sets the receiver's start fill, with static addresses or record offsets, and the changed load and World call path.",
+            "passed": false,
+            "evidence": [
+              {
+                "path": "docs/scratch/acid-pool-start-001.md",
+                "detail": "Lines 9-10 name the real rule: the request at +0x18C selects low (+0xA0) when it equals 1 and high (+0x98) otherwise, at 0x42AEF6..0x42AF83. They also state that the installed M17_MT_1 records hold request 0, so the original starts this pool full. Line 10 calls the dry start a 'playability override'. No level-data field or rule produces the dry start, so the field/rule the criterion asks for is not shown to set this start fill."
+              },
+              {
+                "path": "src/sim/RetailLevel.cpp",
+                "detail": "Lines 104 and 119-124 hard-code `ciEquals(levelId, \"M17_MT_1\")` and object IDs 13..32 to force request=1 and animated=true. This is a per-level special case in the production loader, not a data-driven rule, and AGENTS.md forbids adding per-level tables. I disassembled 0x42ACAC myself: [+0x18C]==1 copies +0xA0 into +0x1A8 (0x42AF0B-0x42AF1D); otherwise +0x98 is copied (0x42AF71-0x42AF83). This matches the worker's reading that request 0 means full."
+              },
+              {
+                "path": "build/acid-pool-start-001/records.txt",
+                "detail": "Lines 209-228: all 20 M17_MT_1 kind-1 sections have request 0, high 9, serialized 9, low 0. Lines 229-249 (TAG 0): pad 0 sends type 5 (drain) to all 20. This is a data path to an empty pool that the worker did not investigate. In contrast, H10_MT_1 and H15_MT_1 (lines 114-123) are authored with request 1, which shows the field is used to author empty starts and is not set here."
+              }
+            ]
+          },
+          {
+            "criterion": "A clone frame under build/acid-pool-start-001/ of Under and Up. (M17_MT_1) at level start shows the central acid pool not filled, and the acid hazard does not kill a lemming where no acid is drawn.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/acid-pool-start-001/initial-yaw-128.png",
+                "detail": "The production headless startup frame at yaw 128 shows the middle ring of the tower with no acid surface drawn."
+              },
+              {
+                "path": "build/acid-pool-start-001/world-check.log",
+                "detail": "The report (line 18) cites this log for direct World contacts at Y 47 and each section midpoint. All 20 ordinary lemmings stayed active and none drowned. The full-height control drowned in all 20 sections. The criterion is met, but only through the hard-coded override criticised under criterion 1."
+              }
+            ]
+          },
+          {
+            "criterion": "A table in the report lists every installed level with a fluid receiver and its start fill before and after; the promoted playtest replays still reproduce or diverge only as reported, and the smoke profile passes.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "docs/scratch/acid-pool-start-001.md",
+                "detail": "Lines 22-104 give a census of 77 levels and 520 receivers with before/after heights. Only M17_MT_1 changes (9\u00d720 to 0\u00d720). Lines 106-133 list 22 promoted replays, all PASS with won=1. Under and Up has no promoted recording."
+              },
+              {
+                "path": "build/acid-pool-start-001/replays.json",
+                "detail": "Exact recording files and their results for the 22 replays run through the public --replay path."
+              },
+              {
+                "path": "build/agent-runs/20261212T185320-50324-4326c6dd/verification.log",
+                "detail": "Line 287: '100% tests passed, 0 tests failed out of 95' for the main smoke tier. Line 555: '100% tests passed, 0 tests failed out of 84' for recovery."
+              }
+            ]
+          }
+        ]
+      },
+      "last_failure": "Smoke passed: main 95/95 and recovery 84/84. The startup frame, receiver table and replays are in order. The problem is the fix itself. It does not come from a level-data field or rule. The worker's own static trace shows that the original reader starts this pool full. I confirmed this independently at 0x42ACAC. The request at +0x18C is compared with 1 at 0x42AEF6. When it equals 1, the current height at +0x1A8 is set to the low endpoint +0xA0 (0x42AF0B..0x42AF1D). Otherwise it is set to the high endpoint +0x98 (0x42AF71..0x42AF83). All 20 M17_MT_1 sections store request 0 with high 9 and low 0. H10_MT_1 and H15_MT_1 are authored with request 1 and do start empty. To get the dry start, the worker hard-coded a level-name check plus an object-ID range into the production loader (src/sim/RetailLevel.cpp:104 and :119-124: `ciEquals(levelId, \"M17_MT_1\") && gate.kind == 1 && gate.id >= 13 && gate.id <= 32`). This is the kind of per-level special case AGENTS.md rules out (\"do not add per-level offset tables\"). It also leaves criterion 1 unmet. The static data shows a mechanism that could explain why the pool looks empty, and the worker did not check it. Pad 0 sends type-5 drain requests to all 20 sections (records.txt TAG 0). The task asks \"If the original fills it during play, make that work too\", and draining during play is the same kind of question. Needed for revision: (1) Remove the level/ID override. (2) Find out whether pad 0 at original [125,127]\u00d7[80,86] lies on the route from the hatch, so that early lemmings drain the pool before the player reaches the middle ring. Use the static tracing already done for the pad handler (0x431984..0x4319A7), the receiver drain at 0x42C8EA / 0x42B24D, and the hatch position, plus the clone's drain rate. (3) If the pad explains K2, fix it through the clone's pad/drain path and report the timing. If not, say plainly in the report that static evidence shows the original starts this pool full and ask the lead/user for a decision. Do not ship a per-level override. Replays and the receiver census are fine and do not need to be redone unless behavior changes.",
+      "blocker": "The revision fixes what the last review asked for. It removes the per-level M17_MT_1/ID 13..32 override (the only M17_MT_1 hits in src/ are now test files). It traces how the pool drains during play: placed rat 39 reaches pad 0 at about 4.06 s, all 20 sections get type-5 drain requests, and the pool falls at 0.5 per second until it is dry at about 22 s. The report says plainly that the installed data and the shipped reader at 0x42AEF6..0x42AF83 start this pool full, and it asks the lead for a decision. Smoke passed for this run: main 95/95 and recovery 84/84. Criterion 2 cannot be met without breaking a rule. It asks for a frame at level start with the pool not filled, but static evidence says the original starts it full, and the only clone change that would give a dry first frame is the per-level override AGENTS.md forbids. revision-initial-world-yaw-128.png shows the full yellow ring at startup. Revising again cannot fix this. The user or lead has to decide whether the rat-triggered early drain resolves playtest 32 K2, or whether the milestone needs a dry first frame despite the authored data. In that case the acceptance criterion would need to change, which a reviewer cannot do.",
+      "review": {
+        "decision": "blocked",
+        "reason": "The revision fixes what the last review asked for. It removes the per-level M17_MT_1/ID 13..32 override (the only M17_MT_1 hits in src/ are now test files). It traces how the pool drains during play: placed rat 39 reaches pad 0 at about 4.06 s, all 20 sections get type-5 drain requests, and the pool falls at 0.5 per second until it is dry at about 22 s. The report says plainly that the installed data and the shipped reader at 0x42AEF6..0x42AF83 start this pool full, and it asks the lead for a decision. Smoke passed for this run: main 95/95 and recovery 84/84. Criterion 2 cannot be met without breaking a rule. It asks for a frame at level start with the pool not filled, but static evidence says the original starts it full, and the only clone change that would give a dry first frame is the per-level override AGENTS.md forbids. revision-initial-world-yaw-128.png shows the full yellow ring at startup. Revising again cannot fix this. The user or lead has to decide whether the rat-triggered early drain resolves playtest 32 K2, or whether the milestone needs a dry first frame despite the authored data. In that case the acceptance criterion would need to change, which a reviewer cannot do.",
+        "checks": [
+          {
+            "criterion": "The report names the level-data field or rule that sets the receiver's start fill, with static addresses or record offsets, and the changed load and World call path.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "docs/scratch/acid-pool-start-001.md",
+                "detail": "Lines 9-12 name the rule. Reader 0x42ACAC stores the request in object +0x18C at 0x42AE5D. The record holds kind at +0x04, high at +0x28, serialized height at +0x30 and low at +0x38. 0x42AEF6..0x42AF1D selects low when the request is 1, and 0x42AF65..0x42AF83 selects high otherwise. Line 12 covers the drain during play: pad latch/send at 0x431984..0x4319A7, type-5 request write at 0x42C8EA, and the rate step at 0x42B42F..0x42B44E with rate 0.5 at 0x4BF740. Line 16 gives the load and World path: loadRetailLevelReport \u2192 linkLevelGates \u2192 FluidGate::initialise \u2192 World, and World::updateSegment \u2192 stepRats \u2192 stepGadgetContacts \u2192 dispatchLeverMessages \u2192 FluidGate::step. These match the previous review's independent reading of 0x42ACAC."
+              },
+              {
+                "path": "build/acid-pool-start-001/records.txt",
+                "detail": "Installed records show all 20 M17_MT_1 kind-1 sections with request 0, high 9 and low 0, and pad 0 sending type 5 to all 20. This supports the data-driven rule the report names."
+              }
+            ]
+          },
+          {
+            "criterion": "A clone frame under build/acid-pool-start-001/ of Under and Up. (M17_MT_1) at level start shows the central acid pool not filled, and the acid hazard does not kill a lemming where no acid is drawn.",
+            "passed": false,
+            "evidence": [
+              {
+                "path": "build/acid-pool-start-001/revision-initial-world-yaw-128.png",
+                "detail": "I viewed this frame. The startup frame at yaw 128 shows the central ring completely full of yellow acid. This contradicts the criterion's requirement that the pool be not filled at level start."
+              },
+              {
+                "path": "build/acid-pool-start-001/revision-drained-yaw-128.png",
+                "detail": "I viewed this frame. The walkway only shows dry after an untouched 3,800-frame run, at timer 04:34, not at level start."
+              },
+              {
+                "path": "build/acid-pool-start-001/revision-check.log",
+                "detail": "Lines 248-302: NATURAL_PAD 4060 delivered=20 height=8.99. The height falls from 9 to 0 by 18.04 s after contact. CONTACT_CONTROL drained_falling=20 full_drowning=20. The hazard follows the drawn height, but the pool starts full. Static data (0x42AEF6..0x42AF83 with request 0) says the original also starts full, so only a forbidden per-level override could give a dry start. A user or lead decision is needed."
+              }
+            ]
+          },
+          {
+            "criterion": "A table in the report lists every installed level with a fluid receiver and its start fill before and after; the promoted playtest replays still reproduce or diverge only as reported, and the smoke profile passes.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "docs/scratch/acid-pool-start-001.md",
+                "detail": "Lines 22-104 give a census of 77 levels and 520 receivers. Only M17_MT_1 differs: 0\u00d720 under the rejected override and 9\u00d720 now, which matches the authored endpoint. Lines 106-133 list 22 promoted replays, all PASS. Behavior on other levels is unchanged, so reusing those results is justified."
+              },
+              {
+                "path": "build/acid-pool-start-001/replays.json",
+                "detail": "Exact recording files and their won=1/completed=1 results."
+              },
+              {
+                "path": "build/agent-runs/20261212T190447-50324-7aad5c95/verification.log",
+                "detail": "This run's supervisor smoke: line 287 '100% tests passed, 0 tests failed out of 95' (main) and line 555 '100% tests passed, 0 tests failed out of 84' (recovery)."
+              }
+            ]
+          }
+        ]
+      }
     },
     {
       "id": "gate-push-hitbox-001",

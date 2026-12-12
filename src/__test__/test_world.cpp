@@ -874,7 +874,7 @@ void testAcidHazardSharesDrown() {
   check(w.dead() == 1, "shared drown increments dead");
 }
 
-// Feet inside a teleport AABB move to the partner pad after teleportDelayTicks.
+// Feet inside a teleport AABB move to the partner pad after the spin and wait.
 void testTeleportPad() {
   std::cout << "teleport pad relocates a walker\n";
   LevelSetup s;
@@ -900,7 +900,7 @@ void testTeleportPad() {
     const Lemming& l = w.lemmings()[0];
     if (l.state == State::Teleporting)
       sawTeleport = true;
-    if (l.state == State::Walker && l.x == 200 && l.y == 40) {
+    if (l.state == State::TeleportArrival && l.x == 200 && l.y == 40) {
       check(sawTeleport, "entered Teleporting before the snap");
       check(l.facing == Facing::Left, "facing preserved across teleport");
       // Without pads the same walker never reaches column 200 in 20 ticks.
@@ -919,7 +919,7 @@ void testTeleportPad() {
       return;
     }
   }
-  check(false, "walker relocated to partner (200, 40) within 20 ticks");
+  check(false, "actor relocated to partner (200, 40) within 20 ticks");
 }
 
 // Feet inside a SpeedPad AABB receive a temporary 2x walk speed (FASTER).

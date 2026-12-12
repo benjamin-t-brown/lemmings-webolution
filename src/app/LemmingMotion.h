@@ -13,6 +13,8 @@ struct LemmingDrawPosition {
   double x = 0.0;
   double y = 0.0;  // terrain feet, Y down
   double z = 0.75;  // radial blend: 0 inner shell, 1 outer shell
+  double teleportProgress = -1.0;  // fractional spin, or negative outside a pad
+  double spriteScale = 1.0;
 };
 
 // Provisional clone motion buffers one interval of confirmed positions and
@@ -47,6 +49,7 @@ class LemmingMotionTracker {
     sim::Facing facing = sim::Facing::Right;
     sim::State state = sim::State::Faller;
     std::uint64_t observedMs = 0;
+    std::uint64_t phaseStartMs = 0;  // level time Teleporting / TeleportArrival began
     // Radial easing is independent of discontinuities in the X/Y path.
     double laneZ = 0.75;
     bool firstHatchDrawPending = false;

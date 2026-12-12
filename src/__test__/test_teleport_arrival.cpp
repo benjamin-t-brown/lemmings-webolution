@@ -18,7 +18,7 @@ int main() {
   LevelSetup setup;
   setup.terrain = Terrain(256, 96);
   setup.terrain.fillBox(0, 41, 256, 55, Material::Earth);
-  setup.teleports = {{74, 32, 12, 8, 200, 40}, {194, 32, 12, 8, 80, 40}};
+  setup.teleports = {{74, 32, 12, 8, 200, 40, 0.35}, {194, 32, 12, 8, 80, 40, 0.0}};
   setup.totalLemmings = 0;
   setup.saveTarget = 0;
   setup.skills.fill(1);
@@ -43,17 +43,20 @@ int main() {
   });
 
   const auto& actor = world.lemmings().front();
-  for (int i = 0; i < 3; ++i) {
+  // teleport-timing-001: the pull-in and the hidden pad wait both keep the source pose.
+  const int departureTicks = world.rules().teleportPullTicks + 2;  // 350 ms rounds up at 5 Hz
+  for (int i = 0; i < departureTicks; ++i) {
     world.advanceElapsedMs(200);
     check(actor.state == State::Teleporting && actor.x == 80 && actor.y == 40,
-          "departure spin stays at its source for the existing delay");
+          "departure holds the source cell through the spin and authored wait");
+    check(departures == 1 && arrivals == 0, "arrival cue waits for relocation");
   }
   world.advanceElapsedMs(200);
   check(departures == 1 && arrivals == 1, "teleport cues occur once, on entry and relocation");
   check(actor.teleportPadsLatched == std::vector<std::size_t>{0, 1},
         "arrival immediately latches the partner pad");
 
-  for (int i = 0; i < 3; ++i) {
+  for (int i = 0; i < world.rules().teleportArrivalTicks; ++i) {
     check(actor.state == State::TeleportArrival && actor.frame == i && actor.x == 200 &&
               actor.y == 40 && actor.facing == Facing::Left,
           "arrival spin starts at frame zero and holds the destination pose");
@@ -64,9 +67,9 @@ int main() {
           "partial updates do not advance the arrival state or move the actor");
     world.advanceElapsedMs(100);
   }
-  check(actor.state == State::Walker && actor.x == 200 && world.canAssign(0, Skill::Builder),
-        "walking and skill eligibility resume after the spin");
+  check(actor.state == State::Walker && actor.x == 194 && world.canAssign(0, Skill::Builder),
+        "walking and skill eligibility resume six cells out in the incoming facing");
   world.advanceElapsedMs(200);
-  check(actor.state == State::Walker && actor.x < 200 && departures == 1 && arrivals == 1,
+  check(actor.state == State::Walker && actor.x < 194 && departures == 1 && arrivals == 1,
         "the actor walks out facing left without re-entering the partner pad");
 }

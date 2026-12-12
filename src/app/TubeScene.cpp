@@ -636,6 +636,8 @@ std::optional<PreparedActorSprite> prepareInjectedWalker(
     const CameraBasis& camera, const SceneOptions& options,
     const SceneOptions::InjectedNativeWalker& injected, const AssetLibrary& lib,
     const TubePassBounds& bounds, bool forDrawing, const ActorPoseResult* airbornePose = nullptr) {
+  if (injected.spriteScale <= 0.0)
+    return std::nullopt;
   if (!airbornePose && !options.composeSkipActorVisibility &&
       !actorSubmissionVisible(injected.plus8X, injected.plus8Z, injected.renderEnabled, bounds))
     return std::nullopt;
@@ -717,6 +719,16 @@ std::optional<PreparedActorSprite> prepareInjectedWalker(
   auto placement = app::actorSpritePlacement(frame, worldPosition, camera, selection.mirrored, -1);
   if (!placement)
     return std::nullopt;
+  if (injected.spriteScale != 1.0) {
+    // Map the native shrinking/growing rectangle to clone sprite size.
+    // Keep the frame centre, matching the scaled-sprite path at 0x47A190.
+    const double x = (placement->left + placement->right) * 0.5;
+    const double y = (placement->top + placement->bottom) * 0.5;
+    placement->left = std::lerp(x, placement->left, injected.spriteScale);
+    placement->right = std::lerp(x, placement->right, injected.spriteScale);
+    placement->top = std::lerp(y, placement->top, injected.spriteScale);
+    placement->bottom = std::lerp(y, placement->bottom, injected.spriteScale);
+  }
   int spriteGravity = injected.verticalDir;
   double antiGravCos = 0.0;
   if (injected.antiGravTurn >= 0.0 && walkSprite->name == "cartwheel") {
@@ -2486,22 +2498,30 @@ std::vector<SceneOptions::InjectedNativeWalker> injectedWalkersFromWorld(
     // READ 40B4AF hides the intact actor on splat entry. Retain its vector
     // slot so screen-box/hover indices for other live actors stay aligned.
     walker.renderEnabled = lemming.state != sim::State::Splatter && !lemming.ratVictim;
+    // Inside the departure pad between the pull-in and the partner emerge; keep the slot.
+    if (lemming.state == sim::State::Teleporting && lemming.frame >= world.rules().teleportPullTicks)
+      walker.renderEnabled = false;
     walker.plus8X = sample.x;
     walker.plus8Y = sample.y;
     walker.plus8Z = sample.z;
+    double teleportProgress = -1.0;
     if (motion) {
       const auto drawn = motion->positionOf(i, world);
       walker.plus8X = drawn.x;
       walker.plus8Y = terrainHeight - 1.0 - drawn.y;
       // Reuse the displayed radial lane for placement, occlusion and picking.
       walker.plus8Z = drawn.z;
+      walker.spriteScale = drawn.spriteScale;
+      teleportProgress = drawn.teleportProgress;
     }
     walker.facing = static_cast<int>(lemming.facing);
     walker.verticalDir = lemming.verticalDir;
     walker.sheetType = lemming.sheetType;
+    if (lemming.state == sim::State::Teleporting || lemming.state == sim::State::TeleportArrival)
+      walker.rotationPhase = 0.5;  // 0x4352D2 / 0x4356B8 set the pad view phase.
     // Use the tracked clip and entry, or walk entry 0 without a tracker.
     if (anim != nullptr) {
-      const LemmingAnimPose pose = anim->poseOf(i);
+      const LemmingAnimPose pose = anim->poseOf(i, teleportProgress);
       walker.clip = pose.clip;
       walker.walkTemporalIndex = pose.temporalIndex;
       walker.drownSeconds = pose.drownSeconds;

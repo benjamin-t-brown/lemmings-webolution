@@ -64,6 +64,7 @@ void sweep(const AssetLibrary& lib, const fs::path& out) {
     std::vector<Visit> watched;
     int entries = 0, arrivals = 0, departures = 0, reentries = 0;
     long maxTransit = 0;
+    long transitBound = 0;
     long released = -1;
     const long cap = setup->timeLimitTicks > 0 ? setup->timeLimitTicks*200L+2000 : 2000000;
     while (w.levelClockMs() < static_cast<unsigned long>(cap) && !w.finished()) {
@@ -82,6 +83,8 @@ void sweep(const AssetLibrary& lib, const fs::path& out) {
           if (a.state == State::Teleporting && v.previous != State::Teleporting) {
             if (v.destination >= 0) ++reentries;
             ++entries; v.entered = now; event("enter");
+            transitBound = std::max(transitBound,
+                200L * (w.rules().teleportPullTicks + w.teleportWaitTicks(a)));
           }
           if (v.entered >= 0) {
             maxTransit = std::max(maxTransit, now - v.entered);
@@ -101,18 +104,23 @@ void sweep(const AssetLibrary& lib, const fs::path& out) {
     }
     summary(table, name, w);
     visits << name << ',' << entries << ',' << arrivals << ',' << departures << ',' << maxTransit << ',' << reentries << '\n';
-    check(reentries == 0 && maxTransit <= 800, name + " natural visits have bounded transit and no immediate re-entry");
-    // Check each pad visit against the four-tick transition bound.
+    check(reentries == 0 && maxTransit <= transitBound, name + " natural visits have bounded transit and no immediate re-entry");
+    // Check each pad visit against four cartwheel wraps plus the pad's authored wait.
     for (std::size_t i=0; i<setup->teleports.size(); ++i) for (Facing face : {Facing::Left, Facing::Right}) {
       LevelSetup route = *setup; route.totalLemmings=0; route.saveTarget=0;
+      // The longer transit releases this actor into a rat punch at the pad edge.
+      // Isolate the contact-latch fixture so it still exercises departure and rearming.
+      // The natural sweep above retains all installed rats.
+      if (name == "M19_MT_1" && i == 1 && face == Facing::Left)
+        route.rats.clear();
       const auto& pad=route.teleports[i];
       Lemming l; l.x=route.terrain.wrapX(pad.x+pad.width/2); l.y=pad.y+pad.height;
       l.state=State::Walker; l.facing=face;
       World trial(std::move(route)); trial.place(l);
       trial.advanceElapsedMs(200);
       check(trial.lemmings()[0].state==State::Teleporting, name+" enters pad "+std::to_string(i));
-      // World's common update tail also increments the frame counter.
-      for (int t=0;t<6 && trial.lemmings()[0].state==State::Teleporting;++t) trial.advanceElapsedMs(200);
+      const int transitTicks = trial.rules().teleportPullTicks + trial.teleportWaitTicks(trial.lemmings()[0]);
+      for (int t=0;t<transitTicks && trial.lemmings()[0].state==State::Teleporting;++t) trial.advanceElapsedMs(200);
       const Lemming arrival=trial.lemmings()[0];
       check(arrival.state==State::TeleportArrival && arrival.x==trial.terrain().wrapX(pad.destX) && arrival.y==pad.destY && arrival.facing==face,
             name+" reaches serialized partner and preserves facing");

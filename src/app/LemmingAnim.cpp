@@ -75,6 +75,7 @@ void LemmingAnimTracker::advance(const sim::World& world,
       e.state = lemming.state;
       e.clip = lemmingClipName(lemming);
       e.clock = ActorAnimClockState{};
+      e.clipEntries = 0;
       e.seconds = 0.0;
       e.clock.loopAtEnd = lemmingClipLoops(e.clip) && lemming.state != sim::State::Splatter;
     }
@@ -86,7 +87,8 @@ void LemmingAnimTracker::advance(const sim::World& world,
     const Sprite* clip = sheet ? sheet->find(e.clip) : nullptr;
     if (clip == nullptr || clip->animations.empty())
       continue;
-    const ActorAnimStrip strip{static_cast<int>(clip->animations.size()), clipRate(*clip)};
+    e.clipEntries = static_cast<int>(clip->animations.size());
+    const ActorAnimStrip strip{e.clipEntries, clipRate(*clip)};
     e.clock = advanceActorAnimClock(e.clock, strip, std::max(0.0, elapsedSeconds));
     // Native actor_falling umbrella completion selects "float". The provisional clone
     // handover occurs at frame end and discards excess opening time.
@@ -98,11 +100,15 @@ void LemmingAnimTracker::advance(const sim::World& world,
   }
 }
 
-LemmingAnimPose LemmingAnimTracker::poseOf(std::size_t index) const {
+LemmingAnimPose LemmingAnimTracker::poseOf(std::size_t index, double teleportProgress) const {
   if (index >= entries_.size() || !entries_[index].valid)
     return {};
   const auto& e = entries_[index];
-  return {e.clip, e.clock.temporalIndex, e.state == sim::State::Drown ? e.seconds : -1.0};
+  // Type 0x28 plays four forward cartwheel wraps on both pads. Sample
+  // from the same progress that drives the pose and sprite size.
+  const int frame = teleportProgress < 0.0 ? e.clock.temporalIndex :
+      static_cast<int>(std::fmod(teleportProgress * 4.0, 1.0) * e.clipEntries);
+  return {e.clip, frame, e.state == sim::State::Drown ? e.seconds : -1.0};
 }
 
 int bomberCountdownDigit(const sim::Lemming& lemming) {

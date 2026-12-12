@@ -97,6 +97,8 @@ struct Lemming {
   // Store excluded pad indices per actor, transposing the original's
   // pad+0x248 list of actor IDs. Leaving a pad's closed AABB rearms it.
   std::vector<std::size_t> teleportPadsLatched;
+  // Source of the current departure, independent of the overlap latch list.
+  std::size_t teleportSource = static_cast<std::size_t>(-1);
 
   bool canClimb = false;   // climber and floater are permanent, not states
   bool canFloat = false;
@@ -203,6 +205,7 @@ struct Teleport {
   int height = 8;
   int destX = 0;
   int destY = 0;
+  double waitSeconds = -1.0;  // negative when no authored wait is available
 };
 
 // speedup_two_way.a3d uses vtable 0x004B1178. FUN_00432742 calls
@@ -703,12 +706,11 @@ public:
     // teleport.a3d (vtable 0x004B1250) uses overlap 0x00430BA1 at
     // 0x00435467 / 0x004354CB. Type 0x28 (0x0041A310) counts down
     // from push 4 at state+0x18 before type 0x2c (0x0041B590).
-    // 0x0043503C places X at partner[+0x1b0] + facing*6*t and Y at
-    // partner[+0x1b8] + 2.0 (0x004B1238). The clone snaps to the
-    // partner's feet cell after the delay, as on MM_TELE_003.
-    // teleport_fx.a3d is visual.
-    int teleportDelayTicks = 4;  // state+0x18 countdown from push 4
-    int teleportArrivalTicks = 3;  // Provisional: match the clone's 600 ms departure spin.
+    // Four 16-entry cartwheel wraps at 0.06 / 2 seconds per entry give
+    // 1.92 s nominal. Provisional clone timing rounds each spin to 2 s at 5 Hz.
+    int teleportPullTicks = 10;
+    int teleportArrivalTicks = 10;
+    int teleportHiddenTicks = 3;  // provisional fallback for pads without authored data
     // speedup_two_way.a3d (vtable 0x004B1178) uses FUN_00432742 to
     // scan list 0x004C88D0 via 0x00430BA1, filtering facing (+0xbc)
     // and gravity (+0xa0). FUN_00432632 sends (-2,6,1) via FUN_00433B2E
@@ -830,6 +832,8 @@ public:
   const std::vector<EvilRat>& rats() const { return setup_.rats; }
   const LevelSetup& setup() const { return setup_; }
   const Rules& rules() const { return rules_; }
+  int teleportWaitTicks(const Lemming& l) const;
+  int teleportExitDistance(const Lemming& l) const;
 
   // The selected hatch keeps its in-flight countdown when its interval changes.
   void setHatchReleaseRate(std::size_t hatch, int rate, double seconds, int ticks);

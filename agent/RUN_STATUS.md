@@ -12,6 +12,9 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 - rat-hit-sound-002: **blocked** — A lemming punched off by a rat plays the original's sound, not Ohno
 - gl-presenter-web-001: **blocked** — OpenGL phase 2b: WebGL2 presenter, Start-page renderer choice and software fallback
 - gl-perf-001: **blocked** — OpenGL performance: native GL frame cost far below software, no per-frame GPU stalls
+- teleport-timing-001: **ready** — Teleport sequence: walk in, caught, sucked in, delay, reverse out of the partner (playtest 32 K1)
+- acid-pool-start-001: **ready** — Under and Up: the large central acid pool starts not filled (playtest 32 K2)
+- gate-push-hitbox-001: **ready** — Lemmings passing the 2-lemming gate do not push the second lemming off the cylinder (playtest 32 K3)
 
 ## Recently completed queue entries
 

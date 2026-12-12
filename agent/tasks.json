@@ -44413,6 +44413,24 @@
         "log": "build\\agent-runs\\20261212T200951-49648-859a13ed\\verification.log",
         "verified_content": "032bca1410c518d1f4753be0787d1524d93d74043d459eddfa857ce4e3031daa"
       }
+    },
+    {
+      "id": "export-scan-teleport-comment-001",
+      "title": "Reword the teleport timing comment in World.h so the main export scan passes",
+      "status": "ready",
+      "depends_on": [
+        "teleport-facing-001"
+      ],
+      "requires_original_execution": false,
+      "verification": "smoke",
+      "stop_after_review": true,
+      "kind": "implementation",
+      "user_authorized": true,
+      "scope": "Lead, 2026-12-12: scripts/export_main.py (the public main export, run by build/lead/update_main_develop.sh) refuses the current develop tree with one hit: `src/sim/World.h:710: development-history text 'Playtest'`. The comment above teleportPullTicks (added by teleport-timing-002) says \"Playtest 32 K4's capture drives the 5 Hz clone phases\". Reword that comment so it keeps its meaning without development-history wording (the scan's HISTORY pattern rejects playtest*, worker(s), supervisor(s), task ids such as name-001, build/agent-runs, docs/scratch and agent/ paths); for example say the phases follow a recorded capture of the original game's teleporter. Change comments only; no code, constant or behaviour change. Run `python scripts/export_main.py` and confirm it reports no scan hits across the whole tree; if other hits appear, reword those comments the same way and list them. Difficulty: routine. Recommended model: Sonnet. Reason: a comment-only wording change checked by an existing script. Playable v1, per agent/IMPLEMENTATION_PLAN.md and AGENTS.md 'Project lead direction'. Evidence of failure: the playtest ledgers under docs/playtest/. Use retained evidence and the static REA profile for what the original does; where static evidence is insufficient choose the simplest behavior that is correct for a player and label it provisional. No original execution, debugger, hooks or capture. Use a private temporary save path; never the installed or normal user save. No subagents or concurrent writers; no queue, verifier, controller or shared-instruction edits. Short report under docs/scratch/ with the production call path, limitations and a two-line handoff. Finish needs_review. Replay policy: a promoted recording that diverges only because of this task's intended fix does not block acceptance; name it with step and reason in the report and the lead retires it. Never edit, rename or weaken a recording or the replay check. Gate (AGENTS.md \"Verification tiers\"): the supervisor runs the smoke profile. Do not add before/after replay fixtures, frozen-source builds, identity checks or per-task scripted routes. The recorded human wins under docs/playtest/replays/ are the regression routes: run `webolution --game-dir \"Lemmings Revolution\" --replay <file>` on the ones for levels this change can affect and report each result; if an intended change makes one diverge, say why and leave the file alone. Before finishing, build the smoke_tests target and run the smoke-labelled tests, not only the game executable. End the report with a what-to-check note: level, action, expected result. Disk space: never copy the game installation or its large files (lemmings.box, the AVI files, the disc image); read them from the registered Lemmings Revolution folder, or hard-link them with os.link when a separate game folder is needed. Before finishing, delete the probe and scratch executables and object files you built under build/<task-id>/; keep their sources, logs and frames. Comments in src/ must not name playtests, workers, task ids or agent/docs paths: scripts/export_main.py rejects that wording for the public main branch.",
+      "acceptance": [
+        "`python scripts/export_main.py` completes with no development-history scan hits; its output is saved under build/export-scan-teleport-comment-001/ and quoted in the report.",
+        "The diff changes comments only (no code, constants or behaviour), shown by the diff; the smoke profile passes."
+      ]
     }
   ]
 }

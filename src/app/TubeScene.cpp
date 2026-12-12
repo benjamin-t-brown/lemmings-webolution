@@ -2519,8 +2519,8 @@ std::vector<SceneOptions::InjectedNativeWalker> injectedWalkersFromWorld(
     walker.facing = static_cast<int>(lemming.facing);
     walker.verticalDir = lemming.verticalDir;
     walker.sheetType = lemming.sheetType;
-    if (lemming.state == sim::State::Teleporting || lemming.state == sim::State::TeleportArrival)
-      walker.rotationPhase = 0.5;  // 0x4352D2 / 0x4356B8 set the pad view phase.
+    // Both teleport cartwheels use the walking view basis. A half-turn in
+    // the clone's view selector makes the lemming appear to turn at contact.
     // Use the tracked clip and entry, or walk entry 0 without a tracker.
     if (anim != nullptr) {
       const LemmingAnimPose pose = anim->poseOf(i, teleportProgress);

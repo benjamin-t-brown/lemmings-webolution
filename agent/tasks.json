@@ -44304,7 +44304,7 @@
     {
       "id": "teleport-facing-001",
       "title": "A lemming keeps its facing when it hits a teleporter (playtest 32 K5)",
-      "status": "ready",
+      "status": "done",
       "depends_on": [
         "teleport-timing-002"
       ],
@@ -44318,7 +44318,101 @@
         "The report names the cause (which code chose the opposite facing for the teleport cartwheel) with clone frames on Under and Up. (M17_MT_1) from before the change showing the turn at contact, and names the changed call path.",
         "Clone frames under build/teleport-facing-001/ on Under and Up. (M17_MT_1) show a lemming walking into the portal keeping its facing through the entry spin and shrink, and the same facing through the exit growth and the walk away, compared with the matching frames of the user's capture.",
         "The report states whether AntiGrav cartwheels were affected and what was done; the promoted playtest replays still reproduce or diverge only as reported, and the smoke profile passes."
-      ]
+      ],
+      "loop_attempts": 1,
+      "run_id": "20261212T200951-49648-859a13ed",
+      "started": "2026-12-12T20:09:52.243422+00:00",
+      "finished": "2026-12-12T20:23:06.281764+00:00",
+      "last_run": "build/agent-runs/20261212T200951-49648-859a13ed",
+      "review": {
+        "decision": "accept",
+        "reason": "The diff (before-diff.txt) is one production change. In src/app/TubeScene.cpp, injectedWalkersFromWorld no longer sets rotationPhase=0.5 for State::Teleporting and State::TeleportArrival. That phase was added in prepareInjectedWalker (TubeScene.cpp:668) and rotated the view vectors 180 degrees in view selection. Before and after OpenGL frames on M17_MT_1 show the flip at contact and its fix on both the entry and exit sides, and they match the right-facing direction in the user's capture. The simulation facing is untouched. AntiGrav was assessed as not affected and left alone. Replays were checked against the inventory, and smoke and recovery both pass. The report labels the provisional choice: what the original's 0.5 setter at 0x4352D2/0x4356B8 does to view selection is still unresolved.",
+        "checks": [
+          {
+            "criterion": "The report names the cause (which code chose the opposite facing for the teleport cartwheel) with clone frames on Under and Up. (M17_MT_1) from before the change showing the turn at contact, and names the changed call path.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "docs/scratch/teleport-facing-001.md",
+                "detail": "Names the cause. injectedWalkersFromWorld set rotationPhase 0.5 for both teleport states, and prepareInjectedWalker passed it to spriteViewScores, which rotated the facing-derived view vectors by 180 degrees. Also names the call path: TubeScene injectedWalkersFromWorld -> prepareInjectedWalker -> SpriteView selection, with World::stepTeleporting unchanged."
+              },
+              {
+                "path": "build/agent-runs/loop-47b1c7f65d6e4a71a3e84932a58ec46a/0002-review-766b7b/before-diff.txt",
+                "detail": "The only production change removes the two lines in TubeScene.cpp that set walker.rotationPhase = 0.5 for Teleporting/TeleportArrival. Blocker 0.25 and Digger 0.75 are untouched."
+              },
+              {
+                "path": "build/teleport-facing-001/before/entry/8500ms.png",
+                "detail": "Before the change, the lemming walks right toward the upper portal with its face toward the right."
+              },
+              {
+                "path": "build/teleport-facing-001/before/entry/8600ms.png",
+                "detail": "Before the change, at contact the cartwheel-entry lemming's face points left, toward the camera's left. This shows the turn at contact."
+              },
+              {
+                "path": "build/teleport-facing-001/before/exit/14900ms.png",
+                "detail": "Before the change, the exit cartwheel at the lower portal also shows the lemming's face pointing left."
+              }
+            ]
+          },
+          {
+            "criterion": "Clone frames under build/teleport-facing-001/ on Under and Up. (M17_MT_1) show a lemming walking into the portal keeping its facing through the entry spin and shrink, and the same facing through the exit growth and the walk away, compared with the matching frames of the user's capture.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/teleport-facing-001/after/entry/8600ms.png",
+                "detail": "After the change, at contact the cartwheeling lemming faces right, the same as in the 8.5 s walk frame (after/entry/8500ms.png)."
+              },
+              {
+                "path": "build/teleport-facing-001/after/entry/9900ms.png",
+                "detail": "After the change, the entry shrink shows a small lemming receding into the beam with no reversal."
+              },
+              {
+                "path": "build/teleport-facing-001/after/exit/14900ms.png",
+                "detail": "After the change, the exit growth cartwheel faces right. This is the opposite of before/exit/14900ms.png."
+              },
+              {
+                "path": "build/teleport-facing-001/after/exit/15500ms.png",
+                "detail": "After the change, the lemming walks away to the right of the lower portal."
+              },
+              {
+                "path": "docs/playtest/reference/pt32-portal/top_in.png",
+                "detail": "In the user's capture of the original, the lemming walks right into the upper portal and starts cartwheeling at about 1.12 s with no turn."
+              },
+              {
+                "path": "docs/playtest/reference/pt32-portal/bot_out.png",
+                "detail": "In the user's capture, the lemming grows out of the lower portal and walks away to the right by about 8 s. This matches the clone's after-change frames."
+              },
+              {
+                "path": "build/teleport-facing-001/after-left/entry/24200ms.png",
+                "detail": "In the left-facing visit, the lemming at the portal faces left at contact. after-left/exit/31500ms.png shows the walk away to the left. No capture of the original exists for the left route, and the report says so."
+              }
+            ]
+          },
+          {
+            "criterion": "The report states whether AntiGrav cartwheels were affected and what was done; the promoted playtest replays still reproduce or diverge only as reported, and the smoke profile passes.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "docs/scratch/teleport-facing-001.md",
+                "detail": "States that AntiGrav uses the default horizontal phase and does not have the teleport-specific reversal, citing the retained Designed with love crossing. The report says nothing was changed for AntiGrav. The grep of rotationPhase in src/app/TubeScene.cpp confirms the only nonzero phases left are Blocker 0.25, Digger 0.75 and the exit jump 0.25."
+              },
+              {
+                "path": "build/teleport-facing-001/replays.tsv",
+                "detail": "All 30 promoted replays are listed, and each one's level has no linked pad. None of them reaches the teleport states, so none can diverge. The change is draw-only, and the sim state is untouched."
+              },
+              {
+                "path": "build/agent-runs/20261212T200951-49648-859a13ed/verification.log",
+                "detail": "The supervisor smoke profile shows 95/95 smoke tests passed, including the levelsweep chunks, teleportapp, teleportsoftlock_sweep and teleportlinks. Recovery shows 84/84 passed, and git diff --check is clean."
+              }
+            ]
+          }
+        ]
+      },
+      "accepted_at": "2026-12-12T20:23:58.102770+00:00",
+      "accepted_verification": {
+        "log": "build\\agent-runs\\20261212T200951-49648-859a13ed\\verification.log",
+        "verified_content": "032bca1410c518d1f4753be0787d1524d93d74043d459eddfa857ce4e3031daa"
+      }
     }
   ]
 }

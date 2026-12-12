@@ -80,6 +80,7 @@ Models and effort are pinned in `tools.windows.json` under `agent_models`:
 | Claude | `claude-sonnet-5-5` | `high` |
 | agy (default) | `gemini-4-hydrogen-high` | `high` |
 | agy `neon` / `sonnet` / `sonnet-medium` | `gemini-4-neon-high` / `claude-sonnet-5-5-high` / `claude-sonnet-5-5-medium` | in the ID |
+| Codex `sol-medium` | `gpt-6.2-sol` | `medium` |
 | Claude `sonnet-medium` / `opus-medium` | `claude-sonnet-5-5` / `claude-opus-5-5` | `medium` |
 
 Named pins live in `agent_models.<backend>.variants` (user request 2026-12-12).

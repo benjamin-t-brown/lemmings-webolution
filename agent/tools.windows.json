@@ -3,7 +3,13 @@
   "agent_models": {
     "codex": {
       "model": "gpt-6.2-sol",
-      "effort": "high"
+      "effort": "high",
+      "variants": {
+        "sol-medium": {
+          "model": "gpt-6.2-sol",
+          "effort": "medium"
+        }
+      }
     },
     "claude": {
       "model": "claude-sonnet-5-5",

@@ -49,7 +49,10 @@ try {
         if ($LASTEXITCODE -ne 0) { Write-Error "Syncing build/playtest-src failed (exit $LASTEXITCODE)."; exit $LASTEXITCODE }
     }
     if ($Build) {
-        & (Join-Path $PSScriptRoot 'Invoke-Ucrt64.ps1') "cd $Source && cmake --preset gcc-release -DBUILD_TESTING=OFF > /dev/null && cmake --build build/cmake/gcc-release --target webolution -j 16"
+        # Configure only once: re-running the preset rewrites the module dependency
+        # files and rebuilds most objects. cmake --build reconfigures when CMake files change.
+        $Configure = if (Test-Path -LiteralPath (Join-Path $Root "$Source/build/cmake/gcc-release/CMakeCache.txt")) { '' } else { 'cmake --preset gcc-release -DBUILD_TESTING=OFF > /dev/null && ' }
+        & (Join-Path $PSScriptRoot 'Invoke-Ucrt64.ps1') "cd $Source && ${Configure}cmake --build build/cmake/gcc-release --target webolution -j 16"
         if ($LASTEXITCODE -ne 0) { Write-Error "Build failed (exit $LASTEXITCODE)."; exit $LASTEXITCODE }
     }
     if (-not (Test-Path -LiteralPath $Exe)) {

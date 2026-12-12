@@ -316,7 +316,8 @@ class BackdropScene {
   std::expected<GadgetPresentation,std::string> gadgetPresentation(std::span<const std::byte> level) const;
   // Returns only the selected serialized sample (departure/arrival).
   std::string triggerGadget(GadgetPresentation&, bool teleport, std::size_t simIndex,
-                            bool arrival, int facing, double levelSeconds);
+                           bool arrival, int facing, double levelSeconds,
+                           double teleportEffectSeconds = 0.0);
   void animateGadgets(const GadgetPresentation&, double levelSeconds);
   std::vector<HatchHoverTarget> hatchHoverTargets(const CameraBasis&, const Raster&) const;
   std::vector<PreparedHatchQuery> prepareHatchQueries(const CameraBasis&) const;

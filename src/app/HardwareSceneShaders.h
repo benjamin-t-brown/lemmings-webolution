@@ -310,7 +310,7 @@ void main() {
 )glsl";
 
 inline constexpr std::string_view kHardwareActorVertex = R"glsl(
-layout(location = 0) in vec4 instWorld;     // World XYZ and post-projection scale (1.0 for bodies, 0.45/0.8 for bubbles)
+layout(location = 0) in vec4 instWorld;     // World XYZ and post-projection scale
 layout(location = 1) in vec4 instFrame;     // Frame width, height, unknown0, unknown1
 layout(location = 2) in vec4 instAtlasUv;   // Atlas UV left, top, right, bottom
 layout(location = 3) in vec4 instFrameBox;  // Frame pixel box left, top, right, bottom
@@ -389,10 +389,15 @@ void main() {
   }
   float postScale = instWorld.w;
   if (postScale != 1.0) {
-    left = originX + (left - originX) * postScale;
-    right = originX + (right - originX) * postScale;
-    top = originY + (top - originY) * postScale;
-    bottom = originY + (bottom - originY) * postScale;
+    // Bubble mode uses the projected origin. Teleport bodies scale around
+    // the centre of their box, as in prepareInjectedWalker.
+    const int bubbleMode = 2;
+    vec2 pivot = int(instState.w) == bubbleMode ? vec2(originX, originY)
+        : vec2((left + right) * 0.5, (top + bottom) * 0.5);
+    left = pivot.x + (left - pivot.x) * postScale;
+    right = pivot.x + (right - pivot.x) * postScale;
+    top = pivot.y + (top - pivot.y) * postScale;
+    bottom = pivot.y + (bottom - pivot.y) * postScale;
   }
   vPlacement = vec4(left, top, right, bottom);
   float nx = viewZ.x, nz = viewZ.z;

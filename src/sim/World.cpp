@@ -432,10 +432,10 @@ int World::teleportWaitTicks(const Lemming& l) const {
   const double seconds = setup_.teleports[l.teleportSource].waitSeconds;
   if (!std::isfinite(seconds) || seconds < 0.0)
     return rules_.teleportHiddenTicks;
-  // 0x4350BB subtracts elapsed time and relocates once the wait is
-  // negative. Preserve one hidden update even when the authored wait is zero.
-  const double updates = std::floor(seconds / tickDtSeconds()) + 1.0;
-  return static_cast<int>(std::min(updates, std::numeric_limits<int>::max() / 2.0));
+  // 0x4350BB subtracts elapsed time from the pad's authored wait. Round up
+  // to the clone's update boundary and keep at least one hidden update.
+  const double updates = std::ceil(seconds / tickDtSeconds());
+  return static_cast<int>(std::clamp(updates, 1.0, std::numeric_limits<int>::max() / 2.0));
 }
 
 int World::teleportExitDistance(const Lemming& l) const {
@@ -450,7 +450,8 @@ int World::teleportExitDistance(const Lemming& l) const {
 
 void World::stepTeleporting(Lemming& l) {
   // Entry leaves frame zero. The shared step tail increments it once per
-  // tick, so relocation occurs at the end of the last hidden tick.
+  // tick. Relocate and open the partner tunnel at the end of the hidden wait.
+  // Its initial frames render the tunnel with no actor.
   if (l.frame + 1 < rules_.teleportPullTicks + teleportWaitTicks(l))
     return;
   // Walker-sourced teleports store the partner feet cell in idle state fields.

@@ -13,14 +13,9 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 - gl-presenter-web-001: **blocked** — OpenGL phase 2b: WebGL2 presenter, Start-page renderer choice and software fallback
 - gl-perf-001: **blocked** — OpenGL performance: native GL frame cost far below software, no per-frame GPU stalls
 - acid-pool-start-001: **blocked** — Under and Up: the large central acid pool starts not filled (playtest 32 K2)
-- teleport-timing-002: **ready** — Teleport: spin in, about 3 s limbo, spin out of the partner the same way (playtest 32 K4)
 
 ## Recently completed queue entries
 
-- web-persist-storage-001: Web start page: request persistent storage on a click and offer a button when it was refused
-  Accepted: 2026-12-12T05:47:26.820080+00:00
-  Verification evidence: `build/agent-runs/20261212T054342-33176-9f4d54c1/verification.log`
-  Verification evidence: `build\agent-runs\20261212T054342-33176-9f4d54c1\verification.log`
 - web-persist-link-001: Web start page: storage notice offers a 'Grant Permissions: Persistent Data' link and names saves
   Accepted: 2026-12-12T06:43:04.153966+00:00
   Verification evidence: `build/agent-runs/20261212T063938-45048-dc4de967/verification.log`
@@ -37,14 +32,18 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
   Accepted: 2026-12-12T19:24:41.701338+00:00
   Verification evidence: `build/agent-runs/20261212T191436-20852-93657868/verification.log`
   Verification evidence: `build\agent-runs\20261212T191436-20852-93657868\verification.log`
+- teleport-timing-002: Teleport: spin in, about 3 s limbo, spin out of the partner the same way (playtest 32 K4)
+  Accepted: 2026-12-12T20:07:48.175267+00:00
+  Verification evidence: `build/agent-runs/20261212T195246-44664-f78db15e/verification.log`
+  Verification evidence: `build\agent-runs\20261212T195246-44664-f78db15e\verification.log`
 
 ## Latest loop
 
-- Result: `build/agent-runs/loop-532b3a65ccdf47de963a5e91d9ef1803/result.json`
+- Result: `build/agent-runs/loop-b63eb92faa58434cbbe59f804acb5c47/result.json`
 - Status: **milestone_reached**
-- Duration: 0h 10m 05s
-- Completed in this invocation: gate-push-hitbox-001
-- Reason: Accepted gate-push-hitbox-001; stopped at the requested review boundary
+- Duration: 0h 15m 02s
+- Completed in this invocation: teleport-timing-002
+- Reason: Accepted teleport-timing-002; stopped at the requested review boundary
 
 ## Documentation handoff
 

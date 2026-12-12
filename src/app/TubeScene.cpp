@@ -758,6 +758,7 @@ std::optional<PreparedActorSprite> prepareInjectedWalker(
   prepared.tint = tint;
   prepared.worldPosition = worldPosition;
   prepared.antiGravCos = antiGravCos;
+  prepared.postScale = injected.spriteScale;
   return prepared;
 }
 
@@ -2498,8 +2499,9 @@ std::vector<SceneOptions::InjectedNativeWalker> injectedWalkersFromWorld(
     // READ 40B4AF hides the intact actor on splat entry. Retain its vector
     // slot so screen-box/hover indices for other live actors stay aligned.
     walker.renderEnabled = lemming.state != sim::State::Splatter && !lemming.ratVictim;
-    // Inside the departure pad between the pull-in and the partner emerge; keep the slot.
-    if (lemming.state == sim::State::Teleporting && lemming.frame >= world.rules().teleportPullTicks)
+    // Keep the actor slot during the hidden wait and the empty exit tunnel.
+    if ((lemming.state == sim::State::Teleporting && lemming.frame >= world.rules().teleportPullTicks) ||
+        (lemming.state == sim::State::TeleportArrival && lemming.frame < world.rules().teleportArrivalLeadTicks))
       walker.renderEnabled = false;
     walker.plus8X = sample.x;
     walker.plus8Y = sample.y;

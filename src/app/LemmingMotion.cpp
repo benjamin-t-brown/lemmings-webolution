@@ -232,15 +232,19 @@ LemmingDrawPosition LemmingMotionTracker::positionOf(std::size_t index, const si
       position.z = std::lerp(e.laneZ, padLane, align);
       position.spriteScale = 1.0 - pull;
     } else {
-      // 0x434FAE..0x43508D: grow and advance from the partner in the
-      // incoming facing. Provisionally blend back to clone feet and lane
-      // during the last wrap so the walker takes over without a pose jump.
-      const double settle = std::max(4.0 * progress - 3.0, 0.0);
+      // K4 capture: the empty exit tunnel leads the sprite. Grow outward
+      // along the incoming facing, then spin at full size while easing back
+      // to the walking lane and feet height (the entry alignment in reverse).
+      const double leadMs = world.rules().teleportArrivalLeadTicks * interval;
+      const double settleMs = world.rules().teleportArrivalSettleTicks * interval;
+      const double settleStart = ticks * interval - settleMs;
+      const double grow = std::clamp((age - leadMs) / std::max(1.0, settleStart - leadMs), 0.0, 1.0);
+      const double settle = std::clamp((age - settleStart) / std::max(1.0, settleMs), 0.0, 1.0);
       position.x = wrapped(l.x + static_cast<int>(l.facing) *
-          world.teleportExitDistance(l) * progress, width);
+          world.teleportExitDistance(l) * grow, width);
       position.y = l.y - 2.0 * (1.0 - settle);
       position.z = std::lerp(padLane, e.laneZ, settle);
-      position.spriteScale = progress;
+      position.spriteScale = grow;
     }
   }
   return position;

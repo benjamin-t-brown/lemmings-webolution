@@ -707,9 +707,12 @@ public:
     // 0x00435467 / 0x004354CB. Type 0x28 (0x0041A310) counts down
     // from push 4 at state+0x18 before type 0x2c (0x0041B590).
     // Four 16-entry cartwheel wraps at 0.06 / 2 seconds per entry give
-    // 1.92 s nominal. Provisional clone timing rounds each spin to 2 s at 5 Hz.
-    int teleportPullTicks = 10;
+    // 1.92 s nominal. Playtest 32 K4's capture drives the 5 Hz clone phases:
+    // 1.8 s to disappear, then a 2 s arrival starting with the empty tunnel.
+    int teleportPullTicks = 9;
     int teleportArrivalTicks = 10;
+    int teleportArrivalLeadTicks = 2;
+    int teleportArrivalSettleTicks = 2;
     int teleportHiddenTicks = 3;  // provisional fallback for pads without authored data
     // speedup_two_way.a3d (vtable 0x004B1178) uses FUN_00432742 to
     // scan list 0x004C88D0 via 0x00430BA1, filtering facing (+0xbc)

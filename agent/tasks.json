@@ -44207,7 +44207,7 @@
     {
       "id": "teleport-timing-002",
       "title": "Teleport: spin in, about 3 s limbo, spin out of the partner the same way (playtest 32 K4)",
-      "status": "ready",
+      "status": "done",
       "depends_on": [
         "gate-push-hitbox-001"
       ],
@@ -44221,7 +44221,85 @@
         "The report gives the measured phase times from the capture (entry spin, shrink into the tunnel, limbo, exit tunnel opening, grow and spin out, walk), with the frame times they came from, and the clone's matching durations, and names the changed sim and draw call paths.",
         "A clone frame sequence under build/teleport-timing-002/ on Under and Up. (M17_MT_1) shows one lemming cartwheeling at the entry portal, shrinking into it, absent for about 3 s, then appearing small at the exit portal and growing while spinning before walking on, with each frame's level time; the exit phase visibly mirrors the entry phase.",
         "The clone sequence shows a second lemming being caught at the entry pad while the first is in limbo, both arriving in order, and no lemming bouncing between the paired pads on M16_MG_1 or M17_MT_1; the promoted playtest replays still reproduce or diverge only as reported, and the smoke profile passes."
-      ]
+      ],
+      "loop_attempts": 1,
+      "run_id": "20261212T195246-44664-f78db15e",
+      "started": "2026-12-12T19:52:46.506835+00:00",
+      "finished": "2026-12-12T20:06:44.933837+00:00",
+      "last_run": "build/agent-runs/20261212T195246-44664-f78db15e",
+      "review": {
+        "decision": "accept",
+        "reason": "The report's phase times match the GIF frame-delay table and the exit crops. The clone frame sequence on M17_MT_1 shows the entry spin and shrink, about 3.0 s of limbo, the exit tunnel opening empty, the lemming growing while spinning in reverse, a second lemming caught during the first one's limbo, and both walking out in order. The diff only touches the teleport sim, presentation and sound paths named in the report. Directed and natural sweeps show no bounces on M16_MG_1 or M17_MT_1. None of the 30 promoted replays is on a level with linked pads. The supervisor's smoke profile passed (95/95 smoke tests and 84/84 recovery tests).",
+        "checks": [
+          {
+            "criterion": "The report gives the measured phase times from the capture (entry spin, shrink into the tunnel, limbo, exit tunnel opening, grow and spin out, walk), with the frame times they came from, and the clone's matching durations, and names the changed sim and draw call paths.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "docs/scratch/teleport-timing-002.md",
+                "detail": "The phase table gives the GIF frame indices and times next to the clone's times. Contact is frame 17 at 1.12 s. Pull-in starts at frames 31\u201332 and the lemming is hidden by frame 43 (2.84 s). Limbo lasts until frame 91 (6.04 s), +4.92 s. The first tiny sprite is frame 96 at +5.24 s and full size is about +6.5 s. Walking is frame 121 at +6.88 s. The matching clone times are 0.9, 1.8, 4.8, 5.2\u20136.4 and 6.8 s. The report names World::stepTeleporting/teleportWaitTicks, LemmingMotionTracker::positionOf, LemmingAnimTracker::poseOf, injectedWalkersFromWorld, prepareInjectedWalker, the actor vertex shader, BackdropScene::triggerGadget and the gadget observer in main.cpp. It states the sound choice: the sample plays at contact and again when the partner tunnel opens. It labels the 5 Hz rounding, reverse spin, depth easing and tunnel tail as provisional."
+              },
+              {
+                "path": "build/teleport-timing-002/capture-frames.csv",
+                "detail": "The per-frame cumulative times confirm the reported times: frame 17 = 1120 ms, 43 = 2840 ms, 91 = 6040 ms, 96 = 6360 ms and 121 = 8000 ms."
+              },
+              {
+                "path": "build/teleport-timing-002/capture-exit.png",
+                "detail": "Exit crops: frame 90 (5960 ms) is dark and frame 91 (6040 ms) shows an empty lit tunnel. A tiny sprite appears around frame 96 (6360 ms) and grows while cartwheeling through about frame 116. The lemming is walking by frames 121\u2013122. This independently confirms the report's reading."
+              },
+              {
+                "path": "build/agent-runs/20261212T195246-44664-f78db15e/after-diff.txt",
+                "detail": "Changes match the named paths. teleportPullTicks goes from 10 to 9 (1.8 s). The new ArrivalLead and ArrivalSettle are 2 ticks each. teleportWaitTicks uses ceil, so the authored 3.0 s wait gives 15 ticks. The arrival grows and settles in positionOf. poseOf samples the spin in reverse during TeleportArrival. The actor stays hidden during the arrival lead. postScale is passed through to the OpenGL instance and the shader scales around the box centre. The tunnel duration is tied to the phase plus a 0.2 s tail. The arrival sample plays when the partner opens."
+              }
+            ]
+          },
+          {
+            "criterion": "A clone frame sequence under build/teleport-timing-002/ on Under and Up. (M17_MT_1) shows one lemming cartwheeling at the entry portal, shrinking into it, absent for about 3 s, then appearing small at the exit portal and growing while spinning before walking on, with each frame's level time; the exit phase visibly mirrors the entry phase.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/teleport-timing-002/clone-portal-sequence.png",
+                "detail": "Labelled level-time panels from the entry and exit cameras: first catch 8600 ms, spin 9100, pull-in 9700, nearly gone 10200, still in limbo 13300, exit opens empty 13400, tiny sprite 13900\u201314000, growing while cartwheeling 14500, full-size cartwheel 15000\u201315200, walking 15400. The lemming is gone from about 10.4 s to 13.4 s (3.0 s). The exit shows the entry shrink in reverse (small to full size, cartwheeling)."
+              },
+              {
+                "path": "build/teleport-timing-002/frames/entry/8600ms.png",
+                "detail": "The per-frame PNGs are named by level time at 100 ms steps (8000\u201317700 ms) under frames/entry and frames/exit, with sequence.csv files. Each frame's level time is retained."
+              }
+            ]
+          },
+          {
+            "criterion": "The clone sequence shows a second lemming being caught at the entry pad while the first is in limbo, both arriving in order, and no lemming bouncing between the paired pads on M16_MG_1 or M17_MT_1; the promoted playtest replays still reproduce or diverge only as reported, and the smoke profile passes.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/teleport-timing-002/clone-portal-sequence.png",
+                "detail": "The second lemming is caught at 10600 ms and spins at 11300 ms, while the first is in limbo (10.4\u201313.4 s). The first walks out at 15400 ms as the second's exit tunnel opens. The second grows at 16000 ms, cartwheels at 16800 ms and walks at 17400 ms. At 17700 ms both have walked out in order."
+              },
+              {
+                "path": "build/teleport-timing-002/directed.csv",
+                "detail": "All directed visits on M16_MG_1 (4) and M17_MT_1 (8), in both facings, have left=1 and bounced=0. So do the visits on the other installed linked-pad levels."
+              },
+              {
+                "path": "build/teleport-timing-002/visits.csv",
+                "detail": "Natural sweep: M16_MG_1 has 14 entries and 0 immediate re-entries. M17_MT_1 has 270 entries and 0 immediate re-entries. Maximum transit is 4800 ms."
+              },
+              {
+                "path": "build/teleport-timing-002/replays.tsv",
+                "detail": "None of the 30 promoted replays is on a level with linked pads, so the teleport sim change cannot affect them. The report explains this instead of claiming replay runs."
+              },
+              {
+                "path": "build/agent-runs/20261212T195246-44664-f78db15e/verification.log",
+                "detail": "Supervisor verification: 100% of the 95 smoke-tier tests passed, including the 102-level sweep, and 84/84 recovery tests passed."
+              }
+            ]
+          }
+        ]
+      },
+      "accepted_at": "2026-12-12T20:07:48.175267+00:00",
+      "accepted_verification": {
+        "log": "build\\agent-runs\\20261212T195246-44664-f78db15e\\verification.log",
+        "verified_content": "345db1be63cca0dcc4c0b85d724eea4f7e94fcdf33df1b1522b0a2d70a6fd08d"
+      }
     }
   ]
 }

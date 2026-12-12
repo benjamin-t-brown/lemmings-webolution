@@ -666,7 +666,7 @@ std::expected<GadgetPresentation,std::string> BackdropScene::gadgetPresentation(
  return result;
 }
 std::string BackdropScene::triggerGadget(GadgetPresentation& presentation,bool teleport,
-    std::size_t index,bool arrival,int facing,double seconds){
+    std::size_t index,bool arrival,int facing,double seconds,double teleportEffectSeconds){
  if(!std::isfinite(seconds))return {};
  std::string sample;
  for(auto& b:presentation.bindings){
@@ -679,9 +679,9 @@ std::string BackdropScene::triggerGadget(GadgetPresentation& presentation,bool t
      const int side=arrival?(facing==1?1:0):(facing==1?0:1);
      if(b.fxSide!=side)continue;
      if(seconds>=b.activeUntil)b.triggeredAt=seconds;
-     // PROVISIONAL finite tail: one authored FX cycle after the last use,
-     // instead of reproducing native per-side occupied-actor counters.
-     b.activeUntil=seconds+b.clip.transforms.duration;
+     // Keep an open tunnel through overlapping visits on the same side.
+     const double duration=teleportEffectSeconds>0.0?teleportEffectSeconds:b.clip.transforms.duration;
+     b.activeUntil=std::max(b.activeUntil,seconds+duration);
    }
  }
  return sample;

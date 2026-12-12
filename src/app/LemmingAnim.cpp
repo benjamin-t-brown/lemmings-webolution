@@ -104,10 +104,11 @@ LemmingAnimPose LemmingAnimTracker::poseOf(std::size_t index, double teleportPro
   if (index >= entries_.size() || !entries_[index].valid)
     return {};
   const auto& e = entries_[index];
-  // Type 0x28 plays four forward cartwheel wraps on both pads. Sample
-  // from the same progress that drives the pose and sprite size.
+  // Keep the four wraps of type 0x28. K4 calls for the exit spin to mirror
+  // entry, so sample the arrival strip backward as its pose grows outward.
+  const double spin = e.state == sim::State::TeleportArrival ? 1.0 - teleportProgress : teleportProgress;
   const int frame = teleportProgress < 0.0 ? e.clock.temporalIndex :
-      static_cast<int>(std::fmod(teleportProgress * 4.0, 1.0) * e.clipEntries);
+      static_cast<int>(std::fmod(spin * 4.0, 1.0) * e.clipEntries);
   return {e.clip, frame, e.state == sim::State::Drown ? e.seconds : -1.0};
 }
 

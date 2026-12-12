@@ -78,6 +78,18 @@ Models and effort are pinned in `tools.windows.json` under `agent_models`:
 | --- | --- | --- |
 | Codex | `gpt-6.2-sol` | `high` |
 | Claude | `claude-sonnet-5-5` | `high` |
+| agy (default) | `gemini-4-hydrogen-high` | `high` |
+| agy `--agy-model neon` | `gemini-4-neon-high` | `high` |
+| agy `--agy-model sonnet` | `claude-sonnet-5-5-high` | `high` |
+
+agy runs can pick a named pin from `agent_models.agy.variants` (user request 2026-12-12);
+the choice applies to every agy pass of the run. The runner wraps the usual lead settings
+(60/60/20 minutes, 3 attempts, 30 cycles; any of them can be overridden):
+
+```powershell
+python tools/agent_control/run_agy.py neon                    # preview
+python tools/agent_control/run_agy.py sonnet --execute --allow-dirty
+```
 
 These apply to implementation, planning and review, including single-task runs.
 Preview and continuous-run results show the requested settings; worker logs

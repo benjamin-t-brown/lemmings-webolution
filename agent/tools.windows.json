@@ -11,7 +11,21 @@
     },
     "agy": {
       "model": "gemini-4-hydrogen-high",
-      "effort": "high"
+      "effort": "high",
+      "variants": {
+        "hydrogen": {
+          "model": "gemini-4-hydrogen-high",
+          "effort": "high"
+        },
+        "neon": {
+          "model": "gemini-4-neon-high",
+          "effort": "high"
+        },
+        "sonnet": {
+          "model": "claude-sonnet-5-5-high",
+          "effort": "high"
+        }
+      }
     }
   },
   "inspected_date": "2026-10-29",

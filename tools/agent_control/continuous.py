@@ -300,9 +300,7 @@ class Controller:
                          if args.total_minutes else float('inf'))
         self.state = {'status': 'running', 'cycles': 0, 'completed_tasks': [], 'events': []}
         self.state['started_at'] = self.started_at
-        self.state['requested_models'] = {
-            'worker': worker.model_settings(args.backend, registry),
-            'planner_and_reviewer': worker.model_settings(args.review_backend or args.backend, registry)}
+        self.state['requested_models'] = requested_models(args, registry)
 
     def check(self):
         self.lease.check()
@@ -414,7 +412,8 @@ class Controller:
         worker.atomic_json(phase / 'schema.json', schema)
         backend = self.args.review_backend or self.args.backend
         command = worker.command_for(backend, self.registry, phase, read_only=True,
-                                      schema=phase / 'schema.json', role=phase_name)
+                                      schema=phase / 'schema.json', role=phase_name,
+                                      variant=agy_variant(self.args, backend))
         minutes = self.args.plan_minutes if phase_name == 'plan' else self.args.review_minutes
         result = run_tree(command, cwd=self.root, stdin_path=phase / 'prompt.txt',
                           stdout_path=phase / 'response.jsonl', stderr_path=phase / 'stderr.log',
@@ -494,8 +493,10 @@ class Controller:
         results = []
         phase = self.phase_directory('worker')
         with (phase / 'supervisor.log').open('w', encoding='utf-8') as log, contextlib.redirect_stdout(log):
+            variant = agy_variant(self.args, self.args.backend)
             worker.main(['--backend', self.args.backend, '--task', task['id'], '--minutes', str(minutes),
                          '--verification-minutes', str(getattr(self.args, 'verification_minutes', 60)),
+                         *(['--agy-model', variant] if variant else []),
                          '--execute', '--allow-dirty'], lease=self.lease, result_sink=results,
                         overall_deadline=self.deadline)
         result = results[0]
@@ -588,10 +589,23 @@ def positive(value):
     return number
 
 
+def agy_variant(args, backend):
+    """The named agy pin applies to every agy pass of the run, worker and read-only alike."""
+    return getattr(args, 'agy_model', None) if backend == 'agy' else None
+
+
+def requested_models(args, registry):
+    review = args.review_backend or args.backend
+    return {'worker': worker.model_settings(args.backend, registry, agy_variant(args, args.backend)),
+            'planner_and_reviewer': worker.model_settings(review, registry, agy_variant(args, review))}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--backend', choices=['codex', 'claude', 'agy'], required=True)
     parser.add_argument('--review-backend', choices=['codex', 'claude', 'agy'])
+    parser.add_argument('--agy-model', help='Named agy model variant pinned in agent/tools.windows.json '
+                        '(for example neon or sonnet); applies to every agy pass')
     parser.add_argument('--minutes', type=int, choices=range(1, 61), default=60, metavar='1..60')
     parser.add_argument('--verification-minutes', type=int, choices=range(1, 121), default=60, metavar='1..120')
     parser.add_argument('--review-minutes', type=int, choices=range(1, 61), default=10, metavar='1..60')
@@ -609,8 +623,9 @@ def main(argv=None):
     action, task = choose_action(queue)
     completion = json.loads((worker.ROOT / 'agent/completion.json').read_text())
     registry = json.loads((worker.ROOT / 'agent/tools.windows.json').read_text())
-    models = {'worker': worker.model_settings(args.backend, registry),
-              'planner_and_reviewer': worker.model_settings(args.review_backend or args.backend, registry)}
+    if args.agy_model and 'agy' not in (args.backend, args.review_backend):
+        parser.error('--agy-model needs an agy backend')
+    models = requested_models(args, registry)
     if not args.execute:
         print(json.dumps({'mode': 'preview; no AI launched', 'next_action': action,
                           'task': task['id'] if task else None, 'settings': vars(args),

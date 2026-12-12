@@ -543,6 +543,25 @@ class LoopTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             worker.model_settings('agy', registry)
 
+    def test_agy_model_variants(self):
+        registry = {'agent_models': {'agy': {
+            'model': 'gemini-4-hydrogen-high', 'effort': 'high',
+            'variants': {'neon': {'model': 'gemini-4-neon-high', 'effort': 'high'},
+                         'sonnet': {'model': 'claude-sonnet-5-5-high', 'effort': 'high'},
+                         'bad': {'model': 'claude-sonnet-5-5-low', 'effort': 'high'}}}},
+            'tools': {'agy': {'path': sys.executable}}}
+        cmd = worker.command_for('agy', registry, self.root, variant='sonnet')
+        self.assertEqual(cmd[cmd.index('--model') + 1], 'claude-sonnet-5-5-high')
+        review = worker.command_for('agy', registry, self.root, read_only=True, variant='neon')
+        self.assertEqual(review[review.index('--model') + 1], 'gemini-4-neon-high')
+        self.assertEqual(worker.model_settings('agy', registry)['model'], 'gemini-4-hydrogen-high')
+        for backend, variant in (('agy', 'missing'), ('agy', 'bad'), ('claude', 'neon')):
+            with self.subTest(variant=variant), self.assertRaises(ValueError):
+                worker.model_settings(backend, registry, variant)
+        args = loop.argparse.Namespace(backend='agy', review_backend='claude', agy_model='neon')
+        self.assertEqual(loop.agy_variant(args, 'agy'), 'neon')
+        self.assertIsNone(loop.agy_variant(args, 'claude'))
+
     def test_agy_structured_result_validation(self):
         good = {'status': 'SUCCESS', 'structured_output': {'decision': 'accept', 'reason': 'ok', 'checks': []}}
         self.assertEqual(loop.agy_structured_result(good), good['structured_output'])

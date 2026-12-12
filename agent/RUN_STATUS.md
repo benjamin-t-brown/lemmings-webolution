@@ -13,14 +13,9 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 - gl-presenter-web-001: **blocked** — OpenGL phase 2b: WebGL2 presenter, Start-page renderer choice and software fallback
 - gl-perf-001: **blocked** — OpenGL performance: native GL frame cost far below software, no per-frame GPU stalls
 - acid-pool-start-001: **blocked** — Under and Up: the large central acid pool starts not filled (playtest 32 K2)
-- gate-push-hitbox-001: **ready** — Lemmings passing the 2-lemming gate do not push the second lemming off the cylinder (playtest 32 K3)
 
 ## Recently completed queue entries
 
-- web-download-ui-001: Web setup page: Basher faces right, centered layout, download shows only a progress bar
-  Accepted: 2026-12-12T05:43:42.516299+00:00
-  Verification evidence: `build/agent-runs/20261212T054135-33176-c323665d/verification.log`
-  Verification evidence: `build\agent-runs\20261212T054135-33176-c323665d\verification.log`
 - web-persist-storage-001: Web start page: request persistent storage on a click and offer a button when it was refused
   Accepted: 2026-12-12T05:47:26.820080+00:00
   Verification evidence: `build/agent-runs/20261212T054342-33176-9f4d54c1/verification.log`
@@ -37,14 +32,18 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
   Accepted: 2026-12-12T18:53:20.413885+00:00
   Verification evidence: `build/agent-runs/20261212T183220-50324-1e6c442f/verification.log`
   Verification evidence: `build\agent-runs\20261212T183220-50324-1e6c442f\verification.log`
+- gate-push-hitbox-001: Lemmings passing the 2-lemming gate do not push the second lemming off the cylinder (playtest 32 K3)
+  Accepted: 2026-12-12T19:24:41.701338+00:00
+  Verification evidence: `build/agent-runs/20261212T191436-20852-93657868/verification.log`
+  Verification evidence: `build\agent-runs\20261212T191436-20852-93657868\verification.log`
 
 ## Latest loop
 
-- Result: `build/agent-runs/loop-523ad2baaf244045ab0358b5214c5e83/result.json`
-- Status: **blocked**
-- Duration: 0h 41m 18s
-- Completed in this invocation: teleport-timing-001
-- Reason: The revision fixes what the last review asked for. It removes the per-level M17_MT_1/ID 13..32 override (the only M17_MT_1 hits in src/ are now test files). It traces how the pool drains during play: placed rat 39 reaches pad 0 at about 4.06 s, all 20 sections get type-5 drain requests, and the pool falls at 0.5 per second until it is dry at about 22 s. The report says plainly that the installed data and the shipped reader at 0x42AEF6..0x42AF83 start this pool full, and it asks the lead for a de
+- Result: `build/agent-runs/loop-532b3a65ccdf47de963a5e91d9ef1803/result.json`
+- Status: **milestone_reached**
+- Duration: 0h 10m 05s
+- Completed in this invocation: gate-push-hitbox-001
+- Reason: Accepted gate-push-hitbox-001; stopped at the requested review boundary
 
 ## Documentation handoff
 

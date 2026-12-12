@@ -120,8 +120,12 @@ int main(int argc, char** argv) {
   s.counterGates[0].target = 1; s.counterGates[0].request = s.counterGates[0].previousRequest = 2;
   World crushed(s); auto stationary = walker(11); stationary.state = State::Blocker;
   crushed.place(stationary);
+  stationary.x = s.counterGates[0].right;
+  crushed.place(stationary);
   crushed.advanceElapsedMs(100); assert(crushed.lemmings()[0].gateCrushed);
+  assert(!crushed.lemmings()[1].gateCrushed);
   crushed.advanceElapsedMs(100); assert(crushed.dead() == 1 && !crushed.lemmings()[0].alive());
+  assert(crushed.lemmings()[1].alive());
 
   if (argc != 2) return 2;
   const std::filesystem::path dir(argv[1]);

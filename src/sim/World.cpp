@@ -1828,10 +1828,11 @@ void World::stepCounterGates(double dt, std::span<const GateMotion> before) {
     if (gate.progress < gate.target) {
       for (auto* actor : hazardActors()) {
         auto& l = *actor;
-        // 0x427654 uses a closed volume for the closing-contact flag.
+        // Use the same half-open X footprint as the painted collision cells.
+        // The right-edge cell is already clear of the closing gate.
         const int row = height - 1 - l.y;
         const int dx = setup_.terrain.wrapX(l.x - gate.left);
-        if (l.alive() && row >= gate.bottom && row <= gate.top && dx <= gate.right - gate.left)
+        if (l.alive() && row >= gate.bottom && row <= gate.top && dx < gate.right - gate.left)
           l.gateCrushed = true;
       }
     }

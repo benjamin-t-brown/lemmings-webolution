@@ -1,6 +1,13 @@
 // Clone addition. Browser game data lives outside the save filesystem.
 const archiveImage = 'https://archive.org/cors/lemmings-revolution/' +
   'Lemmings%20Revolution%20%282000%29%28Psygnosis%29.iso';
+// The image is 773,944,416 bytes, 329,058 raw 2352-byte sectors (Content-Length checked
+// 2026-11-29). downloadIso stops after the final sector of LEMMIN~1/LEMPATCH.EXE: LBA 207,663
+// plus 2,661 sectors (5,447,696 bytes / 2048, rounded up) ends at LBA 210,324, and the reader
+// counts raw stream bytes from offset 0, so the count it reports ends at 210,324 * 2352.
+// Read statically from the image's ISO 9660 directory.
+export const archiveImageBytes = 773944416;
+export const archiveDownloadBytes = 494682048;
 const hashes = {
   'lemmings.box': ['74b544beee769b0354e64b25eaec06fe725d50d2df11a94270600ae03a7e6a51'],
   'patch.box': [
@@ -21,6 +28,16 @@ const probeSize = (firstDescriptor + 1) * 2352 - probeStart;
 const sectorsPerRead = 1024;
 const ascii = new TextDecoder('ascii');
 const unicode = new TextDecoder('utf-16be');
+
+// Progress of the archive.org download. The last report can pass the SFX end by up to one network chunk.
+export function downloadProgress(bytes) {
+  const done = Math.min(Math.max(bytes, 0), archiveDownloadBytes);
+  const megabytes = value => (value / 1e6).toFixed(1);
+  return {
+    percent: Math.floor(done * 100 / archiveDownloadBytes),
+    text: megabytes(done) + ' of ' + megabytes(archiveDownloadBytes) + ' MB',
+  };
+}
 
 function isDescriptor(bytes) {
   return bytes[6] === 1 && ascii.decode(bytes.subarray(1, 6)) === 'CD001';
@@ -331,13 +348,15 @@ export function createGameData({
     load: () => store.load(),
     clear: () => store.clear(),
     persisted: () => persistence('persisted'),
+    // Call from a click handler: browsers only prompt or weigh engagement near a user gesture.
+    requestPersistence: () => persistence('persist'),
     async validate(files, signal) {
       return {files, notes: await validateBoxes(files, signal)};
     },
     async save(data) {
-      const persistent = await persistence('persist');
       await store.save(data);
-      return persistent;
+      // Fallback for sources with no click (drops); the click handlers ask first.
+      return persistence('persist');
     },
     readCd: (image, signal) => readCdImage(image, extractPatch, signal),
     async download(report, signal) {
@@ -391,4 +410,80 @@ export async function mountGameData(FS, files) {
     FS.writeFile(path, new Uint8Array(await files[name].arrayBuffer()), {canOwn: true});
     FS.chmod(path, 0o444);
   }
+}
+
+// Clone addition. The game reads and writes the save at $XDG_DATA_HOME/LemmingsWebolution/SavedGame.dat
+// (cloneSavePathUnder and xdgDataDirectory in SaveStore.cpp) with XDG_DATA_HOME=/store, an IDBFS mount.
+export const savedGameSize = 1504;
+const saveDirectory = '/store/LemmingsWebolution';
+const savePath = saveDirectory + '/SavedGame.dat';
+const saveTemporary = savePath + '.tmp';
+const saveBackup = savePath + '.bak';
+
+function exists(FS, path) {
+  return FS.analyzePath(path).exists;
+}
+
+// A rewritten file must look newer than the one it replaces, or IDBFS does not push it.
+function stampAfter(FS, path, previousTime) {
+  const time = Math.max(Date.now(), previousTime + 1);
+  FS.utime(path, time, time);
+}
+
+function syncStore(FS) {
+  return new Promise((resolve, reject) => FS.syncfs(false, error => error ? reject(error) : resolve()));
+}
+
+// The stored save bytes unchanged, or null when there is no save yet.
+export function exportSavedGame(FS) {
+  if (!exists(FS, savePath)) return null;
+  const bytes = FS.readFile(savePath);
+  if (bytes.length !== savedGameSize) {
+    throw new Error('The stored saved game is ' + bytes.length + ' bytes, not ' + savedGameSize + '.');
+  }
+  return bytes;
+}
+
+// Explicit import of an original-layout save. Nothing changes unless every step before the rename succeeds.
+export async function importSavedGame(FS, bytes, confirmReplace) {
+  if (bytes.length !== savedGameSize) {
+    return {
+      ok: false,
+      message: 'That file is not a saved game (expected ' + savedGameSize + ' bytes, got ' + bytes.length + ').',
+    };
+  }
+  const replacing = exists(FS, savePath);
+  if (replacing && !confirmReplace()) return {ok: false, canceled: true, message: 'Upload canceled.'};
+  let previous = null;
+  try {
+    if (!exists(FS, saveDirectory)) FS.mkdir(saveDirectory);
+    FS.writeFile(saveTemporary, bytes);
+    if (replacing) {
+      previous = {bytes: FS.readFile(savePath), time: FS.stat(savePath).mtime.getTime()};
+      // One backup, replaced by the next import. A failure here leaves the save untouched.
+      const backupTime = exists(FS, saveBackup) ? FS.stat(saveBackup).mtime.getTime() : -Infinity;
+      FS.writeFile(saveBackup, previous.bytes);
+      stampAfter(FS, saveBackup, backupTime);
+      stampAfter(FS, saveTemporary, previous.time);
+    }
+    FS.rename(saveTemporary, savePath);
+  } catch (error) {
+    if (exists(FS, saveTemporary)) FS.unlink(saveTemporary);
+    return {ok: false, message: 'Could not load the saved game. ' + error.message + ' The stored saved game is unchanged.'};
+  }
+  try {
+    await syncStore(FS);
+  } catch (error) {
+    // Put the previous save back, as the game's own save transaction does.
+    try {
+      if (previous) {
+        FS.writeFile(savePath, previous.bytes);
+        FS.utime(savePath, previous.time, previous.time);
+      } else {
+        FS.unlink(savePath);
+      }
+    } catch { /* Report the storage failure below. */ }
+    return {ok: false, message: 'Could not store the saved game in this browser. ' + (error?.message ?? error)};
+  }
+  return {ok: true, message: 'Saved game loaded. It is used when you start the game.'};
 }

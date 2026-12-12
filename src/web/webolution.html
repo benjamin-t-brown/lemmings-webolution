@@ -12,6 +12,7 @@
     width: max-content; min-width: 100%;
     display: flex; flex-direction: column;
     align-items: center; justify-content: center; gap: 1rem;
+    text-align: center;
   }
   button {
     min-height: 2.75rem; padding: .45rem .95rem;
@@ -25,6 +26,7 @@
   button:disabled { background: #474747; color: #ddd; cursor: wait; }
   #setup, #status, #data-notes {
     width: min(40rem, calc(100vw - 2rem)); overflow-wrap: anywhere;
+    text-align: center;
   }
   #opening-logo {
     width: 4rem; height: 4rem; image-rendering: pixelated;
@@ -32,17 +34,43 @@
   #setup { margin-block: 1.5rem; }
   #setup h1 { margin: 0 0 .5rem; }
   #setup p { line-height: 1.5; }
-  #setup-options { display: grid; gap: .75rem; border: 0; padding: 0; margin: 0; }
-  .route { padding: 1rem; background: #202020; border: 1px solid #454545; border-radius: .5rem; }
+  #setup-options {
+    display: grid; gap: .75rem; border: 0; padding: 0; margin: 0; text-align: center;
+  }
+  .route {
+    padding: 1rem; background: #202020; border: 1px solid #454545; border-radius: .5rem;
+    text-align: center;
+  }
   .route h2 { font-size: 1.05rem; margin: 0 0 .4rem; }
   .route p { margin: .4rem 0 .75rem; }
-  #setup-options.downloading #installed-route,
-  #setup-options.downloading #cd-route { display: none; }
-  .route a { display: inline-block; margin-block: .5rem; color: #abe4ff; }
-  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
-  #status, #data-notes { text-align: center; }
+  /* While downloading, only the progress area and Cancel remain. */
+  #setup.downloading > h1, #setup.downloading > #setup-intro,
+  #setup.downloading #setup-options { display: none; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .5rem; }
+  #transfer {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .5rem;
+  }
+  #progress-area { width: 100%; }
+  #download-progress { width: min(24rem, 100%); height: 1.5rem; accent-color: #e08000; }
+  #bytes-downloaded { margin: .25rem 0 0; }
   #data-notes { margin: 0; color: #e4d3ad; }
+  #storage-note { width: min(40rem, calc(100vw - 2rem)); margin: 0; color: #9a9a9a; text-align: center; }
   #change-data { font-size: .875rem; padding: .35rem .65rem; }
+  /* A real button that looks like a link; the id keeps it clear of the button rules above. */
+  #keep-files {
+    display: inline; min-height: 0; padding: 0; margin-left: .35rem;
+    border: 0; background: none; color: #abe4ff;
+    font: inherit; text-decoration: underline; cursor: pointer;
+  }
+  #keep-files:disabled { background: none; color: #9a9a9a; cursor: wait; }
+  /* Save import and export sit beside Change game data and share the link look. */
+  #page-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .5rem 1rem; }
+  #page-actions:not(:has(> :not([hidden]))) { display: none; }
+  #upload-save, #download-save {
+    min-height: 0; padding: 0; border: 0; background: none; color: #abe4ff;
+    font: inherit; font-size: .875rem; text-decoration: underline; cursor: pointer;
+  }
+  #upload-save:disabled, #download-save:disabled { background: none; color: #9a9a9a; cursor: wait; }
   /* Clone addition. Preset canvas widths use CSS pixels and may require scrolling. */
   #game-display { position: relative; }
   #canvas {
@@ -65,13 +93,13 @@
     position: absolute; inset: 0; width: 100%; height: 100%;
     image-rendering: pixelated; pointer-events: none;
   }
-  [hidden] { display: none; }
+  [hidden] { display: none !important; }
 </style>
 <main>
   <img id="opening-logo" src="favicon.png" alt="Lemmings Webolution logo">
   <section id="setup" aria-labelledby="setup-title" hidden>
     <h1 id="setup-title">Game data</h1>
-    <p>Supply game data from your installation or a CD image.</p>
+    <p id="setup-intro">Supply game data from your installation or a CD image.</p>
     <fieldset id="setup-options" aria-label="Game data sources">
       <section class="route" id="installed-route">
         <h2>I have the game installed</h2>
@@ -90,28 +118,37 @@
         <button type="button" data-picker="iso-input">Choose CD image</button>
         <input id="iso-input" type="file" accept=".iso" hidden>
       </section>
-      <section class="route" style="text-align: center;">
+      <section class="route" id="download-route">
         <h2>Download from archive.org</h2>
-        <p>You can also download the CD image yourself.</p>
         <div class="actions">
           <button id="download" type="button">Download game data</button>
-          <a id="archive-item" href="https://archive.org/details/lemmings-revolution" target="_blank"
-            rel="noopener noreferrer">archive.org link</a>
         </div>
       </section>
     </fieldset>
-    <div class="actions" id="transfer" hidden>
-      <p id="bytes-downloaded"></p>
+    <div id="transfer" hidden>
+      <div id="progress-area" hidden>
+        <progress id="download-progress" max="100" value="0" aria-label="Download progress"></progress>
+        <p id="bytes-downloaded" role="status"></p>
+      </div>
       <button id="cancel" type="button">Cancel</button>
     </div>
   </section>
   <output id="status" role="status">Loading game…</output>
   <p id="data-notes" role="status" hidden></p>
+  <p id="storage-note" role="status" hidden>
+    <span id="storage-text"></span>
+    <button id="keep-files" type="button" hidden>Grant Permissions: Persistent Data</button>
+  </p>
   <button id="start" type="button" hidden>Start game</button>
   <div id="game-display" hidden>
     <canvas id="canvas" width="640" height="480" tabindex="0" aria-label="Lemmings Webolution"></canvas>
   </div>
-  <button id="change-data" type="button" hidden>Change game data</button>
+  <div id="page-actions">
+    <button id="change-data" type="button" hidden>Change game data</button>
+    <button id="upload-save" type="button" hidden>Upload saved game</button>
+    <button id="download-save" type="button" hidden>Download saved game</button>
+    <input id="save-input" type="file" accept=".dat" hidden>
+  </div>
 </main>
 <script>
   const statusLine = document.querySelector('#status');
@@ -123,13 +160,23 @@
   const setupOptions = document.querySelector('#setup-options');
   const changeButton = document.querySelector('#change-data');
   const notesLine = document.querySelector('#data-notes');
+  const storageLine = document.querySelector('#storage-note');
+  const storageText = document.querySelector('#storage-text');
+  const keepButton = document.querySelector('#keep-files');
+  const uploadSaveButton = document.querySelector('#upload-save');
+  const downloadSaveButton = document.querySelector('#download-save');
+  const saveInput = document.querySelector('#save-input');
   const transfer = document.querySelector('#transfer');
+  const progressArea = document.querySelector('#progress-area');
+  const progressBar = document.querySelector('#download-progress');
   const bytesLine = document.querySelector('#bytes-downloaded');
   let gameData;
   let dataTools;
   let transferController;
   let releaseStore;
   let lastDiagnostic = '';
+  let storageState = null;
+  let persistAsked = false;
   // Keep the last error for the exit screen even after console output is full.
   const reported = new Set();
   function reportOnce(text, write) {
@@ -163,15 +210,60 @@
     statusLine.hidden = true;
     notesLine.textContent = notes.join(' ');
     notesLine.hidden = notes.length === 0;
+    showStorage(storageState);
     changeButton.hidden = false;
+    uploadSaveButton.hidden = false;
+    refreshSaveDownload();
     startButton.hidden = false;
     startButton.focus();
   }
 
+  // The file system is mounted only while the Start screen is shown. Nothing here writes except the upload.
+  function refreshSaveDownload() {
+    try { downloadSaveButton.hidden = dataTools.exportSavedGame(Module.FS) === null; }
+    catch { downloadSaveButton.hidden = false; }
+  }
+
+  uploadSaveButton.onclick = () => saveInput.click();
+  saveInput.onchange = async () => {
+    const [file] = saveInput.files;
+    saveInput.value = '';
+    if (!file) return;
+    startButton.disabled = uploadSaveButton.disabled = downloadSaveButton.disabled = true;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const result = await dataTools.importSavedGame(Module.FS, bytes,
+        () => confirm('Replace the saved game stored in this browser?'));
+      message(result.message);
+    } catch (error) {
+      message('Could not read that file. ' + error.message);
+    } finally {
+      startButton.disabled = uploadSaveButton.disabled = downloadSaveButton.disabled = false;
+      refreshSaveDownload();
+    }
+  };
+
+  downloadSaveButton.onclick = () => {
+    try {
+      const bytes = dataTools.exportSavedGame(Module.FS);
+      if (!bytes) { refreshSaveDownload(); message('No saved game yet.'); return; }
+      const url = URL.createObjectURL(new Blob([bytes], {type: 'application/octet-stream'}));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'SavedGame.dat';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) { message('Could not download the saved game. ' + error.message); }
+  };
+
   startButton.onclick = async () => {
     startButton.hidden = true;
     changeButton.hidden = true;
+    uploadSaveButton.hidden = true;
+    downloadSaveButton.hidden = true;
+    statusLine.hidden = true;
     notesLine.hidden = true;
+    storageLine.hidden = true;
     openingLogo.hidden = true;
     gameDisplay.hidden = false;
     canvas.focus();
@@ -209,21 +301,48 @@
     changeButton.hidden = false;
   }
 
-  async function prepareLaunch(data, persistenceNote) {
+  async function prepareLaunch(data, persistent) {
+    storageState = persistent;
     setup.hidden = true;
     openingLogo.src = 'favicon.png';
     message('Preparing game data…');
     try {
       await dataTools.mountGameData(Module.FS, data.files);
       // The save lock can outlive setup without retaining the source blobs.
-      loadSaveAndOfferStart([...data.notes, ...persistenceNote]).catch(launchFailed);
+      loadSaveAndOfferStart(data.notes).catch(launchFailed);
     } catch (error) { launchFailed(error); }
   }
 
-  function storageNote(persistent) {
-    if (persistent === true) return ['Persistent browser storage granted.'];
-    if (persistent === false) return ['Persistent storage was not granted. The browser may clear game data.'];
-    return ['The browser did not report whether game data storage is persistent.'];
+  // Unknown (the browser does not report) shows no note.
+  function showStorage(persistent) {
+    storageLine.hidden = typeof persistent !== 'boolean';
+    keepButton.hidden = persistent !== false;
+    keepButton.disabled = false;
+    storageText.textContent = persistent === true
+      ? 'The original game files are kept on this device.'
+      : 'Notice: your browser may clear the original game files if this device runs low on space. You may have to load them again, including saves.';
+  }
+
+  // Ask from a click, before any download or file read starts.
+  function requestPersistence() {
+    if (persistAsked) return;
+    persistAsked = true;
+    gameData.requestPersistence();
+  }
+
+  keepButton.onclick = async () => {
+    keepButton.disabled = true;
+    const granted = await gameData.requestPersistence();
+    keepButton.hidden = true;
+    storageText.textContent = granted === true
+      ? 'The original game files are kept on this device.'
+      : 'Your browser chose not to guarantee storage. The original game files stay unless the device runs low on space.';
+  };
+
+  function showProgress(bytes) {
+    const {percent, text} = dataTools.downloadProgress(bytes);
+    progressBar.value = percent;
+    bytesLine.textContent = percent + '% · ' + text;
   }
 
   async function install(read, label) {
@@ -232,10 +351,11 @@
     transferController = controller;
     setupOptions.disabled = true;
     transfer.hidden = false;
+    progressArea.hidden = true;
     bytesLine.textContent = '';
     message(label);
     let data;
-    let persistenceNote;
+    let persistent;
     try {
       const files = await read(controller.signal);
       controller.signal.throwIfAborted();
@@ -243,7 +363,7 @@
       data = await gameData.validate(files, controller.signal);
       transfer.hidden = true;
       message('Storing game files in this browser…');
-      persistenceNote = storageNote(await gameData.save(data));
+      persistent = await gameData.save(data);
       const url = new URL(location.href);
       url.searchParams.delete('setup');
       history.replaceState(null, '', url);
@@ -255,7 +375,7 @@
       setupOptions.disabled = false;
       transfer.hidden = true;
     }
-    if (data) await prepareLaunch(data, persistenceNote);
+    if (data) await prepareLaunch(data, persistent);
   }
 
   changeButton.onclick = async () => {
@@ -303,7 +423,10 @@
 
   function wireSetup() {
     for (const button of document.querySelectorAll('[data-picker]')) {
-      button.onclick = () => document.getElementById(button.dataset.picker).click();
+      button.onclick = () => {
+        requestPersistence();
+        document.getElementById(button.dataset.picker).click();
+      };
     }
     for (const id of ['folder-input', 'files-input']) {
       const input = document.getElementById(id);
@@ -342,18 +465,22 @@
     };
     handleDrop('#cd-route', dataTransfer => openCd([...dataTransfer.files]));
     document.querySelector('#download').onclick = () => {
+      requestPersistence();
       let lastUpdate = -Infinity;
       install(async signal => {
-        setupOptions.classList.add('downloading');
+        setup.classList.add('downloading');
         openingLogo.src = 'basher.gif';
+        showProgress(0);
+        progressArea.hidden = false;
         try {
           return await gameData.download(bytes => {
-            if (performance.now() - lastUpdate < 150) return;
+            // The final report always shows, so the bar ends at 100%.
+            if (bytes < dataTools.archiveDownloadBytes && performance.now() - lastUpdate < 150) return;
             lastUpdate = performance.now();
-            bytesLine.textContent = bytes.toLocaleString() + ' bytes downloaded';
+            showProgress(bytes);
           }, signal);
         } finally {
-          setupOptions.classList.remove('downloading');
+          setup.classList.remove('downloading');
           openingLogo.src = 'blocker.gif';
         }
       }, 'Downloading the CD image from archive.org…');
@@ -373,14 +500,14 @@
       try {
         const stored = await gameData.load();
         if (stored) {
-          await prepareLaunch(stored, storageNote(await gameData.persisted()));
+          await prepareLaunch(stored, await gameData.persisted());
           return;
         }
       } catch (error) { failure = 'Could not read stored game data. ' + error.message; }
       try {
         const hosted = await gameData.hostedData();
         if (hosted) {
-          await prepareLaunch(hosted, []);
+          await prepareLaunch(hosted, null);
           return;
         }
       } catch (error) { failure = 'Could not load hosted game data. ' + error.message; }

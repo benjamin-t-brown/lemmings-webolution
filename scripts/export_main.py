@@ -24,7 +24,7 @@ CLONE_ICON_HASHES = {
     "src/app/icon/webolution.ico": "f830b17e6eb42e96b1b4b8973efb354633ea9d42c414705280e0479a72288d75",
 }
 LOADING_IMAGE_HASHES = {
-    "src/app/icon/loading/basher.gif": "6ac01aa7e9375ac76523060d0b2cf4ce2a0587c6b254493b6dae80ddad605178",
+    "src/app/icon/loading/basher.gif": "ff01884ccc0079b7d5142d0a9755afc6a08b1a762fbd47c0b9fca1efcdd80efb",
     "src/app/icon/loading/blocker.gif": "f8a5ec5d0b0e0d647c5504cb48300360e004b4b1c86c451de538168d975acd8d",
     "src/app/icon/loading/explosion.gif": "c90bd525ad1eb180be498f352eaf11e253d4efed7618412eecf66d697706c4a0",
     "src/app/icon/loading/walk-right.gif": "37b0c228435978cdb634d0e19a57250cfc3bbc0f53b74bab23411cac5de49e41",

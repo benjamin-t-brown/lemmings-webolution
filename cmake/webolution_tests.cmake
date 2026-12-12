@@ -11,6 +11,13 @@ endif()
 
 include(cmake/webolution_test_app.cmake)
 
+# Start-page saved game import and export against a stub FS (legacy: needs only node).
+find_program(WEBOLUTION_NODE node)
+if(WEBOLUTION_NODE)
+  add_test(NAME web_saved_game COMMAND ${WEBOLUTION_NODE}
+    "${CMAKE_SOURCE_DIR}/src/__test__/test_web_saved_game.mjs")
+endif()
+
 # ---- tools ----------------------------------------------------------------
 
 add_executable(lrtool src/tools/lrtool.cpp)

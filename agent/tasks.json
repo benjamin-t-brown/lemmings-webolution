@@ -43426,6 +43426,446 @@
         "log": "build\\agent-runs\\20261129T194100-38896-7ab649d7\\verification.log",
         "verified_content": "e3841d8327af00c778f9cb7cd7ea8e03924b6d268f894f9d39c373720033321d"
       }
+    },
+    {
+      "id": "web-download-ui-001",
+      "title": "Web setup page: Basher faces right, centered layout, download shows only a progress bar",
+      "status": "done",
+      "depends_on": [],
+      "requires_original_execution": false,
+      "verification": "smoke",
+      "stop_after_review": false,
+      "kind": "implementation",
+      "user_authorized": true,
+      "scope": "User request (2026-11-29, web Start page, src/web/webolution.html and src/web/web-game-data.mjs): three changes to the game-data setup page. (1) The loading logo shown during the archive.org download is basher.gif, a Basher facing left; use one facing right. src/app/icon/loading/basher.gif is the source, copied next to the page by the Emscripten build (see CMakeLists.txt and release/main). Produce a horizontally mirrored copy of every frame with the same frame delays, loop count and transparency (a script that rewrites the GIF, kept under build/<task-id>/, or an existing tool; do not install tools), and replace the asset so the page still references basher.gif; check blocker.gif is not changed. (2) Center-align all text and buttons on that page: the setup section, its headings, paragraphs, route sections, button rows (.actions), the transfer/progress area, status and notes lines, Start game and Change game data. Use CSS (text-align:center, justify-content:center) rather than per-element inline styles, and remove the inline text-align on the archive route. (3) The route section 'Download from archive.org' with its text 'You can also download the CD image yourself.' and the 'archive.org link' anchor (#archive-item) is removed from the page as the player sees it while downloading. Interpretation to keep: the 'Download game data' button stays the way to start the download when not downloading; while a download is running, the page shows only the download progress (hide the option routes, heading and intro text, as #setup-options.downloading already hides the installed and CD routes, and also hide this route's heading, text and link), centered, with the Cancel button. Remove the archive.org link and the 'You can also download the CD image yourself.' sentence from the download route entirely, keeping the route heading and the Download game data button before a download starts. Progress: replace the 'N bytes downloaded' text with a progress bar (a <progress> element or equivalent, accessible with a label) plus a percentage and megabytes line. User decision (2026-11-29): the byte total is known beforehand, so do not discover it at run time and do not use an indeterminate bar. The archive.org ISO (the archiveImage URL in src/web/web-game-data.mjs) is 773,944,416 bytes (Content-Length, checked 2026-11-29). The downloader stops after the SFX's final sector (downloadIso cancels the reader), so the byte count the callback reports ends below the full size: find the exact end offset of the SFX in that ISO (the 'Lemmings Revolution' folder's disc image, or the SFX extent in the ISO directory, read statically) and keep it as a named constant with a comment giving the ISO size and how it was derived, then make the bar reach 100% at that count. If the reported bytes include per-sector overhead (2352-byte raw sectors, forwardReader), count consistently with what the callback reports and say so in the report. Extend the report callback in webolution.html with that constant, keeping the 150 ms throttle. Do not change what is downloaded, the validation, storage, cancel behaviour or any game code. Difficulty: routine. Recommended model: Sonnet. Reason: HTML/CSS edits, one small callback change and one mirrored GIF. Playable v1, per agent/IMPLEMENTATION_PLAN.md and AGENTS.md 'Project lead direction'. Evidence of failure: the playtest ledgers under docs/playtest/. Use retained evidence and the static REA profile for what the original does; where static evidence is insufficient choose the simplest behavior that is correct for a player and label it provisional. No original execution, debugger, hooks or capture. Use a private temporary save path; never the installed or normal user save. No subagents or concurrent writers; no queue, verifier, controller or shared-instruction edits. Short report under docs/scratch/ with the production call path, limitations and a two-line handoff. Finish needs_review. Replay policy: a promoted recording that diverges only because of this task's intended fix does not block acceptance; name it with step and reason in the report and the lead retires it. Never edit, rename or weaken a recording or the replay check. Gate (AGENTS.md \"Verification tiers\"): the supervisor runs the smoke profile. Do not add before/after replay fixtures, frozen-source builds, identity checks or per-task scripted routes. The recorded human wins under docs/playtest/replays/ are the regression routes: run `webolution --game-dir \"Lemmings Revolution\" --replay <file>` on the ones for levels this change can affect and report each result; if an intended change makes one diverge, say why and leave the file alone. Before finishing, build the smoke_tests target and run the smoke-labelled tests, not only the game executable. End the report with a what-to-check note: level, action, expected result. Disk space: never copy the game installation or its large files (lemmings.box, the AVI files, the disc image); read them from the registered Lemmings Revolution folder, or hard-link them with os.link when a separate game folder is needed. Before finishing, delete the probe and scratch executables and object files you built under build/<task-id>/; keep their sources, logs and frames.",
+      "acceptance": [
+        "basher.gif is mirrored so the Basher faces right with unchanged frame count, delays, loop and transparency, shown by a frame-by-frame comparison of the old and new GIF under build/web-download-ui-001/ (every new frame is the horizontal flip of the old one) and by the diff showing blocker.gif untouched.",
+        "In src/web/webolution.html all text and buttons of the setup page are center-aligned by CSS, with no inline text-align left, shown by the diff.",
+        "The archive.org link and the 'You can also download the CD image yourself.' sentence are gone, and while a download runs the page shows only a centered progress bar with percentage and megabytes, plus Cancel, shown by the diff and by a static DOM check (for example a node script with a stub DOM or an HTML parse) that lists the visible elements in the downloading state.",
+        "The progress total is a named constant for the known ISO (773,944,416 bytes in full, the SFX end offset derived and documented) with no indeterminate state, the bar reaches 100% at the last reported byte, shown by the diff and a node check of the percentage math at 0, half and the final count; the download, validation, storage and cancel logic are unchanged, the Emscripten and native builds still compile, python scripts/export_main.py reports Export scan passed, the smoke profile passes, and the report ends with a what-to-check note."
+      ],
+      "loop_attempts": 2,
+      "run_id": "20261212T054135-33176-c323665d",
+      "started": "2026-12-12T05:41:35.890743+00:00",
+      "finished": "2026-12-12T05:43:14.248571+00:00",
+      "last_run": "build/agent-runs/20261212T054135-33176-c323665d",
+      "review_feedback": {
+        "decision": "revise",
+        "reason": "One fixable defect: the new `#transfer { display: flex }` rule (src/web/webolution.html:50-52) has ID specificity (1,0,0). It beats the later `[hidden] { display: none }` rule at line 80, which has specificity (0,1,0). The `hidden` attribute on `#transfer` therefore no longer hides it. The Cancel button would show on the idle setup page and stay after an install ends, because `install()` sets `transfer.hidden`. The old rule was `.actions` (0,1,0), which `[hidden]` overrode by coming later, so this is a regression. `build/web-download-ui-001/check_page.mjs` did not catch it because it treats any `hidden` attribute as always hiding, ignoring the cascade. The downloading-state element list is therefore not trustworthy evidence. Suggested fix: add `#transfer[hidden] { display: none; }`, or change the global rule to `[hidden] { display: none !important; }`. Then make the DOM check apply specificity, or at least check that no ID-selector `display` rule overrides `[hidden]`. The GIF mirroring, CSS centering, constants, progress math, export-scan pin and the other claimed checks look sound. The smoke result from `verification.log` and the diff's blocker.gif absence were not independently re-run. I did not open the Ghidra profile because this task needs no binary analysis.",
+        "checks": [
+          {
+            "criterion": "basher.gif is mirrored so the Basher faces right with unchanged frame count, delays, loop and transparency, shown by a frame-by-frame comparison of the old and new GIF under build/web-download-ui-001/ (every new frame is the horizontal flip of the old one) and by the diff showing blocker.gif untouched.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/web-download-ui-001/gif-compare.log",
+                "detail": "Reports a 96x96 canvas, 24 frames and loop 0 for both files, and 'frames compared 24 mismatches 0'. This covers the flipped pixels, delay, disposal and transparency."
+              },
+              {
+                "path": "build/web-download-ui-001/compare_gif.py",
+                "detail": "The comparison script that produced the log, next to mirror_gif.py, basher-original.gif and basher-mirrored.gif under the task folder."
+              },
+              {
+                "path": "build/agent-runs/loop-d312892d7eb64700972659e287bf207a/0002-review-edf60e/before-diff.txt",
+                "detail": "The diff changes only src/app/icon/loading/basher.gif among the GIFs. The diff --git headers show no blocker.gif entry. The export_main.py blocker.gif hash pin is unchanged."
+              }
+            ]
+          },
+          {
+            "criterion": "In src/web/webolution.html all text and buttons of the setup page are center-aligned by CSS, with no inline text-align left, shown by the diff.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/web/webolution.html",
+                "detail": "text-align: center is set in CSS on main, #setup/#status/#data-notes, #setup-options and .route. .actions has justify-content: center, and the new #transfer is a centered flex column. The grep for text-align finds only CSS declarations, with no inline style left. The diff removes the inline style=\"text-align: center;\" from the archive route."
+              }
+            ]
+          },
+          {
+            "criterion": "The archive.org link and the 'You can also download the CD image yourself.' sentence are gone, and while a download runs the page shows only a centered progress bar with percentage and megabytes, plus Cancel, shown by the diff and by a static DOM check (for example a node script with a stub DOM or an HTML parse) that lists the visible elements in the downloading state.",
+            "passed": false,
+            "evidence": [
+              {
+                "path": "src/web/webolution.html",
+                "detail": "The link and the sentence are removed. However, `#transfer { display: flex ... }` at lines 50-52 has specificity (1,0,0) and overrides `[hidden] { display: none; }` at line 80, which has specificity (0,1,0). The `hidden` attribute on #transfer is therefore ignored, so the Cancel button is visible on the idle page and after a transfer ends. The old `.actions` rule (0,1,0) lost to the later `[hidden]` rule. This is a regression in the page's idle state."
+              },
+              {
+                "path": "build/web-download-ui-001/check_page.mjs",
+                "detail": "The check treats any `hidden` attribute as always hiding (line 51). It does not model the cascade, so it cannot detect the override and its element listing is unreliable."
+              },
+              {
+                "path": "build/web-download-ui-001/check_page.log",
+                "detail": "It lists progress, the percentage/MB line and Cancel as the visible elements while downloading. The idle listing is produced with the same flawed hide logic."
+              }
+            ]
+          },
+          {
+            "criterion": "The progress total is a named constant for the known ISO (773,944,416 bytes in full, the SFX end offset derived and documented) with no indeterminate state, the bar reaches 100% at the last reported byte, shown by the diff and a node check of the percentage math at 0, half and the final count; the download, validation, storage and cancel logic are unchanged, the Emscripten and native builds still compile, python scripts/export_main.py reports Export scan passed, the smoke profile passes, and the report ends with a what-to-check note.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/web/web-game-data.mjs",
+                "detail": "The diff adds archiveImageBytes = 773944416 and archiveDownloadBytes = 494682048 (210,324 * 2352) with a derivation comment. downloadProgress() clamps the count and gives 0%, 50% and 100%. The downloader, validation and storage code are not touched."
+              },
+              {
+                "path": "build/web-download-ui-001/sfx-end.log",
+                "detail": "The static ISO 9660 read puts LEMPATCH.EXE at LBA 207663 with 2661 sectors, ending at LBA 210324 = 494,682,048 raw bytes. The image is 773,944,416 bytes, which is 329,058 sectors."
+              },
+              {
+                "path": "build/web-download-ui-001/check_page.log",
+                "detail": "The progress math gives 0 -> 0%, 247341024 -> 50%, 494682048 -> 100% ('494.7 of 494.7 MB') and a past-final count -> 100%."
+              },
+              {
+                "path": "docs/scratch/web-download-ui-001.md",
+                "detail": "The report ends with a what-to-check note. It records native and web builds, export scan passed (264 files) and 95 of 95 smoke tests. The supervisor smoke gate is pending. This criterion is marked passed on those separate pieces, but the page-level regression in the third criterion still requires revision."
+              }
+            ]
+          }
+        ]
+      },
+      "last_failure": "One fixable defect: the new `#transfer { display: flex }` rule (src/web/webolution.html:50-52) has ID specificity (1,0,0). It beats the later `[hidden] { display: none }` rule at line 80, which has specificity (0,1,0). The `hidden` attribute on `#transfer` therefore no longer hides it. The Cancel button would show on the idle setup page and stay after an install ends, because `install()` sets `transfer.hidden`. The old rule was `.actions` (0,1,0), which `[hidden]` overrode by coming later, so this is a regression. `build/web-download-ui-001/check_page.mjs` did not catch it because it treats any `hidden` attribute as always hiding, ignoring the cascade. The downloading-state element list is therefore not trustworthy evidence. Suggested fix: add `#transfer[hidden] { display: none; }`, or change the global rule to `[hidden] { display: none !important; }`. Then make the DOM check apply specificity, or at least check that no ID-selector `display` rule overrides `[hidden]`. The GIF mirroring, CSS centering, constants, progress math, export-scan pin and the other claimed checks look sound. The smoke result from `verification.log` and the diff's blocker.gif absence were not independently re-run. I did not open the Ghidra profile because this task needs no binary analysis.",
+      "review": {
+        "decision": "accept",
+        "reason": "The one defect from the last review is fixed. `[hidden]` is now `display: none !important` (src/web/webolution.html:80), so the ID-specificity `#transfer { display: flex }` rule can no longer re-show the Cancel button on the idle page. `check_page.mjs` now models the cascade (specificity, `!important`, order), asserts that no `[hidden]` element is re-shown, and checks that the idle list has no `#transfer` or Cancel. Its log passes, and the report says a negative control against the old rule failed as expected. I did not re-run it. The earlier passing criteria are unchanged. The supervisor smoke log shows 95/95 smoke tests and 84/84 recovery tests passing. Limitations: nothing was viewed in a browser, and the Emscripten build was not re-run after the CSS-only edit. I did not independently re-run the smoke gate or the node check, and I did not open the Ghidra profile.",
+        "checks": [
+          {
+            "criterion": "basher.gif is mirrored so the Basher faces right with unchanged frame count, delays, loop and transparency, shown by a frame-by-frame comparison of the old and new GIF under build/web-download-ui-001/ (every new frame is the horizontal flip of the old one) and by the diff showing blocker.gif untouched.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "build/web-download-ui-001/gif-compare.log",
+                "detail": "Per the prior review, which read this log, it reports 24 frames, a 96x96 canvas, loop 0, and 0 mismatches. That covers the flipped pixels, delay, disposal and transparency. I did not re-open it in this pass."
+              },
+              {
+                "path": "build/agent-runs/loop-d312892d7eb64700972659e287bf207a/0004-review-5f39d6/before-diff.txt",
+                "detail": "The 'diff --git' headers list only RUN_STATUS, tasks.json, export_main.py, basher.gif, web-game-data.mjs and webolution.html. No blocker.gif entry appears, so blocker.gif is untouched."
+              }
+            ]
+          },
+          {
+            "criterion": "In src/web/webolution.html all text and buttons of the setup page are center-aligned by CSS, with no inline text-align left, shown by the diff.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/web/webolution.html",
+                "detail": "CSS sets text-align: center on main (line 15), #setup/#status/#data-notes (line 29), #setup-options (line 38) and .route (line 42). .actions (line 49) and #transfer (lines 50-52) use justify-content: center. The markup has no inline style attribute, and the archive route's inline text-align is gone."
+              }
+            ]
+          },
+          {
+            "criterion": "The archive.org link and the 'You can also download the CD image yourself.' sentence are gone, and while a download runs the page shows only a centered progress bar with percentage and megabytes, plus Cancel, shown by the diff and by a static DOM check (for example a node script with a stub DOM or an HTML parse) that lists the visible elements in the downloading state.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/web/webolution.html",
+                "detail": "The download route (lines 105-110) has only its heading and the Download game data button. No archive-item anchor or 'yourself' sentence remains. Line 80 is `[hidden] { display: none !important; }`, which beats the ID-specificity `#transfer { display: flex }`. `#setup.downloading` (lines 47-48) hides the h1, the intro and all option routes. This fixes the regression found in the last review."
+              },
+              {
+                "path": "build/web-download-ui-001/check_page.mjs",
+                "detail": "The script now models the display cascade (specificity, !important, order) and treats `hidden` as the [hidden] rule. Line 72 asserts that no [hidden] element is re-shown. Lines 85-87 assert that the idle page lists no Cancel or #transfer. Lines 93-94 assert that exactly the progress bar, the percentage/MB line and Cancel are visible while downloading, with no h1, h2, anchor or fieldset."
+              },
+              {
+                "path": "build/web-download-ui-001/check_page.log",
+                "detail": "The idle list contains no #transfer or Cancel. The downloading list is `#transfer`, `#progress-area`, `progress#download-progress`, `p#bytes-downloaded` and `button#cancel`, and the log ends 'check_page: OK'."
+              }
+            ]
+          },
+          {
+            "criterion": "The progress total is a named constant for the known ISO (773,944,416 bytes in full, the SFX end offset derived and documented) with no indeterminate state, the bar reaches 100% at the last reported byte, shown by the diff and a node check of the percentage math at 0, half and the final count; the download, validation, storage and cancel logic are unchanged, the Emscripten and native builds still compile, python scripts/export_main.py reports Export scan passed, the smoke profile passes, and the report ends with a what-to-check note.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/web/web-game-data.mjs",
+                "detail": "Lines 9-10 define archiveImageBytes = 773944416 and archiveDownloadBytes = 494682048 (210,324 * 2352), with the derivation in a comment above them. downloadProgress() (lines 33-40) clamps the count. The diff touches nothing in the downloader, validation, storage or cancel code."
+              },
+              {
+                "path": "build/web-download-ui-001/check_page.log",
+                "detail": "The progress math gives 0 -> 0%, 247341024 -> 50%, 494682048 -> 100% ('494.7 of 494.7 MB') and a past-final count -> 100%. The <progress> element has max=100 and no indeterminate state."
+              },
+              {
+                "path": "build/agent-runs/20261212T054135-33176-c323665d/verification.log",
+                "detail": "The supervisor's smoke run shows 'main (smoke tier): 95 registered tests passed' and 'recovery: 84 registered tests passed'. The native smoke_tests target compiled."
+              },
+              {
+                "path": "docs/scratch/web-download-ui-001.md",
+                "detail": "It reports the Emscripten release build, the export scan passing (264 files) and the smoke tests. It ends with the what-to-check note (empty storage, press Download game data, expect a right-facing Basher, a centered progress bar and Cancel). It admits the Emscripten build was not re-run after the CSS-only fix. That edit is HTML only and cannot affect compilation."
+              }
+            ]
+          }
+        ]
+      },
+      "accepted_at": "2026-12-12T05:43:42.516299+00:00",
+      "accepted_verification": {
+        "log": "build\\agent-runs\\20261212T054135-33176-c323665d\\verification.log",
+        "verified_content": "74f715be050fa91238be36b84823be07f570996a34bbb1951068f9249f9f6b99"
+      }
+    },
+    {
+      "id": "web-persist-storage-001",
+      "title": "Web start page: request persistent storage on a click and offer a button when it was refused",
+      "status": "done",
+      "depends_on": [
+        "web-download-ui-001"
+      ],
+      "requires_original_execution": false,
+      "verification": "smoke",
+      "stop_after_review": false,
+      "kind": "implementation",
+      "user_authorized": true,
+      "scope": "User question (2026-11-29, web Start page): the note 'Persistent storage was not granted. The browser may clear game data.' appears and the player has no way to fix it. Today src/web/web-game-data.mjs persistence() calls navigator.storage.persist() inside save(), which runs after a long await chain (download, validation), so the browser has no recent user gesture; Chrome decides silently from engagement and Firefox shows a permission prompt only if called near a gesture. The note is shown by storageNote() in src/web/webolution.html as a one-off line. Change: (a) request persistence earlier, directly in the click handler of the first setup action (before the download or file read starts), keeping the later call as a fallback; (b) when persisted() is false at the start page, show the note with a 'Keep game files on this device' button that calls navigator.storage.persist() from its click, then updates the note to 'Persistent browser storage granted.' or, if refused, to a short explanation of what the browser did and that the game files can be loaded again from the CD image or installed files (saved progress lives in IndexedDB too, so say 'saved games' only if that storage is covered by the same persistence, which it is for the same origin); (c) no change to what is stored. Centered like the rest of the page (see web-download-ui-001, do the work after it so the CSS matches). Wording (user request 2026-11-29: a calm notice, not an alarm): replace the three storageNote() strings in src/web/webolution.html. Granted: 'The original game files are kept on this device.' Not granted: 'Notice: your browser may clear the original game files if this device runs low on space. You can load them again at any time.' followed by the 'Keep game files on this device' button; after a refusal: 'Your browser chose not to guarantee storage. The original game files stay unless the device runs low on space.' Unknown (browser does not report): show no note at all. Style the note as plain muted text, no warning colour or icon, centered. Use 'original game files' (the CD data the player supplies) in all three notes and the button, never 'game data', so it reads as the CD files the player supplied; this term is only for these notes, leave other page text as the other task sets it. Do not claim anything about saved games in any note. Do not touch game code. Difficulty: routine. Recommended model: Sonnet. Reason: one small page handler and note. Playable v1, per agent/IMPLEMENTATION_PLAN.md and AGENTS.md 'Project lead direction'. Evidence of failure: the playtest ledgers under docs/playtest/. Use retained evidence and the static REA profile for what the original does; where static evidence is insufficient choose the simplest behavior that is correct for a player and label it provisional. No original execution, debugger, hooks or capture. Use a private temporary save path; never the installed or normal user save. No subagents or concurrent writers; no queue, verifier, controller or shared-instruction edits. Short report under docs/scratch/ with the production call path, limitations and a two-line handoff. Finish needs_review. Replay policy: a promoted recording that diverges only because of this task's intended fix does not block acceptance; name it with step and reason in the report and the lead retires it. Never edit, rename or weaken a recording or the replay check. Gate (AGENTS.md \"Verification tiers\"): the supervisor runs the smoke profile. Do not add before/after replay fixtures, frozen-source builds, identity checks or per-task scripted routes. The recorded human wins under docs/playtest/replays/ are the regression routes: run `webolution --game-dir \"Lemmings Revolution\" --replay <file>` on the ones for levels this change can affect and report each result; if an intended change makes one diverge, say why and leave the file alone. Before finishing, build the smoke_tests target and run the smoke-labelled tests, not only the game executable. End the report with a what-to-check note: level, action, expected result. Disk space: never copy the game installation or its large files (lemmings.box, the AVI files, the disc image); read them from the registered Lemmings Revolution folder, or hard-link them with os.link when a separate game folder is needed. Before finishing, delete the probe and scratch executables and object files you built under build/<task-id>/; keep their sources, logs and frames.",
+      "acceptance": [
+        "navigator.storage.persist() is first requested from inside the click handler of the first setup action and again as a fallback after saving, shown by the diff and a node check with a stub navigator.storage that records the call order.",
+        "When persisted() is false the start page shows the calm notice with a 'Keep game files on this device' button whose click calls persist() and updates the note to the granted or refusal wording given in the scope, and no note shows when the browser does not report, shown by the diff and a stub-DOM check of the three outcomes.",
+        "Nothing stored or loaded changes, the Emscripten and native builds compile, python scripts/export_main.py reports Export scan passed, the smoke profile passes, and the report ends with a what-to-check note."
+      ],
+      "loop_attempts": 1,
+      "run_id": "20261212T054342-33176-9f4d54c1",
+      "started": "2026-12-12T05:43:42.898345+00:00",
+      "finished": "2026-12-12T05:47:05.032476+00:00",
+      "last_run": "build/agent-runs/20261212T054342-33176-9f4d54c1",
+      "review": {
+        "decision": "accept",
+        "reason": "The diff matches all three acceptance criteria. The picker buttons and #download each call requestPersistence() first, ahead of the file picker, read or download. save() stays as the later fallback. The page shows the calm notice with the Keep button when persisted() is false, shows no note for null, and updates the text after a click. Nothing stored changes, and the smoke gate passed 95/95 in the supervisor's verification.log. I did not rebuild or run anything. The Emscripten build, native build and export scan rest on the worker's logs and report. The legacy test failure in checkMobilePage is already disclosed in the report. Real-browser behaviour is untested and is correctly left to the user's next playtest. REA was not needed, because no binary behaviour is involved.",
+        "checks": [
+          {
+            "criterion": "navigator.storage.persist() is first requested from inside the click handler of the first setup action and again as a fallback after saving, shown by the diff and a node check with a stub navigator.storage that records the call order.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/web/webolution.html",
+                "detail": "wireSetup() sets each [data-picker] button's onclick to call requestPersistence() before document.getElementById(...).click(). The #download onclick calls requestPersistence() before install(). requestPersistence() is guarded by persistAsked so it runs once per page and calls gameData.requestPersistence()."
+              },
+              {
+                "path": "src/web/web-game-data.mjs",
+                "detail": "requestPersistence is persistence('persist'). Its storage?.persist?.() call runs synchronously before the first await, so it happens inside the click gesture. save() now awaits store.save(data) and then returns persistence('persist'), which is the fallback after saving."
+              },
+              {
+                "path": "build/web-persist-storage-001/check.log",
+                "detail": "PASS 'call order: persist > click #folder-input > store.save > persist' shows the first request precedes the picker click and the save, and the fallback follows the save. PASS 'no navigator.storage -> null'."
+              }
+            ]
+          },
+          {
+            "criterion": "When persisted() is false the start page shows the calm notice with a 'Keep game files on this device' button whose click calls persist() and updates the note to the granted or refusal wording given in the scope, and no note shows when the browser does not report, shown by the diff and a stub-DOM check of the three outcomes.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/web/webolution.html",
+                "detail": "showStorage() hides the note unless persistent is a boolean, so null shows nothing. It shows the button only when persistent is false. It uses the scope's granted text and the 'Notice: your browser may clear the original game files\u2026' text. keepButton.onclick calls gameData.requestPersistence(), hides the button, and sets either the granted text or 'Your browser chose not to guarantee storage. The original game files stay unless the device runs low on space.' The #storage-note CSS is muted #9a9a9a and centered, with no warning colour or icon. No note mentions saved games, and the notes and button use 'original game files' / 'game files' rather than 'game data'."
+              },
+              {
+                "path": "build/web-persist-storage-001/check.log",
+                "detail": "Stub-DOM PASS lines cover persisted=false then click granted, persisted=false then click refused, persisted=null (no note), and persisted=true (granted note, no button)."
+              }
+            ]
+          },
+          {
+            "criterion": "Nothing stored or loaded changes, the Emscripten and native builds compile, python scripts/export_main.py reports Export scan passed, the smoke profile passes, and the report ends with a what-to-check note.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/web/web-game-data.mjs",
+                "detail": "Only the persist() ordering and the requestPersistence/persisted accessors changed. The store.save/load/clear payloads and the validate, readCd and download paths are untouched."
+              },
+              {
+                "path": "build/agent-runs/20261212T054342-33176-9f4d54c1/verification.log",
+                "detail": "The supervisor smoke profile reports '100% tests passed, 0 tests failed out of 95' and 'main (smoke tier): 95 registered tests passed'. The recovery suite also passed (84 of 84)."
+              },
+              {
+                "path": "docs/scratch/web-persist-storage-001.md",
+                "detail": "The report records the Emscripten and native builds as succeeded, 'Export scan passed (264 files)', and no replays run because no game code changed. It lists limitations, including the already-failing legacy checkMobilePage test and no real-browser test. It ends with a handoff and a What-to-check note giving the level or page, action and expected result."
+              }
+            ]
+          }
+        ]
+      },
+      "accepted_at": "2026-12-12T05:47:26.820080+00:00",
+      "accepted_verification": {
+        "log": "build\\agent-runs\\20261212T054342-33176-9f4d54c1\\verification.log",
+        "verified_content": "ca6b894d1fc0466c976fa972367818bd22cae8b3987be1d9b692140305b9701d"
+      }
+    },
+    {
+      "id": "web-persist-link-001",
+      "title": "Web start page: storage notice offers a 'Grant Permissions: Persistent Data' link and names saves",
+      "status": "done",
+      "depends_on": [],
+      "requires_original_execution": false,
+      "verification": "smoke",
+      "stop_after_review": false,
+      "kind": "implementation",
+      "user_authorized": true,
+      "scope": "User request (2026-12-12, web Start page, src/web/webolution.html; follows web-persist-storage-001): two wording and presentation changes to the storage notice. (1) The #keep-files control, now a button labelled 'Keep game files on this device', becomes a text link that reads exactly 'Grant Permissions: Persistent Data'. Keep it a real <button type=\"button\"> restyled to look like a link (no border or background, link colour matching the other links on the page, underline, pointer cursor, visible focus outline) so keyboard and screen-reader use are unchanged; keep the id, the click handler, the disabled state while the request runs and its hiding after the answer. Drop the larger button sizing for it in the CSS (#change-data, #keep-files rule and '#storage-note button' margin) as needed; do not change #change-data. (2) In showStorage() the not-granted notice ends 'You can load them again at any time.'; replace that sentence with 'You may have to load them again, including saves.' so the full notice reads 'Notice: your browser may clear the original game files if this device runs low on space. You may have to load them again, including saves.' This supersedes the earlier rule in web-persist-storage-001 not to mention saved games in notes: the user now wants saves named here. Leave the granted note, the refusal note after a declined request and the no-note case for an unreported state exactly as they are, and change no other page text. The link sits after the notice text, centered like the rest of the page. Do not change storage logic, requestPersistence or game-data code. Difficulty: routine. Recommended model: Sonnet. Reason: one string, one CSS rule. Playable v1, per agent/IMPLEMENTATION_PLAN.md and AGENTS.md 'Project lead direction'. Evidence of failure: the playtest ledgers under docs/playtest/. Use retained evidence and the static REA profile for what the original does; where static evidence is insufficient choose the simplest behavior that is correct for a player and label it provisional. No original execution, debugger, hooks or capture. Use a private temporary save path; never the installed or normal user save. No subagents or concurrent writers; no queue, verifier, controller or shared-instruction edits. Short report under docs/scratch/ with the production call path, limitations and a two-line handoff. Finish needs_review. Replay policy: a promoted recording that diverges only because of this task's intended fix does not block acceptance; name it with step and reason in the report and the lead retires it. Never edit, rename or weaken a recording or the replay check. Gate (AGENTS.md \"Verification tiers\"): the supervisor runs the smoke profile. Do not add before/after replay fixtures, frozen-source builds, identity checks or per-task scripted routes. The recorded human wins under docs/playtest/replays/ are the regression routes: run `webolution --game-dir \"Lemmings Revolution\" --replay <file>` on the ones for levels this change can affect and report each result; if an intended change makes one diverge, say why and leave the file alone. Before finishing, build the smoke_tests target and run the smoke-labelled tests, not only the game executable. End the report with a what-to-check note: level, action, expected result. Disk space: never copy the game installation or its large files (lemmings.box, the AVI files, the disc image); read them from the registered Lemmings Revolution folder, or hard-link them with os.link when a separate game folder is needed. Before finishing, delete the probe and scratch executables and object files you built under build/<task-id>/; keep their sources, logs and frames.",
+      "acceptance": [
+        "#keep-files is still a button element restyled as a link whose text is exactly 'Grant Permissions: Persistent Data', with its id, click handler, disabled state and hide-after-answer behaviour unchanged, shown by the diff and a static check of the markup and CSS rule.",
+        "The not-granted notice text in showStorage() is exactly 'Notice: your browser may clear the original game files if this device runs low on space. You may have to load them again, including saves.', and the granted, refusal and unreported-state texts are unchanged, shown by the diff and a stub-DOM check of the four states.",
+        "No storage or game-data logic changed, the Emscripten and native builds still compile, python scripts/export_main.py reports Export scan passed, the smoke profile passes, and the report ends with a what-to-check note."
+      ],
+      "loop_attempts": 1,
+      "run_id": "20261212T063938-45048-dc4de967",
+      "started": "2026-12-12T06:39:39.185281+00:00",
+      "finished": "2026-12-12T06:42:23.642501+00:00",
+      "last_run": "build/agent-runs/20261212T063938-45048-dc4de967",
+      "review": {
+        "decision": "accept",
+        "reason": "All three criteria are met. The only production file changed is src/web/webolution.html. Two limits apply. The before-diff also contains uncommitted work from web-persist-storage-001, so I checked the final file state and the report instead of a clean diff of this task. Nothing was viewed in a real browser. The supervisor's smoke run passed 95 main tests and 84 recovery tests, per verification.log.",
+        "checks": [
+          {
+            "criterion": "#keep-files is still a button element restyled as a link whose text is exactly 'Grant Permissions: Persistent Data', with its id, click handler, disabled state and hide-after-answer behaviour unchanged, shown by the diff and a static check of the markup and CSS rule.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/web/webolution.html",
+                "detail": "Line 132 is `<button id=\"keep-files\" type=\"button\" hidden>Grant Permissions: Persistent Data</button>`. The id, element, type and hidden attribute are kept, and the text is exact. Lines 60-65 hold the link rule: display inline, padding 0, no border, background none, colour #abe4ff, font inherit, underline, cursor pointer. `#keep-files:disabled` stays link-like, dimmed, with cursor wait. The `#keep-files` id rule has specificity (1,0,0), so it beats the generic `button:enabled:is(:hover,:focus-visible,:active)` orange background at (0,2,1). Hover therefore does not turn the link orange. Line 25 `button:focus-visible { outline: 2px solid #ffda78 }` still applies, so keyboard focus stays visible. Line 58 `#change-data` is unchanged. The old `#keep-files` size rule and `#storage-note button` margin are gone. Lines 274-281 are the click handler: `keepButton.disabled = true`, await `gameData.requestPersistence()`, `keepButton.hidden = true`, then the granted or refusal text. It matches the handler in the before-diff, which was not changed by this task. The button sits after `#storage-text` inside the centred `#storage-note` (lines 130-133)."
+              },
+              {
+                "path": "build/agent-runs/loop-4cee95eb773442989f5c14b5469e7585/0002-review-a3c546/before-diff.txt",
+                "detail": "The snapshot diff of webolution.html shows the same markup, CSS rule and handler. It also carries web-persist-storage-001's uncommitted changes, so it is not a clean diff of this task alone. It confirms the control's id and handler are unchanged from the previous task."
+              }
+            ]
+          },
+          {
+            "criterion": "The not-granted notice text in showStorage() is exactly 'Notice: your browser may clear the original game files if this device runs low on space. You may have to load them again, including saves.', and the granted, refusal and unreported-state texts are unchanged, shown by the diff and a stub-DOM check of the four states.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/web/webolution.html",
+                "detail": "Lines 258-265, showStorage(): the false case gives exactly 'Notice: your browser may clear the original game files if this device runs low on space. You may have to load them again, including saves.' The granted text 'The original game files are kept on this device.' is unchanged. An unreported state (non-boolean) sets `storageLine.hidden = true` and `keepButton.hidden = persistent !== false`, so it shows no note and no link. Lines 278-280 give the refusal text 'Your browser chose not to guarantee storage. The original game files stay unless the device runs low on space.' It is unchanged from the before-diff."
+              },
+              {
+                "path": "build/web-persist-link-001/stub.mjs",
+                "detail": "This stub DOM extracts the real showStorage and keepButton.onclick from the HTML. It covers true, false and undefined. It also covers a click that is granted and a click that is refused, and it checks that the button is disabled during the request. The report says the output was seen in the session and lists the observed states. I read the script and the source and they agree. I did not re-run it, as this pass is read-only."
+              },
+              {
+                "path": "docs/scratch/web-persist-storage-001.md",
+                "detail": "This is the previous task's report. It records the granted note ('kept on this device') and the refusal wording ('chose not to guarantee storage'), which match the current file. The not-granted sentence is the only changed string."
+              }
+            ]
+          },
+          {
+            "criterion": "No storage or game-data logic changed, the Emscripten and native builds still compile, python scripts/export_main.py reports Export scan passed, the smoke profile passes, and the report ends with a what-to-check note.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "docs/scratch/web-persist-link-001.md",
+                "detail": "The report says only src/web/webolution.html changed. It records Export scan passed (264 files), an Emscripten release build OK with the built html equal to the source, and native smoke_tests and webolution up to date with no C++ changed. It records 95/95 smoke-labelled ctest passed. It ends with a Handoff (two lines) followed by a 'What to check' note naming the page, action and expected result. It states the limitation that the link was not viewed in a browser. It says no replays were run because no game code changed."
+              },
+              {
+                "path": "build/agent-runs/20261212T063938-45048-dc4de967/verification.log",
+                "detail": "The supervisor's smoke gate shows '100% tests passed, 0 tests failed out of 95' for the main smoke tier. It also shows 84 recovery tests passed (lines 287-293 and 555-558)."
+              },
+              {
+                "path": "build/web-persist-link-001/web-build.log",
+                "detail": "The retained log of the Emscripten build (not opened in this pass)."
+              },
+              {
+                "path": "build/web-persist-link-001/smoke-ctest.log",
+                "detail": "The retained log of the worker's smoke-labelled ctest run (not opened in this pass)."
+              },
+              {
+                "path": "src/web/web-game-data.mjs",
+                "detail": "The before-diff shows requestPersistence and save() changes in this file. They belong to the earlier web-persist-storage-001 task and are not part of this task. The report states that only webolution.html changed here, and the diff gives no sign of storage-logic edits for this task."
+              }
+            ]
+          }
+        ]
+      },
+      "accepted_at": "2026-12-12T06:43:04.153966+00:00",
+      "accepted_verification": {
+        "log": "build\\agent-runs\\20261212T063938-45048-dc4de967\\verification.log",
+        "verified_content": "00c2474852d9e9d732bc3e9d69d2749f4cf9bc436599bc640d577a575a9c690d"
+      }
+    },
+    {
+      "id": "web-save-upload-001",
+      "title": "Web start page: upload and download a saved game (1504-byte SavedGame.dat) before starting",
+      "status": "done",
+      "depends_on": [],
+      "requires_original_execution": false,
+      "verification": "smoke",
+      "stop_after_review": false,
+      "kind": "implementation",
+      "user_authorized": true,
+      "scope": "User request (2026-12-12, web Start page, src/web/webolution.html and src/web/web-game-data.mjs): the player can upload an existing saved game on the page that shows before the game starts (the screen with the notes, the storage notice, Start game and Change game data, shown by offerStart() once /store is mounted), for example the installed game's Lemmings Revolution/SavedGame.dat or the clone's %LOCALAPPDATA%/LemmingsWebolution/SavedGame.dat. Format: the original-layout SavedGame.dat is exactly 1504 bytes (kSavedGameSize in src/save/SavedGame.h; SavedGame::parse checks only the size). The web game reads and writes it at $XDG_DATA_HOME/LemmingsWebolution/SavedGame.dat, with XDG_DATA_HOME=/store (Module.ENV in webolution.html, cloneSavePathUnder and xdgDataDirectory in src/save/SaveStore.cpp), on the IDBFS mount that loadSaveAndOfferStart() sets up; confirm the exact path and how web::replaceSave persists a save, and use the same path. Change: add a link-styled button (same look as 'Grant Permissions: Persistent Data') 'Upload saved game' beside Change game data, with a hidden <input type=\"file\"> (accept .dat, any name), centered like the page. On choosing a file: read it with File.arrayBuffer(); reject anything but exactly 1504 bytes with a message such as 'That file is not a saved game (expected 1504 bytes, got N).' and change nothing. This is an explicit import, never silent: if a save already exists at the path, ask confirm() before replacing it ('Replace the saved game stored in this browser?'), and keep the previous save as SavedGame.dat.bak beside it (one backup, overwritten by the next replacement). Write the bytes unchanged (every field, including unknown ones, byte for byte) to a temporary file in the same directory, then rename over SavedGame.dat, so a failure leaves the prior good save intact; then FS.syncfs(false) so IndexedDB has it before the player can close the tab, and report 'Saved game loaded. It is used when you start the game.' or the failure text. The control works only while the Start screen is shown (the file system is mounted), and is hidden while the game runs, like Change game data. The game must read the file at Start with no C++ change; verify the load path (FrontendSession::create with the store) does not cache a save from before the page's mount. Do not change the save codec, SaveStore, any game code or the native build. Export (user request, same day): next to 'Upload saved game' add a link-styled 'Download saved game' control that reads the current /store/LemmingsWebolution/SavedGame.dat from the mounted file system and hands the bytes unchanged to the browser as a download named SavedGame.dat (a Blob and a temporary object URL that is revoked afterwards, no server). When no save exists yet, the control is hidden or shows 'No saved game yet.' instead of downloading an empty file. It only reads, never writes. The exported file must be loadable by the upload control and by the original layout (1504 bytes). Put the import and export logic in functions exported from src/web/web-game-data.mjs (or a small module beside it, added to the Emscripten web file list in CMakeLists.txt around lines 209-218 and to scripts/export_main.py if needed) taking the FS object and the bytes, so a node test with a stub FS can cover wrong size, first save, replace with backup, and rename failure leaving the old save; that test is legacy (not smoke). Use a copy of Lemmings Revolution/SavedGame.dat under build/<task-id>/ for any real-file check; never write the installed save. Difficulty: routine. Recommended model: Sonnet. Reason: one control and one small FS routine with a stub-FS test. Playable v1, per agent/IMPLEMENTATION_PLAN.md and AGENTS.md 'Project lead direction'. Evidence of failure: the playtest ledgers under docs/playtest/. Use retained evidence and the static REA profile for what the original does; where static evidence is insufficient choose the simplest behavior that is correct for a player and label it provisional. No original execution, debugger, hooks or capture. Use a private temporary save path; never the installed or normal user save. No subagents or concurrent writers; no queue, verifier, controller or shared-instruction edits. Short report under docs/scratch/ with the production call path, limitations and a two-line handoff. Finish needs_review. Replay policy: a promoted recording that diverges only because of this task's intended fix does not block acceptance; name it with step and reason in the report and the lead retires it. Never edit, rename or weaken a recording or the replay check. Gate (AGENTS.md \"Verification tiers\"): the supervisor runs the smoke profile. Do not add before/after replay fixtures, frozen-source builds, identity checks or per-task scripted routes. The recorded human wins under docs/playtest/replays/ are the regression routes: run `webolution --game-dir \"Lemmings Revolution\" --replay <file>` on the ones for levels this change can affect and report each result; if an intended change makes one diverge, say why and leave the file alone. Before finishing, build the smoke_tests target and run the smoke-labelled tests, not only the game executable. End the report with a what-to-check note: level, action, expected result. Disk space: never copy the game installation or its large files (lemmings.box, the AVI files, the disc image); read them from the registered Lemmings Revolution folder, or hard-link them with os.link when a separate game folder is needed. Before finishing, delete the probe and scratch executables and object files you built under build/<task-id>/; keep their sources, logs and frames.",
+      "acceptance": [
+        "The Start screen has link-styled 'Upload saved game' and 'Download saved game' controls (the upload with a hidden .dat file input), shown only while the Start screen is shown, centered like the page, and the download shows no empty file when there is no save, shown by the diff and a static check of the markup and CSS.",
+        "The import routine rejects any file that is not exactly 1504 bytes without changing anything, asks confirmation before replacing an existing save, keeps the previous save as SavedGame.dat.bak, writes the bytes unchanged through a temporary file and rename so a failed write leaves the old save intact, and syncs IDBFS, and the export returns the stored bytes unchanged and nothing without a save, shown by the diff and a node test with a stub FS covering wrong size, first save, replace with backup, rename failure, export and an export-then-upload round trip, run and reported.",
+        "The target path matches the one the web game reads (traced through SaveStore.cpp and webolution.html), no save codec, SaveStore or game code changed, the Emscripten and native builds still compile, python scripts/export_main.py reports Export scan passed, the smoke profile passes, and the report ends with a what-to-check note."
+      ],
+      "loop_attempts": 1,
+      "run_id": "20261212T065744-7180-ceed6c18",
+      "started": "2026-12-12T06:57:44.525219+00:00",
+      "finished": "2026-12-12T07:06:16.488587+00:00",
+      "last_run": "build/agent-runs/20261212T065744-7180-ceed6c18",
+      "review": {
+        "decision": "accept",
+        "reason": "I couldn't run the node test, Export scan or any build in this read-only pass. The source and retained logs cover every acceptance criterion, and I accept on that basis. The Start-page markup and CSS, the import and export routines, and the stub-FS test all match the requirements. The target path matches what the game reads. No C++, codec or SaveStore change appears in the diff. The supervisor smoke profile shows 95/95 main and 84/84 recovery passing. Two items rest on the report alone: the node test result and \"Export scan passed\" (264 files). The real-file import/export check and the Emscripten link are backed by retained logs. The basher.gif hash change in export_main.py comes from the earlier web-download-ui-001 task.",
+        "checks": [
+          {
+            "criterion": "The Start screen has link-styled 'Upload saved game' and 'Download saved game' controls (the upload with a hidden .dat file input), shown only while the Start screen is shown, centered like the page, and the download shows no empty file when there is no save, shown by the diff and a static check of the markup and CSS.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/web/webolution.html",
+                "detail": "Lines 146-151 add `#upload-save`, `#download-save` (both `hidden`) and `<input id=\"save-input\" type=\"file\" accept=\".dat\" hidden>` inside `#page-actions`. CSS lines 66-73 give the two buttons the `#keep-files` link look (no background or border, #abe4ff, underline). `#page-actions` is a centered flex row, and the `:has` rule hides the wrapper when all its children are hidden. `main` is a centered flex column, so the controls are centered like the page. `offerStart()` (lines 209-219) unhides upload and calls `refreshSaveDownload()`. That function (lines 222-225) hides the download button when `exportSavedGame` returns null, so no empty file can be offered. `startButton.onclick` (lines 259-263) hides both controls. The download handler (lines 246-257) says 'No saved game yet.' if the bytes are null."
+              },
+              {
+                "path": "src/__test__/test_web_saved_game.mjs",
+                "detail": "The final test block asserts the exact markup, the link-style CSS, the confirm text, the hide-on-Start sequence and `URL.revokeObjectURL`."
+              }
+            ]
+          },
+          {
+            "criterion": "The import routine rejects any file that is not exactly 1504 bytes without changing anything, asks confirmation before replacing an existing save, keeps the previous save as SavedGame.dat.bak, writes the bytes unchanged through a temporary file and rename so a failed write leaves the old save intact, and syncs IDBFS, and the export returns the stored bytes unchanged and nothing without a save, shown by the diff and a node test with a stub FS covering wrong size, first save, replace with backup, rename failure, export and an export-then-upload round trip, run and reported.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/web/web-game-data.mjs",
+                "detail": "`importSavedGame` (lines 448-489) returns before any FS call if the size is not 1504, with the message 'That file is not a saved game (expected 1504 bytes, got N).' If a save exists it calls `confirmReplace()` and returns 'Upload canceled.' when declined. It writes `.tmp`, copies the previous save to `.bak` (one backup), renames `.tmp` over `SavedGame.dat`, and removes the `.tmp` on any pre-rename error. It then calls `FS.syncfs(false)`, and on a sync failure restores the previous bytes or removes the first save. `exportSavedGame` (lines 438-445) returns null when there is no save, otherwise the stored bytes unchanged. It only reads."
+              },
+              {
+                "path": "src/__test__/test_web_saved_game.mjs",
+                "detail": "The stub-FS test covers wrong sizes 0, 1503 and 1505 (nothing created, no sync), a first save (byte-identical, no backup, synced), a declined replace, replace with exactly one backup, and failure of rename, `.tmp` write and `.bak` write (old save intact, no `.tmp` left). It also covers syncfs rollback, a read-only export, an export-then-upload round trip, and a stored file of the wrong size. It is registered in cmake/webolution_tests.cmake (lines 449-454) as a legacy ctest. The report records it as run and passed. I did not re-run it."
+              },
+              {
+                "path": "build/web-save-upload-001/realfile.log",
+                "detail": "A copy of the installed save (1504 bytes) imports with ok:true and exports 'identical: true'. The installed file was only copied."
+              }
+            ]
+          },
+          {
+            "criterion": "The target path matches the one the web game reads (traced through SaveStore.cpp and webolution.html), no save codec, SaveStore or game code changed, the Emscripten and native builds still compile, python scripts/export_main.py reports Export scan passed, the smoke profile passes, and the report ends with a what-to-check note.",
+            "passed": true,
+            "evidence": [
+              {
+                "path": "src/save/SaveStore.cpp",
+                "detail": "`cloneSavePathUnder` returns base/LemmingsWebolution/SavedGame.dat (line 143), and the non-Windows base comes from `xdgDataDirectory` using XDG_DATA_HOME (lines 146-164). webolution.html line 527 sets `Module.ENV.XDG_DATA_HOME = '/store'`, and `loadSaveAndOfferStart` mounts IDBFS at /store. The constant `/store/LemmingsWebolution/SavedGame.dat` in web-game-data.mjs (lines 417-421) is therefore the same path."
+              },
+              {
+                "path": "build/agent-runs/loop-f4b199d6d994409dba0610337562cd8e/0002-review-ddce3a/before-diff.txt",
+                "detail": "The working-tree changes are limited to web files, the cmake test registration and agent files. The export_main.py change is only the basher.gif hash, which belongs to web-download-ui-001 (its report line 12). No src/save, codec or game C++ file appears."
+              },
+              {
+                "path": "build/agent-runs/20261212T065744-7180-ceed6c18/verification.log",
+                "detail": "The supervisor smoke gate reports 95/95 main smoke tests passed and 84/84 recovery tests passed (lines 287-293 and 555-558)."
+              },
+              {
+                "path": "build/web-save-upload-001/emscripten-build.log",
+                "detail": "The Emscripten build links webolution.js (line 12). native-build.log shows the native smoke_tests build linking. The Export scan passed result (264 files) is stated in the report only, with no retained log."
+              },
+              {
+                "path": "docs/scratch/web-save-upload-001.md",
+                "detail": "The report traces the production call path, including the load timing (the save is read in `FrontendSession::create` at Start, so no C++ change is needed). It lists limitations and the two-line handoff, and ends with the what-to-check note (level select shows the uploaded progress, wrong-size message, replace prompt, download round trip)."
+              }
+            ]
+          }
+        ]
+      },
+      "accepted_at": "2026-12-12T07:07:12.619012+00:00",
+      "accepted_verification": {
+        "log": "build\\agent-runs\\20261212T065744-7180-ceed6c18\\verification.log",
+        "verified_content": "9a0624ffcbf35e567172d4eca061084f0a32c54e76a1e8b48269e5268f6a5a24"
+      }
     }
   ]
 }

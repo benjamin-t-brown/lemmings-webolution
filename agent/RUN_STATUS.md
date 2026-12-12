@@ -15,34 +15,34 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 
 ## Recently completed queue entries
 
-- teleport-spin-out-001: Lemmings spin out of the arrival portal, not only into the departure portal
-  Accepted: 2026-11-29T17:20:42.082281+00:00
-  Verification evidence: `build/agent-runs/20261129T170159-52396-741ee8e0/verification.log`
-  Verification evidence: `build\agent-runs\20261129T170159-52396-741ee8e0\verification.log`
-- options-accept-hitbox-001: Make the entire Options Accept button respond to hover and one click
-  Accepted: 2026-11-29T17:38:27.662807+00:00
-  Verification evidence: `build/agent-runs/20261129T173213-52396-5eaf2d5c/verification.log`
-  Verification evidence: `build\agent-runs\20261129T173213-52396-5eaf2d5c\verification.log`
-- options-escape-keeps-001: Escape on the Options page keeps the changes, as before
-  Accepted: 2026-11-29T17:56:17.195475+00:00
-  Verification evidence: `build/agent-runs/20261129T174849-9208-188b526b/verification.log`
-  Verification evidence: `build\agent-runs\20261129T174849-9208-188b526b\verification.log`
-- release-version-001: Version goes up only at a release: one version in CMakeLists.txt for Pages and desktop releases
-  Accepted: 2026-11-29T18:20:52.491833+00:00
-  Verification evidence: `build/agent-runs/20261129T181210-58984-cd54a585/verification.log`
-  Verification evidence: `build\agent-runs\20261129T181210-58984-cd54a585\verification.log`
 - release-sdl2-pin-001: Windows release and build check pin real SDL2 2.32.10 and the package check cannot hang
   Accepted: 2026-11-29T19:49:40.332950+00:00
   Verification evidence: `build/agent-runs/20261129T194100-38896-7ab649d7/verification.log`
   Verification evidence: `build\agent-runs\20261129T194100-38896-7ab649d7\verification.log`
+- web-download-ui-001: Web setup page: Basher faces right, centered layout, download shows only a progress bar
+  Accepted: 2026-12-12T05:43:42.516299+00:00
+  Verification evidence: `build/agent-runs/20261212T054135-33176-c323665d/verification.log`
+  Verification evidence: `build\agent-runs\20261212T054135-33176-c323665d\verification.log`
+- web-persist-storage-001: Web start page: request persistent storage on a click and offer a button when it was refused
+  Accepted: 2026-12-12T05:47:26.820080+00:00
+  Verification evidence: `build/agent-runs/20261212T054342-33176-9f4d54c1/verification.log`
+  Verification evidence: `build\agent-runs\20261212T054342-33176-9f4d54c1\verification.log`
+- web-persist-link-001: Web start page: storage notice offers a 'Grant Permissions: Persistent Data' link and names saves
+  Accepted: 2026-12-12T06:43:04.153966+00:00
+  Verification evidence: `build/agent-runs/20261212T063938-45048-dc4de967/verification.log`
+  Verification evidence: `build\agent-runs\20261212T063938-45048-dc4de967\verification.log`
+- web-save-upload-001: Web start page: upload and download a saved game (1504-byte SavedGame.dat) before starting
+  Accepted: 2026-12-12T07:07:12.619012+00:00
+  Verification evidence: `build/agent-runs/20261212T065744-7180-ceed6c18/verification.log`
+  Verification evidence: `build\agent-runs\20261212T065744-7180-ceed6c18\verification.log`
 
 ## Latest loop
 
-- Result: `build/agent-runs/loop-5c551de8d91d45dfba0b0ebba19a10ff/result.json`
+- Result: `build/agent-runs/loop-f4b199d6d994409dba0610337562cd8e/result.json`
 - Status: **blocked**
-- Duration: 0h 10m 54s
-- Completed in this invocation: release-sdl2-pin-001
-- Reason: No authorized, unparked implementation task remains in the queue, and full-project completion is blocked by remaining Playable v1 human playtesting and user-parked fidelity/original-execution gates. All Playtest 31 defects and release tasks (menu-pointer-001, hatch-rate-buttons-portrait-001, counter-panel-flush-001, teleport-spin-out-001, options-accept-hitbox-001, options-escape-keeps-001, release-version-001, and release-sdl2-pin-001) are done, leaving only the six blocked tasks in agent/tasks
+- Duration: 0h 09m 42s
+- Completed in this invocation: web-save-upload-001
+- Reason: plan failed; inspect the saved logs
 
 ## Documentation handoff
 

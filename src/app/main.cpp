@@ -1530,9 +1530,15 @@ static int runApplicationLeg(Args args, app::FrontendWindowObserver observer,
   if (world && backdrop && gadgetPresentation) {
     world->setGadgetObserver([&](sim::World::GadgetUse use, std::size_t index, const sim::Lemming& actor) {
       const bool teleport = use != sim::World::GadgetUse::SpeedPad;
+      const bool arrival = use == sim::World::GadgetUse::TeleportArrival;
+      const auto& rules = world->rules();
+      const int phaseTicks = arrival ? rules.teleportArrivalTicks : rules.teleportPullTicks;
+      // K4 shows the tunnel briefly after the actor disappears or walks on.
+      constexpr double tunnelTailSeconds = 0.2;
+      const double effectSeconds = phaseTicks * (1000 / std::max(1, rules.ticksPerSecond)) / 1000.0
+          + tunnelTailSeconds;
       const auto sample = backdrop->triggerGadget(*gadgetPresentation, teleport, index,
-          use == sim::World::GadgetUse::TeleportArrival, static_cast<int>(actor.facing),
-          world->levelClockMs()/1000.0);
+          arrival, static_cast<int>(actor.facing), world->levelClockMs()/1000.0, effectSeconds);
       if (cues && !sample.empty()) {
         const auto camera = app::buildCamera(currentDisplayPose());
         const std::array<double,3> position{double(actor.x), double(terrainHeight-1-actor.y), .75};

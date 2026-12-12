@@ -212,7 +212,8 @@ std::expected<std::vector<TeleportLink>, std::string> readTeleportLinks(
     for (const auto& e : level.gadgets.entities_4347ec) {
       if (!isPadModel(e.models_1c8_1cc[0]) && !isPadModel(e.models_1c8_1cc[1]))
         continue;
-      links.push_back({e.id, e.value_98, std::bit_cast<double>(e.double_bits[1])});
+      links.push_back({e.id, e.value_98, std::bit_cast<double>(e.double_bits[1]),
+                       std::bit_cast<double>(e.double_a0)});
     }
     return links;
   } catch (const std::invalid_argument& error) {

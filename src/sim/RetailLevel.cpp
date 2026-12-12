@@ -472,7 +472,7 @@ std::expected<RetailLevelReport, std::string> loadRetailLevelReport(
       const auto& src = telePads[i];
       const auto& dst = telePads[static_cast<std::size_t>(j)];
       s.teleports.push_back({src.x, src.y, src.width, src.height, dst.destCol,
-                             grid->height - 1 - dst.destWorldY});
+                             grid->height - 1 - dst.destWorldY, objs->teleportLinks[i].waitSeconds});
     }
   } else if (n >= 2 && (n % 2) == 0) {
     // Provisional file-order pairing (i <-> i+n/2) when serialized ids or pose

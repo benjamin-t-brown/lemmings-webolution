@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.28)
 
 project(webolution
-  VERSION 1.0.2
+  VERSION 1.0.3
   DESCRIPTION "Open reimplementation of Lemmings Revolution"
   LANGUAGES CXX)
 

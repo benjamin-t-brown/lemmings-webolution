@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace webo::sim {
 
@@ -425,11 +426,33 @@ void fanOutLeverLoadFaces(LevelSetup& setup) {
   }
 }
 
+int World::teleportWaitTicks(const Lemming& l) const {
+  if (l.teleportSource >= setup_.teleports.size())
+    return rules_.teleportHiddenTicks;
+  const double seconds = setup_.teleports[l.teleportSource].waitSeconds;
+  if (!std::isfinite(seconds) || seconds < 0.0)
+    return rules_.teleportHiddenTicks;
+  // 0x4350BB subtracts elapsed time from the pad's authored wait. Round up
+  // to the clone's update boundary and keep at least one hidden update.
+  const double updates = std::ceil(seconds / tickDtSeconds());
+  return static_cast<int>(std::clamp(updates, 1.0, std::numeric_limits<int>::max() / 2.0));
+}
+
+int World::teleportExitDistance(const Lemming& l) const {
+  // 0x43503C advances up to six units in the incoming facing. The clone
+  // stops at solid terrain so the spin cannot put its walker inside a wall.
+  const int dir = static_cast<int>(l.facing);
+  int distance = 0;
+  while (distance < 6 && !solidAt(l.x + dir * (distance + 1), l.y))
+    ++distance;
+  return distance;
+}
+
 void World::stepTeleporting(Lemming& l) {
-  // Countdown mirrors state+0x18 from push 4 (0x0041A317). On zero the
-  // original attaches type 0x2c then writes partner pose (0x0043503C).
-  ++l.frame;
-  if (l.frame < rules_.teleportDelayTicks)
+  // Entry leaves frame zero. The shared step tail increments it once per
+  // tick. Relocate and open the partner tunnel at the end of the hidden wait.
+  // Its initial frames render the tunnel with no actor.
+  if (l.frame + 1 < rules_.teleportPullTicks + teleportWaitTicks(l))
     return;
   // Walker-sourced teleports store the partner feet cell in idle state fields.
   l.x = setup_.terrain.wrapX(l.bricksLeft);
@@ -448,6 +471,7 @@ void World::stepTeleporting(Lemming& l) {
   }
   l.state = State::TeleportArrival;
   l.frame = -1;  // The shared step tail puts the new state at frame zero.
+  l.teleportSource = static_cast<std::size_t>(-1);
   l.bricksLeft = 0;
   l.fallDistance = 0;
 }
@@ -1254,9 +1278,10 @@ void World::step(Lemming& l) {
   }
 
   if (l.state == State::TeleportArrival) {
-    // Hold the clone's partner pose through the spin. Resume ordinary
-    // movement and terrain contacts on the next update after it ends.
+    // Presentation interpolates from the partner to the release cell.
+    // Resume ordinary movement and terrain contacts on the next update.
     if (++l.frame >= rules_.teleportArrivalTicks) {
+      l.x = setup_.terrain.wrapX(l.x + static_cast<int>(l.facing) * teleportExitDistance(l));
       l.state = State::Walker;
       l.frame = 0;
     }
@@ -1290,9 +1315,10 @@ void World::step(Lemming& l) {
   // walking, so a lemming already inside attaches before moving.
   if (l.state == State::Walker) {
     if (const Teleport* pad = teleportAt(l)) {
+      l.teleportSource = static_cast<std::size_t>(pad - setup_.teleports.data());
       if (gadgetObserver_) gadgetObserver_(GadgetUse::TeleportDeparture,
-          static_cast<std::size_t>(pad - setup_.teleports.data()), l);
-      l.teleportPadsLatched.push_back(static_cast<std::size_t>(pad - setup_.teleports.data()));
+          l.teleportSource, l);
+      l.teleportPadsLatched.push_back(l.teleportSource);
       l.state = State::Teleporting;
       l.frame = 0;
       l.bricksLeft = pad->destX;
@@ -1803,10 +1829,11 @@ void World::stepCounterGates(double dt, std::span<const GateMotion> before) {
     if (gate.progress < gate.target) {
       for (auto* actor : hazardActors()) {
         auto& l = *actor;
-        // 0x427654 uses a closed volume for the closing-contact flag.
+        // Use the same half-open X footprint as the painted collision cells.
+        // The right-edge cell is already clear of the closing gate.
         const int row = height - 1 - l.y;
         const int dx = setup_.terrain.wrapX(l.x - gate.left);
-        if (l.alive() && row >= gate.bottom && row <= gate.top && dx <= gate.right - gate.left)
+        if (l.alive() && row >= gate.bottom && row <= gate.top && dx < gate.right - gate.left)
           l.gateCrushed = true;
       }
     }

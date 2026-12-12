@@ -90,6 +90,7 @@ struct TeleportLink {
   std::int32_t id = 0;
   std::uint32_t partnerId = 0;
   double y = 0;
+  double waitSeconds = 0;  // pad +0xa0, used between departure and arrival
 };
 
 // Project links in stream order via lemmings::read_compiled_level(bytes, false).

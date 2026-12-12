@@ -45,7 +45,7 @@ class LemmingAnimTracker {
                double elapsedSeconds);
 
   // The pose of lemming `index` as of the last advance(); walk entry 0 for an unseen lemming.
-  LemmingAnimPose poseOf(std::size_t index) const;
+  LemmingAnimPose poseOf(std::size_t index, double teleportProgress = -1.0) const;
 
  private:
   struct Entry {
@@ -53,6 +53,7 @@ class LemmingAnimTracker {
     sim::State state = sim::State::Faller;
     const char* clip = "walk";
     ActorAnimClockState clock;
+    int clipEntries = 0;
     double seconds = 0.0;
   };
   std::vector<Entry> entries_;

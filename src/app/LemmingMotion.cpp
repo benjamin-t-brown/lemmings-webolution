@@ -138,6 +138,7 @@ void LemmingMotionTracker::observePosition(Entry& e, const sim::Lemming& l,
     if (start > last.ms) e.path.push_back({start, last.x, last.y});
     e.path.push_back({now, last.x + dx, static_cast<double>(l.y)});
   }
+  if (l.state != e.state || !e.valid || now < e.observedMs) e.phaseStartMs = now;
   e.valid = true; e.x = l.x; e.y = l.y; e.gravity = l.verticalDir;
   e.state = l.state; e.facing = l.facing; e.observedMs = now;
   const auto sample = drawTime(world);
@@ -205,6 +206,46 @@ LemmingDrawPosition LemmingMotionTracker::positionOf(std::size_t index, const si
   if (l.state == sim::State::AntiGrav) {
     position.x = l.x;
     position.y = l.feetY();
+  }
+  if (index < entries_.size() && entries_[index].valid &&
+      (l.state == sim::State::Teleporting || l.state == sim::State::TeleportArrival)) {
+    const auto& e = entries_[index];
+    const double interval = static_cast<double>(intervalMs(world));
+    const int width = world.terrain().width();
+    // Use current level time so the motion, visibility and cues change phase together.
+    const bool departure = l.state == sim::State::Teleporting;
+    const int ticks = departure ? world.rules().teleportPullTicks : world.rules().teleportArrivalTicks;
+    const double age = static_cast<double>(world.levelClockMs() - e.phaseStartMs);
+    const double progress = std::clamp(age / std::max(1.0, ticks * interval), 0.0, 1.0);
+    constexpr double padLane = kCenterLane - 0.1;
+    position.teleportProgress = progress;
+    if (departure) {
+      if (l.teleportSource >= world.setup().teleports.size()) return position;
+      const auto& pad = world.setup().teleports[l.teleportSource];
+      // 0x434D8C..0x434F0A: two wraps align Y/Z, then two pull X and shrink.
+      const double align = std::min(2.0 * progress, 1.0);
+      const double pull = std::max(2.0 * progress - 1.0, 0.0);
+      const double dx = wrapped(pad.x + pad.width * 0.5 - l.x + width / 2.0, width)
+          - width / 2.0;
+      position.x = wrapped(l.x + dx * pull, width);
+      position.y = std::lerp(static_cast<double>(l.y), pad.y + pad.height - 2.0, align);
+      position.z = std::lerp(e.laneZ, padLane, align);
+      position.spriteScale = 1.0 - pull;
+    } else {
+      // K4 capture: the empty exit tunnel leads the sprite. Grow outward
+      // along the incoming facing, then spin at full size while easing back
+      // to the walking lane and feet height (the entry alignment in reverse).
+      const double leadMs = world.rules().teleportArrivalLeadTicks * interval;
+      const double settleMs = world.rules().teleportArrivalSettleTicks * interval;
+      const double settleStart = ticks * interval - settleMs;
+      const double grow = std::clamp((age - leadMs) / std::max(1.0, settleStart - leadMs), 0.0, 1.0);
+      const double settle = std::clamp((age - settleStart) / std::max(1.0, settleMs), 0.0, 1.0);
+      position.x = wrapped(l.x + static_cast<int>(l.facing) *
+          world.teleportExitDistance(l) * grow, width);
+      position.y = l.y - 2.0 * (1.0 - settle);
+      position.z = std::lerp(padLane, e.laneZ, settle);
+      position.spriteScale = grow;
+    }
   }
   return position;
 }

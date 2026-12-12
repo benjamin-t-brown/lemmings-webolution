@@ -13,6 +13,7 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 - gl-presenter-web-001: **blocked** — OpenGL phase 2b: WebGL2 presenter, Start-page renderer choice and software fallback
 - gl-perf-001: **blocked** — OpenGL performance: native GL frame cost far below software, no per-frame GPU stalls
 - acid-pool-start-001: **blocked** — Under and Up: the large central acid pool starts not filled (playtest 32 K2)
+- teleport-facing-001: **ready** — A lemming keeps its facing when it hits a teleporter (playtest 32 K5)
 
 ## Recently completed queue entries
 

@@ -44300,6 +44300,25 @@
         "log": "build\\agent-runs\\20261212T195246-44664-f78db15e\\verification.log",
         "verified_content": "345db1be63cca0dcc4c0b85d724eea4f7e94fcdf33df1b1522b0a2d70a6fd08d"
       }
+    },
+    {
+      "id": "teleport-facing-001",
+      "title": "A lemming keeps its facing when it hits a teleporter (playtest 32 K5)",
+      "status": "ready",
+      "depends_on": [
+        "teleport-timing-002"
+      ],
+      "requires_original_execution": false,
+      "verification": "smoke",
+      "stop_after_review": true,
+      "kind": "implementation",
+      "user_authorized": true,
+      "scope": "Playtest 32 K5 (docs/playtest/2026-12-12-playtest-32.md): on Under and Up. (M17_MT_1, node 44), with the teleport sequence from teleport-timing-001/002 (docs/scratch/teleport-timing-002.md), the user reports that when a lemming first hits the portal it erroneously turns around and faces the opposite direction; it should keep facing the direction it was walking when it hit the portal. The user's capture of the original (build/lead/pt32-portal/lemmings-portal.gif, sheets in docs/playtest/reference/pt32-portal/, entry crop top_in.png) shows the lemming cartwheeling at the entry and leaving the exit in the direction it walked in; use it to confirm the facing on both sides. Lead's untested lead: both teleport phases draw the cartwheel clip (src/app/LemmingAnim.cpp, State::Teleporting and State::TeleportArrival), and the clip's authored orientation or the facing/mirror chosen for it in LemmingAnim / LemmingMotion / TubeScene (prepareInjectedWalker) may be opposite to the walk clip's. Trace which it is with clone frames on M17_MT_1 before changing anything, and check whether AntiGrav, which also uses the cartwheel clip, has the same flip (fix it only if it shows the same defect, and say so). The sim's facing (World::stepTeleporting, the TeleportArrival release in its incoming facing) must stay as it is unless the trace shows it flips. Fix the production draw path so a lemming walking right stays facing right through contact, the entry spin, the shrink, the exit growth and the walk away, and the same for walking left. Difficulty: routine. Recommended model: Sonnet. Reason: a presentation facing defect on one clip, traced from frames. Playable v1, per agent/IMPLEMENTATION_PLAN.md and AGENTS.md 'Project lead direction'. Evidence of failure: the playtest ledgers under docs/playtest/. Use retained evidence and the static REA profile for what the original does; where static evidence is insufficient choose the simplest behavior that is correct for a player and label it provisional. No original execution, debugger, hooks or capture. Use a private temporary save path; never the installed or normal user save. No subagents or concurrent writers; no queue, verifier, controller or shared-instruction edits. Short report under docs/scratch/ with the production call path, limitations and a two-line handoff. Finish needs_review. Replay policy: a promoted recording that diverges only because of this task's intended fix does not block acceptance; name it with step and reason in the report and the lead retires it. Never edit, rename or weaken a recording or the replay check. Gate (AGENTS.md \"Verification tiers\"): the supervisor runs the smoke profile. Do not add before/after replay fixtures, frozen-source builds, identity checks or per-task scripted routes. The recorded human wins under docs/playtest/replays/ are the regression routes: run `webolution --game-dir \"Lemmings Revolution\" --replay <file>` on the ones for levels this change can affect and report each result; if an intended change makes one diverge, say why and leave the file alone. Before finishing, build the smoke_tests target and run the smoke-labelled tests, not only the game executable. End the report with a what-to-check note: level, action, expected result. Disk space: never copy the game installation or its large files (lemmings.box, the AVI files, the disc image); read them from the registered Lemmings Revolution folder, or hard-link them with os.link when a separate game folder is needed. Before finishing, delete the probe and scratch executables and object files you built under build/<task-id>/; keep their sources, logs and frames.",
+      "acceptance": [
+        "The report names the cause (which code chose the opposite facing for the teleport cartwheel) with clone frames on Under and Up. (M17_MT_1) from before the change showing the turn at contact, and names the changed call path.",
+        "Clone frames under build/teleport-facing-001/ on Under and Up. (M17_MT_1) show a lemming walking into the portal keeping its facing through the entry spin and shrink, and the same facing through the exit growth and the walk away, compared with the matching frames of the user's capture.",
+        "The report states whether AntiGrav cartwheels were affected and what was done; the promoted playtest replays still reproduce or diverge only as reported, and the smoke profile passes."
+      ]
     }
   ]
 }

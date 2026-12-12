@@ -44108,7 +44108,8 @@
             ]
           }
         ]
-      }
+      },
+      "resolution": "User decision 2026-12-12: no change needed. The user confirmed that in the original the Under and Up pool starts draining as the level starts, which matches the authored data (pool full, the placed rat trips pad 0 at about 4 s and drains it by about 22 s) that the clone already reproduces. Left blocked because only a review marks a task done; do not redispatch."
     },
     {
       "id": "gate-push-hitbox-001",

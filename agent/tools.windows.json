@@ -48,6 +48,10 @@
         "sonnet-medium": {
           "model": "claude-sonnet-5-5-medium",
           "effort": "medium"
+        },
+        "neon-medium": {
+          "model": "gemini-4-neon-medium",
+          "effort": "medium"
         }
       }
     }

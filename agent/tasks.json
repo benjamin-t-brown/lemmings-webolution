@@ -44479,6 +44479,23 @@
         "log": "build\\agent-runs\\20261212T203821-49844-c1960bb0\\verification.log",
         "verified_content": "24af7616f34b8158aaf8aaf0d3241935752c43f25c56bc9594e886e3dc47ce6c"
       }
+    },
+    {
+      "id": "movable-wall-zfight-001",
+      "title": "Under and Up: fix z-fighting on the movable wall across cylinder angles (playtest 33 L1)",
+      "status": "ready",
+      "depends_on": [],
+      "requires_original_execution": false,
+      "verification": "smoke",
+      "stop_after_review": true,
+      "kind": "implementation",
+      "user_authorized": true,
+      "scope": "Playtest 33 L1 (docs/playtest/2026-12-13-playtest-33.md): on Under and Up. (M17_MT_1, node 44), the user reports z-fighting on the movable wall (the red-and-grey diagonal-striped wall/gate next to the 01 counter display) between certain cylinder rotation angles. Screenshot: docs/playtest/reference/pt33-zfight/image.png (also build/lead/pt33-zfight/image.png). The screenshot shows diagonal triangle z-fighting seams on both the vertical striped wall face (clipping against the cylinder/backdrop geometry behind it) and the horizontal striped bridge/floor strip beside its base. Reproduce the artifact in clone frames on M17_MT_1 across a sweep of cylinder rotation angles before changing code, checking both the software renderer (TubeScene/BackdropScene/SceneDepth/SceneRaster) and the hardware GL/WebGL presenter path (HardwareLevelScene) to identify the exact overlapping meshes, passes, winding/backface culling, or depth/projection bias involved. Check retained static evidence (e.g. ZBIAS, projection bias, draw order, or gadget geometry placement) before choosing a fix; where static evidence is insufficient choose the simplest fix that eliminates the z-fighting cleanly across cylinder angles without breaking occlusion of lemmings or other gates/levels, and label any provisional choice. Difficulty: difficult. Recommended model: Sonnet. Reason: 3D depth/z-fighting diagnosis on one gadget mesh across cylinder angles, directly verifiable with before/after clone frames. Playable v1, per agent/IMPLEMENTATION_PLAN.md and AGENTS.md. Evidence of failure: docs/playtest/. Use retained evidence and the static REA profile for what the original does. No original execution, debugger, hooks or capture. Use a private temporary save path; never the installed or normal user save. No subagents or concurrent writers; no queue, verifier, controller or shared-instruction edits. Short report under docs/scratch/ with the production call path, limitations and a two-line handoff. Finish needs_review. Replay policy: run `webolution --game-dir \"Lemmings Revolution\" --replay <file>` on promoted replays under docs/playtest/replays/ for levels this change can affect and report each result; if an intended change makes one diverge, say why and leave the file alone. Before finishing, build the smoke_tests target and run the smoke-labelled tests, not only the game executable. End the report with a what-to-check note: level, action, expected result. Disk space: never copy the game installation or its large files; before finishing, delete probe and scratch executables and object files built under build/movable-wall-zfight-001/ while keeping sources, logs and frames.",
+      "acceptance": [
+        "The report names the root cause of the z-fighting on the Under and Up. (M17_MT_1) movable wall (exact meshes/passes and why it appears between certain cylinder angles), with before-change clone frames under build/movable-wall-zfight-001/ reproducing the artifact shown in docs/playtest/reference/pt33-zfight/image.png, and names the changed production call path.",
+        "After-change clone frames under build/movable-wall-zfight-001/ at the same reproducing cylinder angles (and across a sweep of angles around the movable wall) show the z-fighting resolved on both the vertical wall and adjacent horizontal strip without regressing occlusion of lemmings or nearby geometry.",
+        "Promoted playtest replays for affected levels still reproduce (or any divergence is explained), and the supervisor smoke profile passes."
+      ]
     }
   ]
 }

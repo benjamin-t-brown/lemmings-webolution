@@ -44602,6 +44602,23 @@
         "log": "build\\agent-runs\\20261213T192032-26816-379a182c\\verification.log",
         "verified_content": "e776627fce033b4f7d3cd90b6368cdd80761d46fa4a1ddf3134de75122e4fabf"
       }
+    },
+    {
+      "id": "laser-switch-sheen-001",
+      "title": "Under and Up: hide laser switch red sheen when inactive (playtest 33 L2)",
+      "status": "ready",
+      "depends_on": [],
+      "requires_original_execution": false,
+      "verification": "smoke",
+      "stop_after_review": true,
+      "kind": "implementation",
+      "user_authorized": true,
+      "scope": "Playtest 33 L2 (docs/playtest/2026-12-13-playtest-33.md): on Under and Up. (M17_MT_1, node 44), the user reports that the laser switches (triggered when a lemming/weasel walks through them) show an animated red sheen while active, and when they become inactive the red sheen should be taken away entirely; currently it stops animating but still draws the red sheen. Lead untested lead: laser switches share the tagged pressure-pad binding (BackdropScene::pressurePadPresentation / BackdropScene::setPressurePadStates in src/app/BackdropScene.cpp, and its consumption in HardwareLevelScene.cpp / TubeScene.cpp / World.cpp). Check how active vs inactive/spent laser switches (and any other pressure/laser pads) are represented in the sim state and rendered in both the software renderer and the hardware GL/WebGL presenter path. Check retained static evidence and the static REA profile on the registered reference EXE for how the original hides/disables the laser beam/sheen mesh or node when the switch is inactive (vs active/re-armed), and distinguish one-shot vs repeatable laser switches or pressure pads so other pad types do not regress. Reproduce the defect with before-change clone frames on M17_MT_1 (active with red sheen vs triggered/inactive still showing static red sheen) before changing code, and verify after-change frames in both software and GL paths. Difficulty: routine. Recommended model: Sonnet. Reason: localized gadget presentation visibility state on laser switches (PressurePadPresentation / BackdropScene + HardwareLevelScene), verifiable with before/after clone frames. Playable v1, per agent/IMPLEMENTATION_PLAN.md and AGENTS.md. Evidence of failure: docs/playtest/. Use retained evidence and the static REA profile for what the original does; where static evidence is insufficient choose the simplest behavior that is correct for a player and label it provisional. No original execution, debugger, hooks or capture. Use a private temporary save path; never the installed or normal user save. No subagents or concurrent writers; no queue, verifier, controller or shared-instruction edits. Short report under docs/scratch/ with the production call path, limitations and a two-line handoff. Finish needs_review. Replay policy: run `webolution --game-dir \"Lemmings Revolution\" --replay <file>` on promoted replays under docs/playtest/replays/ for levels this change can affect and report each result; if an intended change makes one diverge, say why and leave the file alone. Before finishing, build the smoke_tests target and run the smoke-labelled tests, not only the game executable. End the report with a what-to-check note: level, action, expected result. Disk space: never copy the game installation or its large files; before finishing, delete probe and scratch executables and object files built under build/laser-switch-sheen-001/ while keeping sources, logs and frames.",
+      "acceptance": [
+        "The report names the root cause of the inactive laser switch still showing the red sheen on Under and Up. (M17_MT_1), with before-change clone frames under build/laser-switch-sheen-001/ showing active vs inactive laser switch states, and names the changed production call path (both software and hardware/GL paths if applicable).",
+        "After-change clone frames under build/laser-switch-sheen-001/ on Under and Up. (M17_MT_1) show the red sheen animating while the laser switch is active and completely absent when inactive (while keeping the switch housing/frame intact), without regressing regular pressure pads or other switch types.",
+        "Promoted playtest replays for affected levels still reproduce (or any divergence is explained), and the supervisor smoke profile passes."
+      ]
     }
   ]
 }

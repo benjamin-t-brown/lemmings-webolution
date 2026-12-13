@@ -16,10 +16,6 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 
 ## Recently completed queue entries
 
-- gate-push-hitbox-001: Lemmings passing the 2-lemming gate do not push the second lemming off the cylinder (playtest 32 K3)
-  Accepted: 2026-12-12T19:24:41.701338+00:00
-  Verification evidence: `build/agent-runs/20261212T191436-20852-93657868/verification.log`
-  Verification evidence: `build\agent-runs\20261212T191436-20852-93657868\verification.log`
 - teleport-timing-002: Teleport: spin in, about 3 s limbo, spin out of the partner the same way (playtest 32 K4)
   Accepted: 2026-12-12T20:07:48.175267+00:00
   Verification evidence: `build/agent-runs/20261212T195246-44664-f78db15e/verification.log`
@@ -36,14 +32,18 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
   Accepted: 2026-12-13T19:41:44.831527+00:00
   Verification evidence: `build/agent-runs/20261213T192032-26816-379a182c/verification.log`
   Verification evidence: `build\agent-runs\20261213T192032-26816-379a182c\verification.log`
+- laser-switch-sheen-001: Under and Up: hide laser switch red sheen when inactive (playtest 33 L2)
+  Accepted: 2026-12-13T20:38:46.132971+00:00
+  Verification evidence: `build/agent-runs/20261213T202317-43092-19e8833a/verification.log`
+  Verification evidence: `build\agent-runs\20261213T202317-43092-19e8833a\verification.log`
 
 ## Latest loop
 
-- Result: `build/agent-runs/loop-00713ef47fc64b2dbbfd287ad37c5e2d/result.json`
+- Result: `build/agent-runs/loop-1e195643bc404c2fbaca32fa901c283c/result.json`
 - Status: **milestone_reached**
-- Duration: 0h 21m 12s
-- Completed in this invocation: movable-wall-zfight-001
-- Reason: Accepted movable-wall-zfight-001; stopped at the requested review boundary
+- Duration: 0h 15m 29s
+- Completed in this invocation: laser-switch-sheen-001
+- Reason: Accepted laser-switch-sheen-001; stopped at the requested review boundary
 
 ## Documentation handoff
 

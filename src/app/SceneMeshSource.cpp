@@ -33,7 +33,8 @@ Attributes attrs(const SceneCorner& c) { return {c.u, c.v, c.r, c.g, c.b, c.a}; 
 
 std::expected<void, std::string> visit(
     const SceneNode& node, const Matrix& parent, const Matrix& view,
-    std::vector<SceneMeshRecordSource>& result) {
+    std::vector<SceneMeshRecordSource>& result, bool includeHidden) {
+  if (!includeHidden && !node.visible) return {};
   if (node.type > 2) return std::unexpected(std::format("unsupported hand-built scene node type {} at 0x{:x}", node.type, node.sourceOffset));
   const Matrix world = compose(node.matrix, parent);
   const Matrix toView = compose(world, view);
@@ -84,7 +85,7 @@ std::expected<void, std::string> visit(
     }
   }
   for (const auto& child : node.children) {
-    auto status = visit(child, world, view, result);
+    auto status = visit(child, world, view, result, includeHidden);
     if (!status) return status;
   }
   return {};
@@ -93,9 +94,9 @@ std::expected<void, std::string> visit(
 
 std::expected<std::vector<SceneMeshRecordSource>, std::string> buildSceneMeshSource(
     const SceneNode& root, const std::array<double, 12>& parentWorld,
-    const std::array<double, 12>& view) {
+    const std::array<double, 12>& view, bool includeHidden) {
   std::vector<SceneMeshRecordSource> result;
-  auto status = visit(root, parentWorld, view, result);
+  auto status = visit(root, parentWorld, view, result, includeHidden);
   if (!status) return std::unexpected(status.error());
   return result;
 }

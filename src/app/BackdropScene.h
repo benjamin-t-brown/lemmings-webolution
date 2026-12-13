@@ -68,13 +68,18 @@ struct PressurePadPresentation {
   struct UvKey { double end, u, v, du, dv; };
   struct Corner { std::size_t node, mesh, record, corner; double u, v; };
   struct UvTrack { std::vector<UvKey> keys; std::vector<Corner> corners; };
+  struct MaterialTrack {
+    std::vector<UvKey> keys;
+    std::size_t materialSlot = 0;
+    std::vector<std::size_t> nodes;
+  };
   struct Binding {
     std::size_t root;
     int id, initialState;
     SceneNode original;
     int displayedState = 0;
     HatchAnimation animation;
-    std::vector<UvTrack> uvTracks;
+    std::vector<MaterialTrack> uvTracks;
     double triggeredAt = -std::numeric_limits<double>::infinity();
   };
   std::vector<Binding> bindings;

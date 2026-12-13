@@ -874,20 +874,24 @@ std::expected<PressurePadPresentation,std::string> BackdropScene::pressurePadPre
      const auto tracks=integer(4);if(tracks>raw.size()/16)throw std::invalid_argument("invalid pad UV track count");
      for(std::size_t t=0;t<tracks;++t){
        if(integer(4)!=0)throw std::invalid_argument("unsupported pad material track");
-       PressurePadPresentation::UvTrack track;
+       PressurePadPresentation::MaterialTrack track;
        const auto keys=integer(4);if(!keys||keys>(raw.size()-at)/40)throw std::invalid_argument("invalid pad UV keys");
        double previous=0;
        for(std::size_t k=0;k<keys;++k){PressurePadPresentation::UvKey key{number(),number(),number(),number(),number()};if(key.end<previous)throw std::invalid_argument("unordered pad UV keys");previous=key.end;track.keys.push_back(key);}
        if(previous<binding.animation.duration)throw std::invalid_argument("pad UV keys do not cover duration");
-       const auto material=integer(4),targets=integer(4);if(targets>(raw.size()-at)/4)throw std::invalid_argument("invalid pad UV targets");
+       track.materialSlot = integer(4);
+       const auto targets=integer(4);if(targets>(raw.size()-at)/4)throw std::invalid_argument("invalid pad UV targets");
        for(std::size_t k=0;k<targets;++k){
          const auto node=integer(4);if(node>=nodes.size())throw std::invalid_argument("pad UV node outside tree");
-         for(std::size_t m=0;m<nodes[node]->meshes.size();++m){const auto& mesh=nodes[node]->meshes[m];if(mesh.materialSlot!=material)continue;
-           for(std::size_t r=0;r<mesh.records.size();++r)for(std::size_t c=0;c<mesh.records[r].corners.size();++c){const auto& uv=mesh.records[r].corners[c];track.corners.push_back({std::size_t(node),m,r,c,uv.u,uv.v});}
-         }
+         if (track.materialSlot >= nodes[node]->materials.size())
+           throw std::invalid_argument("pad UV material outside node");
+         if (std::ranges::any_of(nodes[node]->meshes, [&](const auto& mesh) {
+               return mesh.materialSlot == track.materialSlot && !mesh.records.empty();
+             }))
+           track.nodes.push_back(node);
        }
        if(integer(4)!=0)throw std::invalid_argument("unsupported pad sprite UV targets");
-       if(track.corners.empty())throw std::invalid_argument("pad UV track has no mesh targets");
+       if(track.nodes.empty())throw std::invalid_argument("pad UV track has no mesh targets");
        binding.uvTracks.push_back(std::move(track));
      }
      if(integer(4)!=0)throw std::invalid_argument("unsupported pad event tracks");
@@ -914,16 +918,14 @@ void BackdropScene::setPressurePadStates(PressurePadPresentation& presentation,s
      const auto& key=track.keys[k];const double start=k?track.keys[k-1].end:0.0;
      const double t=key.end>start?std::clamp((time-start)/(key.end-start),0.0,1.0):0.0;
      // 476FB0/476A80: base UV plus the key's offset + fraction*delta.
-     for(const auto& c:track.corners){auto& uv=nodes[c.node]->meshes[c.mesh].records[c.record].corners[c.corner];uv.u=c.u+key.u+t*key.du;uv.v=c.v+key.v+t*key.dv;}
+     for (const auto node : track.nodes)
+       nodes[node]->materials[track.materialSlot].uvOffset = {key.u + t * key.du, key.v + t * key.dv};
    }
-   if(state==1&&time>=duration){
-     // 0x431B93..0x431BF9 finds "cut" nodes. 0x4319E5 hides them on first activation.
-     // Provisional clone feedback plays the clip before pruning each subtree,
-     // delaying the immediate hide at native 4319E5. Simulation latches immediately.
-     const auto hide=[&](auto& self,SceneNode& node)->void{
-       if(node.name.find("cut")!=std::string::npos){node.meshes.clear();node.children.clear();return;}
-       for(auto& child:node.children)self(self,child);
-     };hide(hide,root);
+   if (state == 1) {
+     // 0x431B93..0x431BF9 collects "cut" nodes; 0x4319E5 hides them at the latch.
+     // Keep the tree in place so the resident renderer retains its pose slots.
+     for (auto* node : nodes)
+       if (node->name.find("cut") != std::string::npos) node->visible = false;
    }
    binding.displayedState=state;
  }
@@ -1063,6 +1065,7 @@ void projectMeshForBounds(const SceneNode& root, const CameraBasis& camera,
         p[0] * m[2] + p[1] * m[5] + p[2] * m[8] + m[11]};
   };
   const auto visit = [&](const auto& self, const SceneNode& node, const Matrix& parent) -> bool {
+    if (!node.visible) return true;
     if (node.type > 2) return false;
     const Matrix world = compose(node.matrix, parent);
     if (node.type == 1) {
@@ -1587,8 +1590,7 @@ std::vector<ResidentPrimaryTriangle> BackdropScene::prepareResidentStageMeshes(
     const AssetLibrary& lib, Stage stage, std::vector<std::array<double, 6>>* nodeBounds,
     ResidentStageMeshes* secondary) const {
   std::vector<ResidentPrimaryTriangle> meshes;
-  // Secondary nodes spin and scroll their water UVs, so each (node, material) pair is a pose slot.
-  const bool slotted = stage == Stage::Secondary;
+  const bool secondaryStage = stage == Stage::Secondary;
   const bool legacyPass = stage == Stage::LegacyUnattributed;
   // Legacy billboards draw after the stage's meshes, as prepareStage does.
   std::vector<ResidentPrimaryTriangle> lateBillboards;
@@ -1598,10 +1600,12 @@ std::vector<ResidentPrimaryTriangle> BackdropScene::prepareResidentStageMeshes(
   for (const auto& owned : roots_) {
     if (!residentStageIncludes(owned, stage)) continue;
     // A hidden animated root keeps its slots and is posed away every frame.
-    if (!owned.visible && !owned.animated && !slotted) continue;
-    const bool poseRoot = owned.animated || slotted;
+    if (!owned.visible && !owned.animated && !secondaryStage) continue;
+    const bool poseRoot = owned.animated || secondaryStage;
     const bool gravityRoot = owned.source.owner == "tagged-gravity";
     const bool pressurePadRoot = owned.source.owner == "tagged-pressure-pad";
+    // Water and pad clips scroll UVs per material, so keep one pose per material slot.
+    const bool materialPoses = poseRoot && (secondaryStage || pressurePadRoot);
     const bool teleportRoot = owned.source.owner.starts_with("teleport-");
     std::map<std::size_t, Matrix> transforms;
     std::map<std::size_t, int> nodeIds;
@@ -1610,9 +1614,9 @@ std::vector<ResidentPrimaryTriangle> BackdropScene::prepareResidentStageMeshes(
       transforms.emplace(node.sourceOffset, world);
       if (poseRoot) {
         nodeIds.emplace(node.sourceOffset, nodeCount);
-        const int slots = slotted ? int(std::max<std::size_t>(node.materials.size(), 1)) : 1;
+        const int slots = materialPoses ? int(std::max<std::size_t>(node.materials.size(), 1)) : 1;
         bool billboardOrigin = false;
-        if ((slotted || legacyPass) && node.type == 2 && node.type2.branch == 0) {
+        if ((secondaryStage || legacyPass) && node.type == 2 && node.type2.branch == 0) {
           // A branch-0 billboard is placed by its node pose and faces the camera in the shader.
           const std::string& name = node.type2.branchName;
           const SceneRgbaImage* texture = &whiteSceneTexture;
@@ -1643,12 +1647,12 @@ std::vector<ResidentPrimaryTriangle> BackdropScene::prepareResidentStageMeshes(
                 if (!ranges.empty() && ranges.back().first + ranges.back().second == index) ++ranges.back().second;
                 else ranges.push_back({index, 1});
               }
-              (slotted ? meshes : lateBillboards).push_back(triangle);
+              (secondaryStage ? meshes : lateBillboards).push_back(triangle);
             }
             billboardOrigin = true;
           }
         }
-        if (slotted && node.type == 2 && node.type2.branch != 0 && sprites_.contains(node.sourceOffset)) {
+        if (secondaryStage && node.type == 2 && node.type2.branch != 0 && sprites_.contains(node.sourceOffset)) {
           // A branch-1 sprite is placed by its node pose like a billboard; the camera builds its quad.
           billboardOrigin = true;
           if (secondary) {
@@ -1664,7 +1668,7 @@ std::vector<ResidentPrimaryTriangle> BackdropScene::prepareResidentStageMeshes(
       for (const auto& child : node.children) self(self, child, world);
     };
     visit(visit, owned.node, identity());
-    auto records = buildSceneMeshSource(owned.node, identity(), identity());
+    auto records = buildSceneMeshSource(owned.node, identity(), identity(), poseRoot);
     if (!records) {
       const auto message = context(levelId_, owned.source, owned.node.sourceOffset) + records.error();
       std::fprintf(stderr, "backdrop: %s\n", message.c_str());
@@ -1713,7 +1717,7 @@ std::vector<ResidentPrimaryTriangle> BackdropScene::prepareResidentStageMeshes(
       triangle.projectionBias = owned.projectionBias;
       triangle.testFacing = usesFacingPredicate(rec, gravityEffect);
       int nodeId = poseRoot ? nodeIds.at(rec.nodeSourceOffset) : -1;
-      if (slotted) nodeId += int(rec.materialSlot);
+      if (materialPoses) nodeId += int(rec.materialSlot);
       triangle.node = nodeId;
       if (triangle.testFacing) {
         const auto& first = rec.corners.front();
@@ -1745,7 +1749,7 @@ std::vector<ResidentPrimaryTriangle> BackdropScene::prepareResidentStageMeshes(
           const auto& corner = rec.corners[ids[i]];
           const auto& a = corner.attributes;
           const auto packed = adaptPackedSceneMeshVertex(0, 0, 1, 1, 0,
-              {a[2], a[3], a[4], a[5]}, a[0], a[1], slotted ? std::array<double, 2>{} : rec.materialUvOffset);
+              {a[2], a[3], a[4], a[5]}, a[0], a[1], materialPoses ? std::array<double, 2>{} : rec.materialUvOffset);
           if (!packed) { valid = false; break; }
           triangle.corners[i] = {nodeId >= 0 ? corner.localPosition : corner.worldPosition,
                                  {packed->u, packed->v}, packed->diffuse};
@@ -1819,20 +1823,23 @@ bool BackdropScene::residentStageIncludes(const OwnedRoot& owned, Stage stage) {
 std::vector<ResidentNode> BackdropScene::residentStageNodes(Stage stage, const std::array<double, 3>& eye) const {
   std::vector<ResidentNode> nodes;
   for (const auto& owned : roots_) {
-    const bool slotted = stage == Stage::Secondary;
-    if ((!owned.animated && !slotted) || !residentStageIncludes(owned, stage)) continue;
-    const bool shown = owned.visible;
-    const auto visit = [&](const auto& self, const SceneNode& node, const Matrix& parent) -> void {
+    const bool secondaryStage = stage == Stage::Secondary;
+    if ((!owned.animated && !secondaryStage) || !residentStageIncludes(owned, stage)) continue;
+    const bool materialPoses = secondaryStage || owned.source.owner == "tagged-pressure-pad";
+    const auto visit = [&](const auto& self, const SceneNode& node, const Matrix& parent,
+                           bool parentVisible) -> void {
       const auto world = compose(node.matrix, parent);
+      const bool subtreeVisible = parentVisible && node.visible;
       ResidentNode out;
       out.world = world;
       auto shifted = world;
       for (int axis = 0; axis < 3; ++axis) shifted[9 + axis] -= eye[axis];
       out.eyeLocal = eyeLocal(shifted);
-      out.visible = shown && std::isfinite(out.eyeLocal[0]);
+      out.visible = owned.visible && subtreeVisible && std::isfinite(out.eyeLocal[0]);
       // A Legacy billboard draws whether or not its root is shown, like the camera producer.
-      if (stage == Stage::LegacyUnattributed && node.type == 2 && node.type2.branch == 0) out.visible = true;
-      if (slotted) {
+      if (stage == Stage::LegacyUnattributed && node.type == 2 && node.type2.branch == 0)
+        out.visible = subtreeVisible;
+      if (materialPoses) {
         for (std::size_t i = 0; i < std::max<std::size_t>(node.materials.size(), 1); ++i) {
           out.uvOffset = i < node.materials.size() ? node.materials[i].uvOffset : std::array<double, 2>{};
           nodes.push_back(out);
@@ -1840,9 +1847,9 @@ std::vector<ResidentNode> BackdropScene::residentStageNodes(Stage stage, const s
       } else {
         nodes.push_back(out);
       }
-      for (const auto& child : node.children) self(self, child, world);
+      for (const auto& child : node.children) self(self, child, world, subtreeVisible);
     };
-    visit(visit, owned.node, identity());
+    visit(visit, owned.node, identity(), true);
   }
   return nodes;
 }

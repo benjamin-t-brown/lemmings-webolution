@@ -44606,7 +44606,7 @@
     {
       "id": "laser-switch-sheen-001",
       "title": "Under and Up: hide laser switch red sheen when inactive (playtest 33 L2)",
-      "status": "ready",
+      "status": "done",
       "depends_on": [],
       "requires_original_execution": false,
       "verification": "smoke",
@@ -44618,7 +44618,89 @@
         "The report names the root cause of the inactive laser switch still showing the red sheen on Under and Up. (M17_MT_1), with before-change clone frames under build/laser-switch-sheen-001/ showing active vs inactive laser switch states, and names the changed production call path (both software and hardware/GL paths if applicable).",
         "After-change clone frames under build/laser-switch-sheen-001/ on Under and Up. (M17_MT_1) show the red sheen animating while the laser switch is active and completely absent when inactive (while keeping the switch housing/frame intact), without regressing regular pressure pads or other switch types.",
         "Promoted playtest replays for affected levels still reproduce (or any divergence is explained), and the supervisor smoke profile passes."
-      ]
+      ],
+      "loop_attempts": 1,
+      "run_id": "20261213T202317-43092-19e8833a",
+      "started": "2026-12-13T20:23:27.031818+00:00",
+      "finished": "2026-12-13T20:35:08.442817+00:00",
+      "last_run": "build/agent-runs/20261213T202317-43092-19e8833a",
+      "review": {
+        "checks": [
+          {
+            "criterion": "The report names the root cause of the inactive laser switch still showing the red sheen on Under and Up. (M17_MT_1), with before-change clone frames under build/laser-switch-sheen-001/ showing active vs inactive laser switch states, and names the changed production call path (both software and hardware/GL paths if applicable).",
+            "evidence": [
+              {
+                "detail": "Report names the root cause (delayed subtree pruning after one clip cycle shortened the resident pose list so HardwareLevelScene::syncResidentNodes rejected the size mismatch and GL retained the last red pose; resident meshes also baked initial UVs), cites static Ghidra 12.1.4 evidence on the registered EXE (0x431950/0x4319E5 clearing node visibility byte +0x110 and 0x46C56B-0x46C573 gating draw), and documents both software and hardware/GL production call paths.",
+                "path": "docs/scratch/laser-switch-sheen-001.md"
+              },
+              {
+                "detail": "Before-change GL frames on M17_MT_1 at yaw 144 show the armed red sheen at frame 2 and the stuck static red sheen still visible at spent frame 22 (98 red pixels per frame-summary.txt).",
+                "path": "build/laser-switch-sheen-001/before/gl-144-22.png"
+              },
+              {
+                "detail": "Before-change software frame 4 on M17_MT_1 shows the red sheen still drawn during the delayed clip interval after state 1 latches (92 red pixels per frame-summary.txt).",
+                "path": "build/laser-switch-sheen-001/before/software-144-04.png"
+              },
+              {
+                "detail": "Production changes in setPressurePadStates (immediate node->visible = false on cut nodes and per-material uvOffset), prepareResidentStageMeshes (stable pose slots with materialPoses and includeHidden=poseRoot), and residentStageNodes (propagating subtreeVisible and material uvOffset).",
+                "path": "src/app/BackdropScene.cpp"
+              },
+              {
+                "detail": "Adds presentation visibility flag on SceneNode and includeHidden parameter on buildSceneMeshSource so software skips hidden subtrees while resident mesh construction keeps pose slots stable.",
+                "path": "src/app/SceneMeshSource.cpp"
+              }
+            ],
+            "passed": true
+          },
+          {
+            "criterion": "After-change clone frames under build/laser-switch-sheen-001/ on Under and Up. (M17_MT_1) show the red sheen animating while the laser switch is active and completely absent when inactive (while keeping the switch housing/frame intact), without regressing regular pressure pads or other switch types.",
+            "evidence": [
+              {
+                "detail": "After-change GL frames 2 and 3 show the red sheen visible and animating (105 and 108 red pixels, shifting across frames) between the metal posts while armed.",
+                "path": "build/laser-switch-sheen-001/after/gl-144-03.png"
+              },
+              {
+                "detail": "After-change GL frame 4 (first spent frame) shows zero red sheen pixels while both grey metal housing posts remain intact (152 gray pixels).",
+                "path": "build/laser-switch-sheen-001/after/gl-144-04.png"
+              },
+              {
+                "detail": "After-change software frame 4 (first spent frame) shows zero red sheen pixels while both grey metal housing posts remain intact (151 gray pixels), matching GL.",
+                "path": "build/laser-switch-sheen-001/after/software-144-04.png"
+              },
+              {
+                "detail": "Pixel counts across frames 0-25 confirm armed animation in frames 0-3 and 0 red pixels from frame 4 onward in both software and GL, with constant gray housing pixels (151 software, 152 GL).",
+                "path": "build/laser-switch-sheen-001/frame-summary.txt"
+              },
+              {
+                "detail": "Resident pose probe confirms stable 14 gadget pose slots on M17_MT_1 (24 active triangles -> 0 spent -> 24 reset, 8 UV-animated) and isolated hiding of one switch's 24 triangles out of 456 on multi-switch M11_KF_1 without affecting other bindings.",
+                "path": "build/laser-switch-sheen-001/resident-after.log"
+              }
+            ],
+            "passed": true
+          },
+          {
+            "criterion": "Promoted playtest replays for affected levels still reproduce (or any divergence is explained), and the supervisor smoke profile passes.",
+            "evidence": [
+              {
+                "detail": "Audits all 30 promoted replays under docs/playtest/replays/ against the 23 installed levels containing the laser switch model and confirms 0 promoted replays cover affected levels.",
+                "path": "build/laser-switch-sheen-001/replay-scope.txt"
+              },
+              {
+                "detail": "Supervisor smoke verification passed: 95/95 main smoke tests passed, 84/84 recovery tests passed, and git diff --check succeeded with no issues.",
+                "path": "build/agent-runs/20261213T202317-43092-19e8833a/verification.log"
+              }
+            ],
+            "passed": true
+          }
+        ],
+        "decision": "accept",
+        "reason": "Accepted laser-switch-sheen-001: the root cause and both software and resident GL/WebGL production call paths are clearly documented and backed by static Ghidra evidence and before/after clone frames on M17_MT_1 showing animated red sheen while armed and immediate complete removal on state 1 while preserving the metal housing and stable resident pose slots. Replay scope was audited (0 of 30 promoted replays cover the 23 affected levels) and the supervisor smoke profile passed (95/95 main smoke, 84/84 recovery)."
+      },
+      "accepted_at": "2026-12-13T20:38:46.132971+00:00",
+      "accepted_verification": {
+        "log": "build\\agent-runs\\20261213T202317-43092-19e8833a\\verification.log",
+        "verified_content": "1694eb4e492eb9ce4cae8063deadec4e4e72890881fcd86075938f5d4f6e5ca4"
+      }
     }
   ]
 }

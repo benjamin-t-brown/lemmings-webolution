@@ -118,7 +118,9 @@ bool projectResident(out vec4 screen) {
   if (!positive(z) || !positive(z0) || !positive(z1) || !positive(z2)) return false;
   vec2 xy = vec2(dot(viewX, world), -dot(viewY, world)) * lens.xy / z + lens.zw;
   if (projectionKind == 2) {
-    screen = vec4(xy, z - position.w, 1.0 / z);
+    // Tube INN cells with a movable gate tag their bias in native depth units.
+    float bias = facingPlane.w > 0.0 ? position.w / eyeAndMeshScale.w : position.w;
+    screen = vec4(xy, z - bias, 1.0 / z);
     return true;
   }
   if (!(dot(facingPlane, vec4(eyePoint, 1.0)) > 0.0)) return false;

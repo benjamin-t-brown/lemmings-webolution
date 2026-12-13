@@ -61,6 +61,7 @@ struct SceneNode {
   std::string name;
   std::array<double, 2> headDoubles{};
   std::vector<SceneNode> children;
+  bool visible = true;  // Presentation visibility of this subtree.
 };
 
 struct SceneNodeRead {

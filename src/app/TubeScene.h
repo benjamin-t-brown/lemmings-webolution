@@ -452,6 +452,7 @@ class TubeScene {
   // World+0x43C triples map the gate's cylinder coordinates to mutable
   // surface-pool indices (0x43A1C6). Keep these distinct from grid0 keys.
   std::vector<std::array<std::int32_t, 3>> counterGateCoordinates_;
+  std::vector<CellMeshGate> counterGateMeshes_;
   std::vector<SceneHighlightId> counterGateVertexOwners_;
   std::vector<double> counterGateFractions_;
   std::vector<double> gateThickness_;  // per-cell actor footprint, 1 outside gate bounds

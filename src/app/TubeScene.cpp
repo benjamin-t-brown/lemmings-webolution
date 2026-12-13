@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <map>
 #include <numbers>
 #include <numeric>
 #include <set>
@@ -100,6 +101,7 @@ std::expected<TubeScene, std::string> TubeScene::build(const AssetLibrary& lib,
     for (const auto& e : level.gadgets.entities_424187) {
       const int left = static_cast<int>(e.values[0]), right = static_cast<int>(e.values[1]);
       const int top = static_cast<int>(e.values[2]), bottom = static_cast<int>(e.values[3]);
+      scene.counterGateMeshes_.push_back({static_cast<int>(e.id), left, right, bottom, top, {}});
       for (const int x : points(left, right, 8)) for (const int y : points(bottom, top, 16)) {
         const int cx = x & 255;
         auto it = std::find_if(scene.counterGateCoordinates_.begin(), scene.counterGateCoordinates_.end(),
@@ -124,6 +126,24 @@ std::expected<TubeScene, std::string> TubeScene::build(const AssetLibrary& lib,
       for (int x = left; x < right; ++x) for (int y = bottom; y < top; ++y) {
         if (y >= 0 && y < scene.collision_.height && scene.haveCollision_)
           scene.collision_.cells[static_cast<std::size_t>(y) * scene.collision_.width + (x & 255)] |= 0x403u;
+      }
+    }
+    // Two independent gates can meet at a corner. Keep the authored pool entry
+    // for the last gate (the previous clone's last writer) and give earlier
+    // gates their own copy so one gate cannot pull the other's corner inward.
+    std::set<std::int32_t> claimed;
+    for (auto gate = scene.counterGateMeshes_.rbegin(); gate != scene.counterGateMeshes_.rend(); ++gate) {
+      std::map<std::int32_t, std::int32_t> indices;
+      for (const auto& [x, y, index] : scene.counterGateCoordinates_) {
+        if (y < gate->bottom || y > gate->top || ((x - gate->left) & 255) > gate->right - gate->left ||
+            index < 0 || std::size_t(index) >= scene.mesh_.surface.size()) continue;
+        auto [entry, first] = indices.try_emplace(index, index);
+        if (first && !claimed.insert(index).second) {
+          const auto vertex = scene.mesh_.surface[index];
+          entry->second = static_cast<std::int32_t>(scene.mesh_.surface.size());
+          scene.mesh_.surface.push_back(vertex);
+        }
+        gate->vertices.push_back({x, y, entry->second});
       }
     }
   } catch (const std::invalid_argument& e) {
@@ -167,7 +187,8 @@ std::expected<TubeScene, std::string> TubeScene::build(const AssetLibrary& lib,
   if (scene.haveCollision_ && !grid0.empty()) {
     std::vector<std::array<int, 3>> missingKeys;
     const auto build = [&](std::span<const std::uint32_t> keys, std::vector<std::array<int, 3>>* missing) {
-      return buildCellMeshes(keys, scene.counterGateCoordinates_, scene.collision_, scene.mesh_.surface.size(), missing);
+      return buildCellMeshes(keys, scene.counterGateCoordinates_, scene.collision_,
+                             scene.mesh_.surface.size(), missing, scene.counterGateMeshes_);
     };
     auto built = build(grid0, &missingKeys);
     if (built && !missingKeys.empty()) {
@@ -2192,12 +2213,17 @@ TubeScene::PreparedTube TubeScene::prepareTube(const CameraBasis& camera,
     // 1. INN (`0x4622FD`): buckets c..b descending, all bands, the entry+8
     //    whole-block quad, material + 24.
     if (!options.routeNoInner) {
+      // 0x43A6C0 subtracts a normalized bias before INN. Where INN and a
+      // retracted gate share a plane, compare that bias in view-depth units.
+      const double gateInnerContext = options.innerContext /
+          buildBillboardCameraChain(camera).projectionTransform[10];
       for (int i = c; i >= b; --i)
         for (int j = 0; j < bands; ++j) {
           const CellMeshCell* cell = cellAt(i, j);
           if (cell != nullptr && cell->hasInner) {
             const auto first = prepared.triangles.size();
-            drawRouteQuad(cell->inner, tileFor(cell->material + 24), options.innerContext);
+            drawRouteQuad(cell->inner, tileFor(cell->material + 24),
+                          cell->innerOverlapsGate ? gateInnerContext : options.innerContext);
             recordBlock(*cell, Bank::Inner, first);
           }
         }
@@ -2372,7 +2398,7 @@ void TubeScene::syncTerrain(const sim::Terrain& terrain, std::span<const sim::Co
 
   const std::vector<std::pair<int, int>> blocks(dirty.begin(), dirty.end());
   if (auto status = rebuildCellMeshCells(cellMesh_, editKeys_, counterGateCoordinates_, collision_,
-                                         mesh_.surface.size(), blocks);
+                                         mesh_.surface.size(), blocks, counterGateMeshes_);
       !status) {
     terrainError_ = status.error();
     terrainFailed_ = true;
@@ -2426,9 +2452,9 @@ void TubeScene::syncCounterGates(std::span<const sim::CounterGate> gates) {
       }
       counterGateVertexOwners_[index] = {SceneHighlightKind::CounterGate, static_cast<std::uint32_t>(i)};
     };
-    // The original binds these exact extra-vertex indices. They can alias
-    // keys used by several faces: mutate the shared vertex, not a decal.
-    for (const auto& t : counterGateCoordinates_)
+    const auto binding = std::ranges::find(counterGateMeshes_, g.id, &CellMeshGate::id);
+    const auto& vertices = binding != counterGateMeshes_.end() ? binding->vertices : counterGateCoordinates_;
+    for (const auto& t : vertices)
       place(t[2], static_cast<int>(t[0]), static_cast<int>(t[1]));
   }
   if (!movedVertices.empty()) {

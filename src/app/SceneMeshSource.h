@@ -41,6 +41,6 @@ struct SceneMeshRecordSource {
 // 12-double row-vector affine matrices: out[j]=sum(in[i]*m[3*i+j])+m[9+j].
 std::expected<std::vector<SceneMeshRecordSource>, std::string> buildSceneMeshSource(
     const SceneNode& root, const std::array<double, 12>& parentWorld,
-    const std::array<double, 12>& view);
+    const std::array<double, 12>& view, bool includeHidden = false);
 
 }  // namespace webo

@@ -44,6 +44,15 @@ struct CellMeshQuad {
   bool gate = false;  // Face uses the movable door vertex records.
 };
 
+struct CellMeshGate {
+  int id, left, right, bottom, top;
+  std::vector<std::array<std::int32_t, 3>> vertices;
+
+  bool contains(int x, int y) const {
+    return y >= bottom && y < top && ((x - left) & 255) < right - left;
+  }
+};
+
 // One of the 32 x 6 cells. `x0`/`y0` are its collision-grid origin; `material`
 // is `col + row*8` with `col = bucket >> 2` and `row = (bands - 1 - band) / 2`
 // (FUN_004608BB 0x460A1B, stored at entry+0xC8).
@@ -62,6 +71,7 @@ struct CellMeshCell {
   // FUN_00463100 emits the whole-block "wall" quad at entry+8. 0x4622FD submits it for INN
   // when entry+0xF8 is set. Four inner layer-0 vertices use open-top UVs and white modulation.
   bool hasInner = false;
+  bool innerOverlapsGate = false;
   CellMeshQuad inner;
 };
 
@@ -95,7 +105,8 @@ std::expected<CellMeshes, std::string> buildCellMeshes(
     std::span<const std::uint32_t> keyTable,
     std::span<const std::array<std::int32_t, 3>> doorRecords,
     const CollisionGrid& grid, std::size_t surfaceVertexCount,
-    std::vector<std::array<int, 3>>* missingKeys = nullptr);
+    std::vector<std::array<int, 3>>* missingKeys = nullptr,
+    std::span<const CellMeshGate> gates = {});
 
 // Regenerate selected (bucket, band) cells with the per-cell rule in buildCellMeshes and recount quads.
 // Doors and gates invoke the original scan at 0x4615E9 via 0x462264.
@@ -104,6 +115,7 @@ std::expected<CellMeshes, std::string> buildCellMeshes(
 std::expected<void, std::string> rebuildCellMeshCells(
     CellMeshes& meshes, std::span<const std::uint32_t> keyTable,
     std::span<const std::array<std::int32_t, 3>> doorRecords, const CollisionGrid& grid,
-    std::size_t surfaceVertexCount, std::span<const std::pair<int, int>> cells);
+    std::size_t surfaceVertexCount, std::span<const std::pair<int, int>> cells,
+    std::span<const CellMeshGate> gates = {});
 
 }  // namespace webo

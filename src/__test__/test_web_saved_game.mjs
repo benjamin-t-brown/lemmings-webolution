@@ -144,7 +144,10 @@ for (const options of [{failRename: true}, {failWrite: '.tmp'}, {failWrite: '.ba
   assert.match(html, /<button id="upload-save" type="button" hidden>Upload saved game<\/button>/);
   assert.match(html, /<button id="download-save" type="button" hidden>Download saved game<\/button>/);
   assert.match(html, /<input id="save-input" type="file" accept="\.dat" hidden>/);
-  assert.match(html, /#upload-save, #download-save \{[^}]*background: none; color: #abe4ff;[^}]*text-decoration: underline;/);
+  assert.match(html, /#page-actions \{[^}]*flex-direction: column;/);
+  assert.match(html, /#upload-save \{[^}]*font-size: \.875rem;/);
+  assert.match(html, /#download-save, #change-data \{[^}]*background: none; color: #abe4ff;[^}]*text-decoration: underline;/);
+  assert.match(html, /<div id="save-actions">[\s\S]*?<button id="upload-save"[\s\S]*?<button id="download-save"[\s\S]*?<\/div>\s*<hr>\s*<div id="data-actions">[\s\S]*?<button id="change-data"/);
   assert.match(html, /Replace the saved game stored in this browser\?/);
   assert.match(html, /startButton\.hidden = true;\s*changeButton\.hidden = true;\s*uploadSaveButton\.hidden = true;\s*downloadSaveButton\.hidden = true;/);
   assert.match(html, /URL\.revokeObjectURL\(url\)/);

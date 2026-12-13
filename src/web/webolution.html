@@ -55,7 +55,6 @@
   #bytes-downloaded { margin: .25rem 0 0; }
   #data-notes { margin: 0; color: #e4d3ad; }
   #storage-note { width: min(40rem, calc(100vw - 2rem)); margin: 0; color: #9a9a9a; text-align: center; }
-  #change-data { font-size: .875rem; padding: .35rem .65rem; }
   /* A real button that looks like a link; the id keeps it clear of the button rules above. */
   #keep-files {
     display: inline; min-height: 0; padding: 0; margin-left: .35rem;
@@ -63,14 +62,29 @@
     font: inherit; text-decoration: underline; cursor: pointer;
   }
   #keep-files:disabled { background: none; color: #9a9a9a; cursor: wait; }
-  /* Save import and export sit beside Change game data and share the link look. */
-  #page-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .5rem 1rem; }
-  #page-actions:not(:has(> :not([hidden]))) { display: none; }
-  #upload-save, #download-save {
+  /* Stacked pre-game actions: Upload saved game (red button), Download saved game (link),
+     then a horizontal separator and Change game data (link) in its own section. */
+  #page-actions {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .75rem;
+  }
+  #page-actions:not(:has(button:not([hidden]))) { display: none; }
+  #save-actions, #data-actions {
+    display: flex; flex-direction: column; align-items: center; gap: .6rem;
+  }
+  #save-actions:not(:has(> :not([hidden]))),
+  #data-actions:not(:has(> :not([hidden]))) { display: none; }
+  #page-actions hr {
+    width: min(16rem, calc(100vw - 4rem));
+    border: 0; border-top: 1px solid #404040; margin: .25rem 0;
+  }
+  #page-actions:not(:has(#save-actions > :not([hidden]))) hr,
+  #page-actions:not(:has(#data-actions > :not([hidden]))) hr { display: none; }
+  #upload-save { font-size: .875rem; padding: .35rem .65rem; }
+  #download-save, #change-data {
     min-height: 0; padding: 0; border: 0; background: none; color: #abe4ff;
     font: inherit; font-size: .875rem; text-decoration: underline; cursor: pointer;
   }
-  #upload-save:disabled, #download-save:disabled { background: none; color: #9a9a9a; cursor: wait; }
+  #download-save:disabled, #change-data:disabled { background: none; color: #9a9a9a; cursor: wait; }
   /* Clone addition. Preset canvas widths use CSS pixels and may require scrolling. */
   #game-display { position: relative; }
   #canvas {
@@ -144,10 +158,15 @@
     <canvas id="canvas" width="640" height="480" tabindex="0" aria-label="Lemmings Webolution"></canvas>
   </div>
   <div id="page-actions">
-    <button id="change-data" type="button" hidden>Change game data</button>
-    <button id="upload-save" type="button" hidden>Upload saved game</button>
-    <button id="download-save" type="button" hidden>Download saved game</button>
-    <input id="save-input" type="file" accept=".dat" hidden>
+    <div id="save-actions">
+      <button id="upload-save" type="button" hidden>Upload saved game</button>
+      <button id="download-save" type="button" hidden>Download saved game</button>
+      <input id="save-input" type="file" accept=".dat" hidden>
+    </div>
+    <hr>
+    <div id="data-actions">
+      <button id="change-data" type="button" hidden>Change game data</button>
+    </div>
   </div>
 </main>
 <script>

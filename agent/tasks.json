@@ -44483,7 +44483,7 @@
     {
       "id": "movable-wall-zfight-001",
       "title": "Under and Up: fix z-fighting on the movable wall across cylinder angles (playtest 33 L1)",
-      "status": "ready",
+      "status": "done",
       "depends_on": [],
       "requires_original_execution": false,
       "verification": "smoke",
@@ -44495,7 +44495,113 @@
         "The report names the root cause of the z-fighting on the Under and Up. (M17_MT_1) movable wall (exact meshes/passes and why it appears between certain cylinder angles), with before-change clone frames under build/movable-wall-zfight-001/ reproducing the artifact shown in docs/playtest/reference/pt33-zfight/image.png, and names the changed production call path.",
         "After-change clone frames under build/movable-wall-zfight-001/ at the same reproducing cylinder angles (and across a sweep of angles around the movable wall) show the z-fighting resolved on both the vertical wall and adjacent horizontal strip without regressing occlusion of lemmings or nearby geometry.",
         "Promoted playtest replays for affected levels still reproduce (or any divergence is explained), and the supervisor smoke profile passes."
-      ]
+      ],
+      "loop_attempts": 1,
+      "run_id": "20261213T192032-26816-379a182c",
+      "started": "2026-12-13T19:20:38.097027+00:00",
+      "finished": "2026-12-13T19:36:14.895952+00:00",
+      "last_run": "build/agent-runs/20261213T192032-26816-379a182c",
+      "review": {
+        "checks": [
+          {
+            "criterion": "The report names the root cause of the z-fighting on the Under and Up. (M17_MT_1) movable wall (exact meshes/passes and why it appears between certain cylinder angles), with before-change clone frames under build/movable-wall-zfight-001/ reproducing the artifact shown in docs/playtest/reference/pt33-zfight/image.png, and names the changed production call path.",
+            "evidence": [
+              {
+                "detail": "Concise report naming both root causes: (1) retracted gate 12 OUT mesh0/mesh4 sharing the inner-tube plane with INN whole-cell quads in buckets 6-7 where screen-space linear view-Z interpolation error across differing triangle boundaries exceeded the raw -0.0003 bias at certain cylinder angles, and (2) closed gates 8 and 7 sharing corner vertex pool indices 125 and 167 at (54,13) and (60,13) with retracted gate 12. Names the changed production call path (TubeScene::syncTerrain/syncCounterGates -> CellMesh, TubeScene::prepareTube, HardwareLevelScene::uploadTubeCell, HardwareSceneShaders.h) and labels provisional choices.",
+                "path": "docs/scratch/movable-wall-zfight-001.md"
+              },
+              {
+                "detail": "User reference screenshot showing diagonal z-fighting cutouts on the vertical retracted striped wall and diagonal pinching on both adjacent horizontal striped bridge strips.",
+                "path": "docs/playtest/reference/pt33-zfight/image.png"
+              },
+              {
+                "detail": "Before-change native GL frame at yaw 44 reproducing both the vertical wall diagonal cutouts and the horizontal bridge strip distortions shown in the user screenshot.",
+                "path": "build/movable-wall-zfight-001/before/gl-44.png"
+              },
+              {
+                "detail": "Before-change software frame at yaw 52 reproducing both the vertical wall z-fighting cutout and horizontal bridge strip pinching.",
+                "path": "build/movable-wall-zfight-001/before/software-52.png"
+              },
+              {
+                "detail": "Before-change isolated OUT-only frame at yaw 52 showing the vertical wall intact without INN while the horizontal bridge strips remain pinched, confirming the two distinct causes.",
+                "path": "build/movable-wall-zfight-001/layers-before/out-52.png"
+              },
+              {
+                "detail": "Before-change depth samples proving identical physicalZ (339.778736 at yaw 52 pixel (371,331)) where INN linear-interpolated viewZ (339.781113) beat OUT4 gate viewZ (339.783431).",
+                "path": "build/movable-wall-zfight-001/depth-before.log"
+              },
+              {
+                "detail": "Before-change vertex pool dump confirming shared indices 125 and 167 between gate 12 and closed gates 8 and 7.",
+                "path": "build/movable-wall-zfight-001/geometry-before.log"
+              }
+            ],
+            "passed": true
+          },
+          {
+            "criterion": "After-change clone frames under build/movable-wall-zfight-001/ at the same reproducing cylinder angles (and across a sweep of angles around the movable wall) show the z-fighting resolved on both the vertical wall and adjacent horizontal strip without regressing occlusion of lemmings or nearby geometry.",
+            "evidence": [
+              {
+                "detail": "After-change native GL frame at yaw 44 showing continuous vertical wall stripes and flat horizontal bridge strips with nearby platforms, stairs, and counter intact.",
+                "path": "build/movable-wall-zfight-001/after/gl-44.png"
+              },
+              {
+                "detail": "After-change software frame at yaw 52 showing both the vertical wall and adjacent horizontal bridge strips cleanly resolved.",
+                "path": "build/movable-wall-zfight-001/after/software-52.png"
+              },
+              {
+                "detail": "After-change native GL frames at yaw 56 and yaw 62 showing the sweep clean across cylinder angles.",
+                "path": "build/movable-wall-zfight-001/after/gl-56.png"
+              },
+              {
+                "detail": "After-change zoomed native GL frame at counter 01 showing walkers clearly visible crossing the open gate foot with flat bridge strips meeting the steel platform.",
+                "path": "build/movable-wall-zfight-001/after-counter-01-zoom/gl-52.png"
+              },
+              {
+                "detail": "After-change zoomed software frame at counter 01 confirming matching walker visibility and clean gate geometry in the software renderer.",
+                "path": "build/movable-wall-zfight-001/after-counter-01-zoom/software-60.png"
+              },
+              {
+                "detail": "After-change native GL frame with closed gate (counter 00) showing approaching walkers properly rendered against the closed gate without occlusion regression.",
+                "path": "build/movable-wall-zfight-001/after-actors/gl-52.png"
+              },
+              {
+                "detail": "After-change depth samples showing INN pushed ~0.64 view-Z units behind the retracted gate face (e.g. 340.420813 vs 339.783431 at yaw 52 pixel (371,331)).",
+                "path": "build/movable-wall-zfight-001/depth-after.log"
+              },
+              {
+                "detail": "After-change vertex pool dump confirming separate indices 864 and 865 assigned to closed gates 8 and 7 at (54,13) and (60,13).",
+                "path": "build/movable-wall-zfight-001/geometry-after.log"
+              }
+            ],
+            "passed": true
+          },
+          {
+            "criterion": "Promoted playtest replays for affected levels still reproduce (or any divergence is explained), and the supervisor smoke profile passes.",
+            "evidence": [
+              {
+                "detail": "Replay run results on both promoted counter-gate levels: M08_MG_1 passed at step 24,891 (saved 99/98, won=1); MM_ALL_8_003 diverged at step 15,214 with 0 deaths vs 1 expected, explained by the prior gate-push-hitbox-001 gate-closing fix; no promoted replay exists for M17_MT_1.",
+                "path": "build/movable-wall-zfight-001/replays/results.json"
+              },
+              {
+                "detail": "Supervisor smoke verification log: 95/95 main smoke tests passed, 84/84 recovery tests passed, and git diff --check exited clean.",
+                "path": "build/agent-runs/20261213T192032-26816-379a182c/verification.log"
+              },
+              {
+                "detail": "Diff confirms clean, scoped production changes in CellMesh.h/.cpp, TubeScene.h/.cpp, HardwareLevelScene.cpp, and HardwareSceneShaders.h plus a focused legacy regression assertion in test_counter_gates.cpp.",
+                "path": "build/agent-runs/loop-00713ef47fc64b2dbbfd287ad37c5e2d/0002-review-5a9159/before-diff.txt"
+              }
+            ],
+            "passed": true
+          }
+        ],
+        "decision": "accept",
+        "reason": "All acceptance criteria are met and independently verified. Both root causes of the Under and Up. (M17_MT_1) movable-wall artifacts\u2014INN vs. retracted gate OUT view-Z interpolation z-fighting in buckets 6-7 and shared corner vertex pool indices (125, 167) between retracted gate 12 and closed gates 8 and 7\u2014are accurately diagnosed with before/after clone frames and logs across software and native GL renderers. The production fix cleanly separates per-gate vertex bindings and converts the INN projection bias into view-depth units for gate-overlapping INN cells in both TubeScene::prepareTube and HardwareLevelScene/HardwareSceneShaders, without regressing walker or geometry occlusion. Promoted counter-gate replays were checked (M08_MG_1 passes; MM_ALL_8_003 divergence matches prior gate-push-hitbox-001), and the supervisor smoke profile passed (95/95 main smoke + 84/84 recovery)."
+      },
+      "accepted_at": "2026-12-13T19:41:44.831527+00:00",
+      "accepted_verification": {
+        "log": "build\\agent-runs\\20261213T192032-26816-379a182c\\verification.log",
+        "verified_content": "e776627fce033b4f7d3cd90b6368cdd80761d46fa4a1ddf3134de75122e4fabf"
+      }
     }
   ]
 }

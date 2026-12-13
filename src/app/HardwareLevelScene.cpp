@@ -1128,7 +1128,8 @@ class HardwareScene final : public HardwareLevelScene {
     residentVertices_.clear();
     tubeIndices_.clear();
     const auto positions = std::span(route.tube->terrainMesh().surface);
-    const auto addQuad = [&](const CellMeshQuad& quad, double bias, std::vector<GLuint>& starts) {
+    const auto addQuad = [&](const CellMeshQuad& quad, double bias, std::vector<GLuint>& starts,
+                             bool normalizedBias = false) {
       if (std::ranges::any_of(quad.index, [&](auto index) { return index >= positions.size(); })) return;
       starts.push_back(GLuint(draw.slot * 4 + residentVertices_.size()));
       std::array<std::array<float, 3>, 4> corners;
@@ -1145,7 +1146,7 @@ class HardwareScene final : public HardwareLevelScene {
             {{p[0], p[1], p[2], float(bias)}, {float(quad.uv[i][0]), float(quad.uv[i][1])},
              {colour, colour, colour, 1}},
             {other[0], other[1], other[2], float(quad.coord)},
-            corners[(i + 2) % 4], corners[(i + 3) % 4], {}});
+            corners[(i + 2) % 4], corners[(i + 3) % 4], {0, 0, 0, float(normalizedBias)}});
       }
     };
     const auto indices = [&](const std::vector<GLuint>& starts, bool reverse) {
@@ -1158,7 +1159,11 @@ class HardwareScene final : public HardwareLevelScene {
       return range;
     };
     tubeQuadStarts_.clear();
-    if (draw.innerImage && cell.hasInner) addQuad(cell.inner, route.innerBias, tubeQuadStarts_);
+    if (draw.innerImage && cell.hasInner) {
+      if (cell.innerOverlapsGate)
+        residentBounds_.meshBias = std::max(residentBounds_.meshBias, std::abs(route.innerBias));
+      addQuad(cell.inner, route.innerBias, tubeQuadStarts_, cell.innerOverlapsGate);
+    }
     draw.inside = indices(tubeQuadStarts_, false);
     tubeQuadStarts_.clear();
     if (draw.outerImage)

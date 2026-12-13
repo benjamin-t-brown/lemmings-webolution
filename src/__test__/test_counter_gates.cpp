@@ -240,6 +240,51 @@ int main(int argc, char** argv) {
       assert(std::any_of(initial.framebuffer().rgb.begin(), initial.framebuffer().rgb.end(),
           [](auto v) { return v != 0; }));
     }
+    if (node == 44) {
+      const auto resolved = resolveRetailLevel(*lib, *id); assert(resolved);
+      const auto bytes = lib->read(resolved->file); assert(bytes);
+      const auto mesh = findCylinderMesh(*bytes); const auto index = indexLevel(*bytes);
+      assert(mesh && index);
+      auto scene = app::TubeScene::build(*lib, *mesh, *bytes, index->grid0); assert(scene);
+      auto states = gates;
+      scene->syncCounterGates(states);
+      const auto& surface = scene->terrainMesh().surface;
+      const auto face = [&](int bucket, int column, int low, int high) -> const CellMeshQuad& {
+        const auto& cell = *scene->cellMeshes().at(bucket, 0);
+        assert(cell.innerOverlapsGate);
+        const auto patch = std::ranges::find_if(cell.mesh0, [&](const auto& q) {
+          return q.gate && q.coord == column &&
+              surface[q.index[0]].y == low && surface[q.index[1]].y == high;
+        });
+        assert(patch != cell.mesh0.end());
+        return *patch;
+      };
+      const auto bridgeWest = face(6, 48, 11, 13).index[2];
+      const auto bridgeEast = face(7, 60, 11, 13).index[1];
+      const auto wallWest = face(6, 54, 13, 16).index[0];
+      const auto wallEast = face(7, 56, 13, 16).index[3];
+      assert(bridgeWest != wallWest && bridgeEast != wallEast);
+      const auto atSlab = [&](std::uint32_t i, int x, int slab) {
+        auto expected = cylinderTemplateVertex(*mesh, x, 13, slab, int(mesh->faceCount));
+        assert(expected);
+        assert(std::hypot(surface[i].x - expected->x, surface[i].z - expected->z) < 1e-10);
+      };
+      atSlab(bridgeWest, 54, 1);
+      atSlab(bridgeEast, 60, 1);
+      atSlab(wallWest, 54, 0);
+      atSlab(wallEast, 60, 0);
+
+      auto wall = std::ranges::find(states, 12, &CounterGate::id);
+      auto west = std::ranges::find(states, 8, &CounterGate::id);
+      assert(wall != states.end() && west != states.end());
+      wall->progress = wall->target = 1;
+      west->progress = west->target = 0;
+      scene->syncCounterGates(states);
+      atSlab(bridgeWest, 54, 0);
+      atSlab(bridgeEast, 60, 1);
+      atSlab(wallWest, 54, 1);
+      atSlab(wallEast, 60, 1);
+    }
   }
   assert(total == 231 && levels == 52 && counted == 22);
   std::cout << "counter gate invariants passed: " << total << " gates / " << levels << " levels / " << counted << " quota gates\n";

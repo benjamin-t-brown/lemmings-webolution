@@ -37,6 +37,7 @@ struct Part {
   bool merged = false;
   bool door = false;
   bool steel = false;
+  const CellMeshGate* gate = nullptr;
 };
 
 struct Record {
@@ -45,6 +46,7 @@ struct Record {
   int x0 = 0;
   int x1 = 0;
   bool door = false;
+  const CellMeshGate* gate = nullptr;
   int r4 = 0, r5 = 0, r6 = 0, r7 = 0, r8 = 0, r9 = 0;
 };
 
@@ -99,12 +101,22 @@ class Builder {
   }
 
   // FUN_0043A1C6: the movable (x, y) record list at world+0x43C.
-  std::uint32_t vertexDoor(int x, int y) {
+  std::uint32_t vertexDoor(int x, int y, const CellMeshGate* gate) {
+    if (gate)
+      for (const auto& rec : gate->vertices)
+        if (rec[0] == x && rec[1] == y)
+          return static_cast<std::uint32_t>(rec[2]);
     for (const auto& rec : records_)
       if (rec[0] == x && rec[1] == y)
         return static_cast<std::uint32_t>(rec[2]);
     ++unresolved_;
     return 0;
+  }
+
+  const CellMeshGate* gateAt(int x, int y) const {
+    for (const auto& gate : gates_)
+      if (gate.contains(x, y)) return &gate;
+    return nullptr;
   }
 
   std::vector<Record> partLists(int x0, int y0) const {
@@ -132,11 +144,13 @@ class Builder {
                 break;
             }
           } else {
+            p.gate = gateAt(x0 + r, p.y_start);
             for (;;) {
               ++c;
               if (c > 0xF)
                 break;
-              if ((cell(x0 + r, y0 + c) & kDoor) == 0)
+              if ((cell(x0 + r, y0 + c) & kDoor) == 0 ||
+                  gateAt(x0 + r, y0 + c) != p.gate)
                 break;
             }
           }
@@ -162,7 +176,8 @@ class Builder {
                 while (j < later.size() && !(later[j].y_start == rec.y_start &&
                                              later[j].y_end == rec.y_end &&
                                              later[j].door == rec.door &&
-                                             later[j].steel == rec.steel))
+                                             later[j].steel == rec.steel &&
+                                             later[j].gate == rec.gate))
                   ++j;
                 if (j < later.size())
                   later[j].merged = true;
@@ -179,6 +194,7 @@ class Builder {
           out.x0 = x0 + r;
           out.x1 = x0 + r2;
           out.door = rec.door;
+          out.gate = rec.gate;
           recs.push_back(out);
         }
       }
@@ -222,8 +238,8 @@ class Builder {
           q.index[0] = vertex(g.x + 1, g.start, 1);
           q.index[1] = vertex(g.x + 1, g.end + 1, 1);
         } else {
-          q.index[0] = vertexDoor(g.x + 1, g.start);
-          q.index[1] = vertexDoor(g.x + 1, g.end + 1);
+          q.index[0] = vertexDoor(g.x + 1, g.start, rec.gate);
+          q.index[1] = vertexDoor(g.x + 1, g.end + 1, rec.gate);
         }
         q.index[2] = vertex(g.x + 1, g.end + 1, 0);
         q.index[3] = vertex(g.x + 1, g.start, 0);
@@ -246,8 +262,8 @@ class Builder {
           q.index[0] = vertex(g.start, g.x + 1, 1);
           q.index[3] = vertex(g.end + 1, g.x + 1, 1);
         } else {
-          q.index[0] = vertexDoor(g.start, g.x + 1);
-          q.index[3] = vertexDoor(g.end + 1, g.x + 1);
+          q.index[0] = vertexDoor(g.start, g.x + 1, rec.gate);
+          q.index[3] = vertexDoor(g.end + 1, g.x + 1, rec.gate);
         }
         q.index[1] = vertex(g.start, g.x + 1, 0);
         q.index[2] = vertex(g.end + 1, g.x + 1, 0);
@@ -295,8 +311,8 @@ class Builder {
           q.index[2] = vertex(g.x, g.end + 1, 1);
           q.index[3] = vertex(g.x, g.start, 1);
         } else {
-          q.index[2] = vertexDoor(g.x, g.end + 1);
-          q.index[3] = vertexDoor(g.x, g.start);
+          q.index[2] = vertexDoor(g.x, g.end + 1, rec.gate);
+          q.index[3] = vertexDoor(g.x, g.start, rec.gate);
         }
         q.index[0] = vertex(g.x, g.start, 0);
         q.index[1] = vertex(g.x, g.end + 1, 0);
@@ -319,8 +335,8 @@ class Builder {
           q.index[0] = vertex(g.start, g.x + 1, 1);
           q.index[3] = vertex(g.end + 1, g.x + 1, 1);
         } else {
-          q.index[0] = vertexDoor(g.start, g.x + 1);
-          q.index[3] = vertexDoor(g.end + 1, g.x + 1);
+          q.index[0] = vertexDoor(g.start, g.x + 1, rec.gate);
+          q.index[3] = vertexDoor(g.end + 1, g.x + 1, rec.gate);
         }
         q.index[1] = vertex(g.start, g.x + 1, 0);
         q.index[2] = vertex(g.end + 1, g.x + 1, 0);
@@ -386,8 +402,10 @@ class Builder {
     }
     return true;
   }
-  void setRecords(std::span<const std::array<std::int32_t, 3>> records) {
+  void setRecords(std::span<const std::array<std::int32_t, 3>> records,
+                  std::span<const CellMeshGate> gates) {
     records_ = records;
+    gates_ = gates;
   }
 
  private:
@@ -490,10 +508,10 @@ class Builder {
       q.index[2] = vertex(rec.x1 + 1, rec.y_end + 1, 1);
       q.index[3] = vertex(rec.x1 + 1, rec.y_start, 1);
     } else {
-      q.index[0] = vertexDoor(rec.x0, rec.y_start);
-      q.index[1] = vertexDoor(rec.x0, rec.y_end + 1);
-      q.index[2] = vertexDoor(rec.x1 + 1, rec.y_end + 1);
-      q.index[3] = vertexDoor(rec.x1 + 1, rec.y_start);
+      q.index[0] = vertexDoor(rec.x0, rec.y_start, rec.gate);
+      q.index[1] = vertexDoor(rec.x0, rec.y_end + 1, rec.gate);
+      q.index[2] = vertexDoor(rec.x1 + 1, rec.y_end + 1, rec.gate);
+      q.index[3] = vertexDoor(rec.x1 + 1, rec.y_start, rec.gate);
     }
     q.uv = {{{u0, v0}, {u0, v1}, {u1, v1}, {u1, v0}}};
     q.colour = colourFromHi(0x406FE000u);
@@ -510,6 +528,7 @@ class Builder {
   std::size_t keySlots_ = 0;
   std::size_t unresolved_ = 0;
   std::span<const std::array<std::int32_t, 3>> records_;
+  std::span<const CellMeshGate> gates_;
 };
 
 std::expected<CellMeshCell, std::string> buildOneCell(Builder& builder, int bucket, int band,
@@ -531,6 +550,9 @@ std::expected<CellMeshCell, std::string> buildOneCell(Builder& builder, int buck
     // FUN_00463100 builds entry+8 from four shared layer-0 keys. 0x4622FD submits it in the INN pass.
     cell.inner = builder.wholeBlockQuad(x0, y0);
     cell.hasInner = true;
+    cell.innerOverlapsGate = std::ranges::any_of(recs, [](const Record& rec) {
+      return rec.gate != nullptr;
+    });
   }
   cell.mesh0 = builder.mesh0(recs, right, top);
   cell.mesh4 = builder.mesh4(recs, left, top);
@@ -556,7 +578,7 @@ std::expected<CellMeshes, std::string> buildCellMeshes(
     std::span<const std::uint32_t> keyTable,
     std::span<const std::array<std::int32_t, 3>> doorRecords,
     const CollisionGrid& grid, std::size_t surfaceVertexCount,
-    std::vector<std::array<int, 3>>* missingKeys) {
+    std::vector<std::array<int, 3>>* missingKeys, std::span<const CellMeshGate> gates) {
   if (keyTable.empty())
     return std::unexpected("cell mesh: the level has no (x, y, layer) key table");
   if (grid.height <= 0 || grid.cells.empty())
@@ -567,7 +589,7 @@ std::expected<CellMeshes, std::string> buildCellMeshes(
                     grid.height, kRowsPerBand));
 
   Builder builder(keyTable, grid, false, missingKeys);
-  builder.setRecords(doorRecords);
+  builder.setRecords(doorRecords, gates);
   CellMeshes out;
   const int bands = grid.height / kRowsPerBand;
   out.cells.reserve(static_cast<std::size_t>(kBuckets) * bands);
@@ -597,13 +619,14 @@ std::expected<CellMeshes, std::string> buildCellMeshes(
 std::expected<void, std::string> rebuildCellMeshCells(
     CellMeshes& meshes, std::span<const std::uint32_t> keyTable,
     std::span<const std::array<std::int32_t, 3>> doorRecords, const CollisionGrid& grid,
-    std::size_t surfaceVertexCount, std::span<const std::pair<int, int>> cells) {
+    std::size_t surfaceVertexCount, std::span<const std::pair<int, int>> cells,
+    std::span<const CellMeshGate> gates) {
   if (meshes.cells.empty() || meshes.bands == 0 || grid.height <= 0 ||
       grid.height / kRowsPerBand != static_cast<int>(meshes.bands))
     return std::unexpected("cell mesh: rebuild does not match the built mesh");
   // Provisional rebuilds split cut faces at steel boundaries. Load-time meshing uses the original merge rule.
   Builder builder(keyTable, grid, true);
-  builder.setRecords(doorRecords);
+  builder.setRecords(doorRecords, gates);
   const int bands = static_cast<int>(meshes.bands);
   for (const auto& [bucket, band] : cells) {
     if (bucket < 0 || bucket >= kBuckets || band < 0 || band >= bands)

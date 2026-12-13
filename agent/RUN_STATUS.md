@@ -16,10 +16,6 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 
 ## Recently completed queue entries
 
-- teleport-timing-001: Teleport sequence: walk in, caught, sucked in, delay, reverse out of the partner (playtest 32 K1)
-  Accepted: 2026-12-12T18:53:20.413885+00:00
-  Verification evidence: `build/agent-runs/20261212T183220-50324-1e6c442f/verification.log`
-  Verification evidence: `build\agent-runs\20261212T183220-50324-1e6c442f\verification.log`
 - gate-push-hitbox-001: Lemmings passing the 2-lemming gate do not push the second lemming off the cylinder (playtest 32 K3)
   Accepted: 2026-12-12T19:24:41.701338+00:00
   Verification evidence: `build/agent-runs/20261212T191436-20852-93657868/verification.log`
@@ -36,14 +32,18 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
   Accepted: 2026-12-12T20:41:06.447265+00:00
   Verification evidence: `build/agent-runs/20261212T203821-49844-c1960bb0/verification.log`
   Verification evidence: `build\agent-runs\20261212T203821-49844-c1960bb0\verification.log`
+- movable-wall-zfight-001: Under and Up: fix z-fighting on the movable wall across cylinder angles (playtest 33 L1)
+  Accepted: 2026-12-13T19:41:44.831527+00:00
+  Verification evidence: `build/agent-runs/20261213T192032-26816-379a182c/verification.log`
+  Verification evidence: `build\agent-runs\20261213T192032-26816-379a182c\verification.log`
 
 ## Latest loop
 
-- Result: `build/agent-runs/loop-4db98f7822a640a9bb8c495b5eba523f/result.json`
+- Result: `build/agent-runs/loop-00713ef47fc64b2dbbfd287ad37c5e2d/result.json`
 - Status: **milestone_reached**
-- Duration: 0h 02m 45s
-- Completed in this invocation: export-scan-teleport-comment-001
-- Reason: Accepted export-scan-teleport-comment-001; stopped at the requested review boundary
+- Duration: 0h 21m 12s
+- Completed in this invocation: movable-wall-zfight-001
+- Reason: Accepted movable-wall-zfight-001; stopped at the requested review boundary
 
 ## Documentation handoff
 

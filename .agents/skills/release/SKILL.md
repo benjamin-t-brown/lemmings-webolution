@@ -20,9 +20,11 @@ and follow [release/main/RELEASING.md](../../../../release/main/RELEASING.md).
    accepted work on `develop` first so the tree is clean.
 2. Read the current `VERSION` in [CMakeLists.txt](../../../../CMakeLists.txt) and
    check the latest tags (`git tag --sort=-creatordate`).
-3. Determine the next semantic version (default: bump patch `X.Y.Z` -> `X.Y.(Z+1)`
-   unless the user specified a version) and a short one-line release summary from
-   commits since the previous release commit.
+3. Determine the next version (`MAJOR.MEDIUM.MINOR` / `X.Y.Z`) and a short
+   one-line release summary from commits since the previous release commit:
+   - **Minor (`X.Y.Z+1`)**: default for retail-parity bug fixes and small UI/polish tweaks.
+   - **Medium (`X.Y+1.0`)**: bigger improvements and new features.
+   - **Major (`X+1.0.0`)**: reimplementations, ports, or major rewrites.
 4. Check `git rev-parse main origin/main` (fetch first if needed) to confirm local
    `main` matches `origin/main` and has not diverged.
 

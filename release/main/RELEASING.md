@@ -1,5 +1,11 @@
 # Release for Windows and Linux
 
+## Versioning (`MAJOR.MEDIUM.MINOR` / `X.Y.Z`)
+
+- **Minor (`X.Y.Z+1`)**: retail-parity bug fixes and small polish tweaks.
+- **Medium (`X.Y+1.0`)**: bigger improvements and new features.
+- **Major (`X+1.0.0`)**: reimplementations, ports, or major rewrites.
+
 Before releasing, raise `VERSION` in `CMakeLists.txt` to the new release
 version (for example `1.0.2`), export and push `main`, then run the workflow or
 push the matching `v` tag. The release workflow validates that the requested or

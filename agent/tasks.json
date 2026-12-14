@@ -44701,6 +44701,23 @@
         "log": "build\\agent-runs\\20261213T202317-43092-19e8833a\\verification.log",
         "verified_content": "1694eb4e492eb9ce4cae8063deadec4e4e72890881fcd86075938f5d4f6e5ca4"
       }
+    },
+    {
+      "id": "teleport-builder-contact-001",
+      "title": "Teleporter catches Builders (and other non-excluded states) entering its AABB (playtest 33 L3)",
+      "status": "ready",
+      "depends_on": [],
+      "requires_original_execution": false,
+      "verification": "smoke",
+      "stop_after_review": true,
+      "kind": "implementation",
+      "user_authorized": true,
+      "scope": "Playtest 33 L3 (docs/playtest/2026-12-13-playtest-33.md): on Under and Up. (M17_MT_1, node 44), a lemming assigned Builder can build straight through a teleporter hitbox without being caught because src/sim/World.cpp currently gates teleportAt(l) on `l.state == State::Walker`. Use retained evidence and the static REA profile on the registered reference EXE (starting from the teleporter object / contact dispatch around 0x004B1250, 0x00430BA1, and 0x00435467) to determine exactly which lemming states trigger teleporter capture when inside the teleporter AABB (e.g. Builder, Basher, Miner, Digger, Climber, Faller, Floater, etc. vs excluded states like Teleporting, TeleportArrival, Drown, Blocker, Exploder, Exit) and whether capture cancels the active skill cleanly without softlocking or re-triggering on arrival. Update the production simulation path in src/sim/World.cpp (and any related helper/test files) to match the static evidence; where static evidence is insufficient, choose the simplest behavior that is correct for a player (catching Builders and other moving non-excluded states inside the AABB while allowing a Builder who started early enough to clear the top of the AABB to pass over) and label any provisional choice. Add a focused legacy unit test verifying that building through a teleporter AABB triggers teleportation while building over the top of the AABB clears it safely. Difficulty: routine. Recommended model: Sonnet. Reason: targeted sim state-gate check in World.cpp backed by static REA of the teleporter contact handler and unit tests. Playable v1, per agent/IMPLEMENTATION_PLAN.md and AGENTS.md. Evidence of failure: docs/playtest/. No original execution, debugger, hooks or capture. Use a private temporary save path; never the installed or normal user save. No subagents or concurrent writers; no queue, verifier, controller or shared-instruction edits. Short report under docs/scratch/ with the production call path, limitations and a two-line handoff. Finish needs_review. Replay policy: run `webolution --game-dir \"Lemmings Revolution\" --replay <file>` on promoted replays under docs/playtest/replays/ for levels this change can affect and report each result; if an intended change makes one diverge, say why and leave the file alone. Before finishing, build the smoke_tests target and run the smoke-labelled tests, not only the game executable. End the report with a what-to-check note: level, action, expected result. Disk space: never copy the game installation or its large files; before finishing, delete probe and scratch executables and object files built under build/teleport-builder-contact-001/ while keeping sources, logs and frames.",
+      "acceptance": [
+        "The report cites static REA evidence from the registered reference EXE (exact addresses/instructions) for which lemming states trigger teleporter capture (or explicitly labels any unresolved states as provisional), and names the changed production call path in src/sim/World.cpp.",
+        "A focused unit test (and/or clone check on Under and Up., M17_MT_1) demonstrates that a Builder entering the teleporter AABB is caught and teleported cleanly, while a Builder starting far enough left to stay above the AABB clears the teleporter without being caught, and arrival/latching does not regress.",
+        "Promoted playtest replays for affected levels still reproduce (or any divergence is explained), and the supervisor smoke profile passes."
+      ]
     }
   ]
 }

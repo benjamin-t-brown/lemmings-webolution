@@ -223,13 +223,25 @@ def command_for(backend, registry, run_dir, *, read_only=False, schema=None, tas
     return command
 
 
+def _runtime_bin_paths():
+    win = 'C:/progs/msys2/ucrt64/bin'
+    try:
+        reg = json.loads((ROOT / 'agent/tools.windows.json').read_text(encoding='utf-8'))
+        win = str(reg.get('runtime_bin') or win).replace('\\', '/')
+    except OSError:
+        pass
+    bash = f'/{win[0].lower()}{win[2:]}' if len(win) >= 2 and win[1] == ':' else win
+    return win, bash
+
+
 def make_prompt(task, minutes, backend):
     """AGENTS.md carries the rules; this adds the task and per-run mechanics only."""
     instructions = (ROOT / 'AGENTS.md').read_text(encoding='utf-8')
+    runtime_win, runtime_bash = _runtime_bin_paths()
     bash = ('Claude workers have Bash (Git Bash) to build, run the source-built clone, tests and their '
             'own scripts under build/. Build with the registered tools per '
             '.claude/rules/windows-msys2-build.md, for example powershell -NoProfile -File '
-            'scripts/Invoke-Ucrt64.ps1 with the cmake command, and prepend /c/progs/msys2/ucrt64/bin to '
+            f'scripts/Invoke-Ucrt64.ps1 with the cmake command, and prepend {runtime_bash} to '
             'PATH to run built executables. Git is read-only (status, diff, log, show); git writes, '
             'network access, package installs and the original game are denied and must not be '
             'attempted another way. Windows you open appear on a hidden desktop: they draw and time '
@@ -247,7 +259,7 @@ def make_prompt(task, minutes, backend):
                 'original game. PowerShell 5.1 has no && or ||; use ; and if ($?). Build with '
                 'powershell -NoProfile -File scripts/Invoke-Ucrt64.ps1 followed by the quoted cmake '
                 'command, and run built executables after '
-                '$env:PATH = "C:/progs/msys2/ucrt64/bin;" + $env:PATH. Windows you open appear on a '
+                f'$env:PATH = "{runtime_win};" + $env:PATH. Windows you open appear on a '
                 'hidden desktop: they draw and time normally, GL included, but never get input focus, so '
                 'do not rely on focus. A refused tool call ends your run, so never attempt writes to '
                 'denied paths. The rea_static MCP tools are not available to agy workers; use retained '

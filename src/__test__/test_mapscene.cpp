@@ -60,7 +60,7 @@ static std::uint64_t fnv1a(const std::vector<std::uint8_t>& bytes) {
 
 int main() {
   const char* configured = std::getenv("WEBOLUTION_GAME_DIR");
-  const fs::path game = configured ? configured : "C:/progs/Lemmings Revolution";
+  const fs::path game = configured ? configured : "Lemmings Revolution";
   auto lib = AssetLibrary::open(game / "lemmings.box", game / "patch.box");
   if (!lib) { std::cerr << lib.error() << '\n'; return 1; }
   const auto rawMask=readRawMask(*lib);

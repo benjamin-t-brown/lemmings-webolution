@@ -16,10 +16,6 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
 
 ## Recently completed queue entries
 
-- teleport-timing-002: Teleport: spin in, about 3 s limbo, spin out of the partner the same way (playtest 32 K4)
-  Accepted: 2026-12-12T20:07:48.175267+00:00
-  Verification evidence: `build/agent-runs/20261212T195246-44664-f78db15e/verification.log`
-  Verification evidence: `build\agent-runs\20261212T195246-44664-f78db15e\verification.log`
 - teleport-facing-001: A lemming keeps its facing when it hits a teleporter (playtest 32 K5)
   Accepted: 2026-12-12T20:23:58.102770+00:00
   Verification evidence: `build/agent-runs/20261212T200951-49648-859a13ed/verification.log`
@@ -36,14 +32,18 @@ Read IMPLEMENTATION_PLAN.md for priorities and docs/STATUS.md for the fidelity l
   Accepted: 2026-12-13T20:38:46.132971+00:00
   Verification evidence: `build/agent-runs/20261213T202317-43092-19e8833a/verification.log`
   Verification evidence: `build\agent-runs\20261213T202317-43092-19e8833a\verification.log`
+- teleport-builder-contact-001: Teleporter catches Builders (and other non-excluded states) entering its AABB (playtest 33 L3)
+  Accepted: 2026-12-14T06:14:21.482960+00:00
+  Verification evidence: `build/agent-runs/20261214T060417-49796-3c77c76d/verification.log`
+  Verification evidence: `build\agent-runs\20261214T060417-49796-3c77c76d\verification.log`
 
 ## Latest loop
 
-- Result: `build/agent-runs/loop-1e195643bc404c2fbaca32fa901c283c/result.json`
+- Result: `build/agent-runs/loop-774b73d77245498dbe80f3555d98bd73/result.json`
 - Status: **milestone_reached**
-- Duration: 0h 15m 29s
-- Completed in this invocation: laser-switch-sheen-001
-- Reason: Accepted laser-switch-sheen-001; stopped at the requested review boundary
+- Duration: 0h 10m 03s
+- Completed in this invocation: teleport-builder-contact-001
+- Reason: Accepted teleport-builder-contact-001; stopped at the requested review boundary
 
 ## Documentation handoff
 

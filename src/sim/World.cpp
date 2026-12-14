@@ -454,7 +454,7 @@ void World::stepTeleporting(Lemming& l) {
   // Its initial frames render the tunnel with no actor.
   if (l.frame + 1 < rules_.teleportPullTicks + teleportWaitTicks(l))
     return;
-  // Walker-sourced teleports store the partner feet cell in idle state fields.
+  // Departure stores the partner feet cell in fields unused during transit.
   l.x = setup_.terrain.wrapX(l.bricksLeft);
   l.y = l.fallDistance;
   // 0x4350E1..0x4350F9 registers the actor with the partner before relocation.
@@ -1311,16 +1311,19 @@ void World::step(Lemming& l) {
     return;
   }
 
-  // Test the teleport AABB (object 0x004B1250 / 0x00430BA1) before
-  // walking, so a lemming already inside attaches before moving.
-  if (l.state == State::Walker) {
+  // 0x4354CB..0x43550D checks the actor point and pad latch regardless
+  // of the active skill. Keep clone transit and terminal states out of intake.
+  if (l.state != State::Teleporting && l.state != State::Exploder) {
     if (const Teleport* pad = teleportAt(l)) {
       l.teleportSource = static_cast<std::size_t>(pad - setup_.teleports.data());
       if (gadgetObserver_) gadgetObserver_(GadgetUse::TeleportDeparture,
           l.teleportSource, l);
       l.teleportPadsLatched.push_back(l.teleportSource);
+      // 0x435638 calls the old primary state's leave callback before replacement.
+      leaveBlocker(l);
       l.state = State::Teleporting;
       l.frame = 0;
+      l.stepBudgetSeconds = 0.0;
       l.bricksLeft = pad->destX;
       l.fallDistance = pad->destY;
       return;

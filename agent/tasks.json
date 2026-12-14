@@ -44705,7 +44705,7 @@
     {
       "id": "teleport-builder-contact-001",
       "title": "Teleporter catches Builders (and other non-excluded states) entering its AABB (playtest 33 L3)",
-      "status": "ready",
+      "status": "done",
       "depends_on": [],
       "requires_original_execution": false,
       "verification": "smoke",
@@ -44717,7 +44717,73 @@
         "The report cites static REA evidence from the registered reference EXE (exact addresses/instructions) for which lemming states trigger teleporter capture (or explicitly labels any unresolved states as provisional), and names the changed production call path in src/sim/World.cpp.",
         "A focused unit test (and/or clone check on Under and Up., M17_MT_1) demonstrates that a Builder entering the teleporter AABB is caught and teleported cleanly, while a Builder starting far enough left to stay above the AABB clears the teleporter without being caught, and arrival/latching does not regress.",
         "Promoted playtest replays for affected levels still reproduce (or any divergence is explained), and the supervisor smoke profile passes."
-      ]
+      ],
+      "loop_attempts": 1,
+      "run_id": "20261214T060417-49796-3c77c76d",
+      "started": "2026-12-14T06:04:17.987580+00:00",
+      "finished": "2026-12-14T06:13:08.167264+00:00",
+      "last_run": "build/agent-runs/20261214T060417-49796-3c77c76d",
+      "review": {
+        "checks": [
+          {
+            "criterion": "The report cites static REA evidence from the registered reference EXE (exact addresses/instructions) for which lemming states trigger teleporter capture (or explicitly labels any unresolved states as provisional), and names the changed production call path in src/sim/World.cpp.",
+            "evidence": [
+              {
+                "detail": "Cites registered x86 Lemmings Revolution.exe (SHA-256 32675bdb49866e76502713251fdfd2b09078c2481c72ca22ff68ebf4b3737a2f) with exact addresses: 0x434474/0x4B1264 (vtable 0x4B1250 slot +0x14 -> 0x434B0F), 0x435485-0x43550D (intake loop over 0x4C88D0 calling 0x430BA1 at 0x4354CB and pad +0x248 latch check without a primary-state filter), 0x435638/0x435675/0x4356A6 (0x42E725 leave/destroy + Blocker type 3 leave callback 0x40E0DF clearing field bit), 0x434C64-0x434C8D (visit drops for 0x02 unresolved and 0x20 Flapper/Exploder). Explicitly labels terminal/transit precedence provisional and names the changed production call path World::advanceElapsedMs -> updateSegment -> stepElapsed -> World::step -> teleportAt (and World::tick -> World::step).",
+                "path": "docs/scratch/teleport-builder-contact-001.md"
+              },
+              {
+                "detail": "Retained Ghidra 12.1.4 static REA dump confirming the cited vtable bytes at 0x4b1250, FUN_00434b0f instructions at 0x434c64-0x434c8d, 0x4350e1-0x43516d, 0x435467-0x4356a6, FUN_0042e725, FUN_0042e696, Blocker constructor 0x40dfb0 (type 3 at 0x40dfcb), and Blocker leave callback 0x40e0df (AND EAX, 0xf7ff at 0x40e1d5).",
+                "path": "build/teleport-builder-contact-001/static-rea.json"
+              },
+              {
+                "detail": "World::step (lines 1314-1331) replaces `l.state == State::Walker` with `l.state != State::Teleporting && l.state != State::Exploder`, invokes `leaveBlocker(l)` before replacing state with State::Teleporting, and zeroes `l.stepBudgetSeconds = 0.0`.",
+                "path": "src/sim/World.cpp"
+              }
+            ],
+            "passed": true
+          },
+          {
+            "criterion": "A focused unit test (and/or clone check on Under and Up., M17_MT_1) demonstrates that a Builder entering the teleporter AABB is caught and teleported cleanly, while a Builder starting far enough left to stay above the AABB clears the teleporter without being caught, and arrival/latching does not regress.",
+            "evidence": [
+              {
+                "detail": "Preserves checkWalkerArrival() for walker arrival/latching/re-entry regression coverage and adds checkBuilderCapture() (Builder at x=39 steps into pad at (40,39), cancels skill cleanly leaving completed brick at (40,40) and not building (41,39), arrives at partner (100,40), exits as Walker without re-entry, and rearms latch), checkBuilderClearsPad() (Builder at x=35 stays above y=36 while crossing x=40..44 and reaches x=45 still building), and checkBlockerCapture() (Blocker inside pad is captured and its terrain blockerField is cleared).",
+                "path": "src/__test__/test_teleport_arrival.cpp"
+              },
+              {
+                "detail": "Legacy CTest `teleport_arrival` (Test #202) passed in 0.09s (1/1 passed).",
+                "path": "build/teleport-builder-contact-001/teleport-arrival.log"
+              }
+            ],
+            "passed": true
+          },
+          {
+            "criterion": "Promoted playtest replays for affected levels still reproduce (or any divergence is explained), and the supervisor smoke profile passes.",
+            "evidence": [
+              {
+                "detail": "Installed level census identifies teleporters in 18 of 102 levels (including M17_MT_1 with 4 pads).",
+                "path": "build/teleport-builder-contact-001/teleporter-census.csv"
+              },
+              {
+                "detail": "Audit of all 30 promoted .replay files under docs/playtest/replays/ confirms every promoted recording is on a level with 0 teleporter pads (Affected recordings: 0, Failed: 0).",
+                "path": "build/teleport-builder-contact-001/promoted-replays.log"
+              },
+              {
+                "detail": "Supervisor smoke verification passed: reference SHA-256 verified, 95/95 main smoke tests passed (including 102-level sweep and teleportsoftlock_sweep), 84/84 recovery tests passed, and git diff --check exited cleanly.",
+                "path": "build/agent-runs/20261214T060417-49796-3c77c76d/verification.log"
+              }
+            ],
+            "passed": true
+          }
+        ],
+        "decision": "accept",
+        "reason": "All three acceptance criteria are independently verified: static REA evidence from the registered reference EXE (Ghidra 12.1.4) confirms teleporter intake has no primary-state filter, calls primary-state leave/destroy (including Blocker field cleanup), and drops visits for types 0x02 (labelled unresolved) and 0x20 (Flapper/Exploder); src/sim/World.cpp updates World::step accordingly with provisional terminal/transit precedence labelled; src/__test__/test_teleport_arrival.cpp passes and covers walker arrival/latching, Builder capture, Builder clearing above the AABB, and Blocker field cleanup; all 30 promoted replays are on zero-pad levels; and the supervisor smoke gate passed (95/95 main smoke, 84/84 recovery)."
+      },
+      "accepted_at": "2026-12-14T06:14:21.482960+00:00",
+      "accepted_verification": {
+        "log": "build\\agent-runs\\20261214T060417-49796-3c77c76d\\verification.log",
+        "verified_content": "29b22772c3cf594040cf643b7b06e1e5709dadca01e3a7fb952bde4b75b853a3"
+      }
     }
   ]
 }
